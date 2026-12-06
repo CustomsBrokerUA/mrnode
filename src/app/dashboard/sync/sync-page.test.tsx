@@ -104,7 +104,7 @@ describe('Sync page', () => {
         for (let i = 1; i <= 6; i++) {
             fireEvent.click(screen.getByRole('checkbox', { name: new RegExp(`SYNTHETIC-MRN-${i}`) }));
         }
-        fireEvent.click(screen.getByRole('button', { name: 'Поставити вибрані в чергу' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Відновити вибрані' }));
         expect(await screen.findByText(/Додано до черги: 6. Уже в черзі: 1/)).toBeInTheDocument();
         expect(await screen.findByText('Останні спроби відновлення')).toBeInTheDocument();
         expect(restore).toHaveBeenCalledWith({ ids: [1, 2, 3, 4, 5, 6].map((i) => item(i).id) });
@@ -128,12 +128,12 @@ describe('Sync page', () => {
         fireEvent.change(screen.getByLabelText('Тип дати'), { target: { value: 'archive' } });
         fireEvent.change(from, { target: { value: '2025-11-01' } });
         fireEvent.change(screen.getByLabelText('До'), { target: { value: '2025-11-30' } });
-        expect(screen.getByRole('checkbox', { name: /Усі доступні записи/ })).toBeDisabled();
+        expect(screen.getByRole('checkbox', { name: /Вибрати всі/ })).toBeDisabled();
         fireEvent.click(screen.getByRole('button', { name: 'Застосувати' }));
         const filter = { basis: 'archive', from: '2025-11-01', to: '2025-11-30' };
         await waitFor(() => expect(list).toHaveBeenLastCalledWith(undefined, filter));
-        fireEvent.click(await screen.findByRole('checkbox', { name: /Усі доступні записи за вибраними датами/ }));
-        fireEvent.click(screen.getByRole('button', { name: 'Поставити всі вибрані в чергу' }));
+        fireEvent.click(await screen.findByRole('checkbox', { name: /Вибрати всі за період/ }));
+        fireEvent.click(screen.getByRole('button', { name: 'Відновити вибрані' }));
         expect(await screen.findByText(/Додано до черги: 149/)).toBeInTheDocument();
         expect(restore).toHaveBeenCalledWith({ filter });
     });
@@ -150,8 +150,8 @@ describe('Sync page', () => {
         expect(await screen.findByRole('alert')).toHaveTextContent('Початкова дата');
         expect(list).toHaveBeenCalledTimes(1);
         fireEvent.click(screen.getByRole('button', { name: 'Усі дати' }));
-        fireEvent.click(await screen.findByRole('checkbox', { name: /Усі доступні записи за весь час/ }));
-        fireEvent.click(screen.getByRole('button', { name: 'Поставити всі вибрані в чергу' }));
+        fireEvent.click(await screen.findByRole('checkbox', { name: /Вибрати всі за весь час/ }));
+        fireEvent.click(screen.getByRole('button', { name: 'Відновити вибрані' }));
         expect(await screen.findByText(/Додано до черги: 1/)).toBeInTheDocument();
         expect(restore).toHaveBeenCalledWith({ filter: { basis: 'deleted' } });
     });
@@ -169,13 +169,39 @@ describe('Sync page', () => {
         expect(screen.queryByRole('button', { name: 'Показати ще' })).not.toBeInTheDocument();
     });
 
+    it('shows counts for recent outcomes and retries one failed item without clearing another selection', async () => {
+        fetchStatus.mockResolvedValue(Response.json(active));
+        const failed = { ...item(1), restoreState: 'failed' as const, restoreMessage: 'Митниця не відповіла' };
+        const queued = { ...item(2), restoreState: 'queued' as const };
+        const activity = (status: 'queued' | 'running' | 'restored' | 'failed', n: number) =>
+            ({ id: 'receipt-' + n, mrn: item(n).mrn, updatedAt: '2026-12-06T10:00:00Z', status });
+        list.mockResolvedValue({
+            success: true, items: [failed, queued, item(3), { ...item(5, false), restoreState: 'failed', unavailableReason: 'Понад 3 роки.' }],
+            canRestore: true, totalCount: 4, eligibleCount: 3,
+            recentRestores: [activity('failed', 1), activity('queued', 2), activity('running', 6), activity('restored', 4)],
+        });
+        restore.mockResolvedValue({ success: true, queued: 1, alreadyQueued: 0 });
+        render(<SyncPage />);
+        const summary = await screen.findByRole('region', { name: 'Підсумок відновлення' });
+        expect(summary).toHaveTextContent(/У черзі або в роботі2.*Відновлено1.*Не вдалося1/);
+        const unrelated = screen.getByRole('checkbox', { name: /SYNTHETIC-MRN-3/ });
+        fireEvent.click(unrelated);
+        expect(screen.getByText('Вибрано: 1')).toBeInTheDocument();
+        expect(screen.getByRole('checkbox', { name: /SYNTHETIC-MRN-2/ })).toBeDisabled();
+        expect(screen.queryByRole('button', { name: /Повторити відновлення: SYNTHETIC-MRN-5/ })).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Повторити відновлення: SYNTHETIC-MRN-1' }));
+        expect(await screen.findByText(/Додано до черги: 1/)).toBeInTheDocument();
+        expect(restore).toHaveBeenCalledExactlyOnceWith({ ids: [failed.id] });
+        expect(unrelated).toBeChecked();
+    });
+
     it('offers no restoration action for a read-only account', async () => {
         fetchStatus.mockResolvedValue(Response.json({ ...active, status: 'blocked' }));
         list.mockResolvedValue({ success: true, items: [item(1)], canRestore: false });
         render(<SyncPage />);
         expect(await screen.findByRole('link', { name: 'Відкрити налаштування' })).toHaveAttribute('href', '/dashboard/settings');
         expect(await screen.findByRole('checkbox')).toBeDisabled();
-        expect(screen.queryByRole('button', { name: 'Поставити вибрані в чергу' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Відновити вибрані' })).not.toBeInTheDocument();
         expect(restore).not.toHaveBeenCalled();
     });
 });
