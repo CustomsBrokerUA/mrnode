@@ -18,6 +18,7 @@ import {
 import { Button } from "@/components/ui";
 import ExchangeRatesModal from "@/components/exchange-rates-modal";
 import GlobalSyncProgress from "@/components/global-sync-progress";
+import BackgroundSyncIndicator, { BACKGROUND_SYNC_UPDATED_EVENT } from "@/components/background-sync-indicator";
 import CompanySelector from "@/components/company-selector";
 import CompanySwitchingLoader from "@/components/company-switching-loader";
 import NotificationsPopover from "@/components/notifications-popover";
@@ -53,7 +54,6 @@ export default function DashboardLayoutClient({
     const [usdRateToday, setUsdRateToday] = useState<number | null>(null);
     const [eurRateToday, setEurRateToday] = useState<number | null>(null);
     const [ratesTodayLoading, setRatesTodayLoading] = useState(false);
-    const [autoSyncTriggered, setAutoSyncTriggered] = useState(false);
     const [isCompanySwitching, setIsCompanySwitching] = useState(false);
     const [isIdleLoggingOut, setIsIdleLoggingOut] = useState(false);
     const pathname = usePathname();
@@ -176,24 +176,15 @@ export default function DashboardLayoutClient({
             window.removeEventListener('companySwitchEnd', handleSwitchEnd);
         };
     }, []);
-    // Trigger auto-sync on login (only once)
-    useEffect(() => {
-        if (!autoSyncTriggered) {
-            setAutoSyncTriggered(true);
+    const handleBackgroundSyncDataReady = useCallback(() => {
+        window.dispatchEvent(new Event(BACKGROUND_SYNC_UPDATED_EVENT));
+        router.refresh();
+    }, [router]);
 
-            if (userProfile?.email === 'test@gmail.com') {
-                return;
-            }
-
-            triggerAutoSyncOnLogin().then(result => {
-                if (result.success) {
-                    console.log('Auto-sync triggered:', result.message);
-                } else if (result.error) {
-                    console.log('Auto-sync skipped:', result.error || result.message);
-                }
-            });
-        }
-    }, [autoSyncTriggered]);
+    // Preserve the existing login behavior only while the server explicitly disables the new feature.
+    const handleBackgroundSyncDisabled = useCallback(() => {
+        void triggerAutoSyncOnLogin().catch(() => {});
+    }, []);
 
     useEffect(() => {
         setRatesTodayLoading(true);
@@ -368,6 +359,13 @@ export default function DashboardLayoutClient({
             >
                 {/* Global Sync Progress Bar */}
                 <GlobalSyncProgress />
+                {userProfile && userProfile.email !== 'test@gmail.com' && (
+                    <BackgroundSyncIndicator
+                        key={userProfile.email}
+                        onDataReady={handleBackgroundSyncDataReady}
+                        onDisabled={handleBackgroundSyncDisabled}
+                    />
+                )}
 
                 {/* Demo Mode Banner */}
                 {userProfile?.email === 'test@gmail.com' && (

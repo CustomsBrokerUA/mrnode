@@ -51,6 +51,7 @@ model Company {
   declarations  Declaration[]
   syncHistory   SyncHistory[]
   syncJobs      SyncJob[]
+  backgroundSync BackgroundSyncState?
 }
 
 model Declaration {
@@ -354,4 +355,54 @@ model Notification {
 
   @@index([userId])
   @@index([read])
+}
+
+// Operational checkpoints only. Existing declarations are never expired by this scheduler.
+model BackgroundSyncState {
+  companyId         String   @id
+  company           Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  credentialVersion String
+  lastSeenAt        DateTime
+  nextRunAt         DateTime?
+  nextListAt        DateTime?
+  lastRecentAt      DateTime?
+  lastListKind      String?
+  lastCompletedAt   DateTime?
+  blockedReason     String?
+  days              BackgroundSyncDay[]
+  details           BackgroundSyncDetail[]
+
+  @@index([nextRunAt])
+}
+
+model BackgroundSyncDay {
+  companyId   String
+  state       BackgroundSyncState @relation(fields: [companyId], references: [companyId], onDelete: Cascade)
+  day         String
+  verifiedAt  DateTime?
+  closed      Boolean  @default(false)
+  retryAt     DateTime?
+  attempts    Int  @default(0)
+
+  @@id([companyId, day])
+}
+
+model BackgroundSyncDetail {
+  companyId   String
+  state       BackgroundSyncState @relation(fields: [companyId], references: [companyId], onDelete: Cascade)
+  guid        String
+  priorityDay String
+  retryAt     DateTime
+  attempts    Int      @default(0)
+
+  @@id([companyId, guid])
+  @@index([companyId, retryAt, priorityDay])
+}
+
+model BackgroundSyncGate {
+  id           String    @id
+  leaseId      String?
+  leaseUntil   DateTime?
+  nextRequestAt DateTime?
+  activeCompanyId String?
 }
