@@ -21,7 +21,7 @@ export default function OnboardingPage() {
         const formData = new FormData(event.currentTarget);
         const result = await saveCompanyData({}, formData);
 
-        if (result.success) {
+        if ("success" in result && result.success) {
             setStep(3);
         } else {
             alert(result.error); // Simple error handling for MVP
@@ -120,14 +120,17 @@ export default function OnboardingPage() {
                     <Card>
                         <CardHeader>
                             <CardTitle>Підключення компанії</CardTitle>
-                            <CardDescription>Введіть дані для синхронізації з митницею</CardDescription>
+                            <CardDescription>
+                                Для нової компанії заповніть усі поля. Якщо ви вже маєте доступ до компанії в MRNode,
+                                достатньо її коду. Якщо ще не маєте доступу, відкрийте запрошення від власника.
+                            </CardDescription>
                         </CardHeader>
                         <CardContent>
                             <form onSubmit={handleCompanySubmit} className="space-y-6">
                                 <div className="space-y-4">
                                     <div className="space-y-2">
                                         <Label htmlFor="companyName">Назва компанії</Label>
-                                        <Input name="companyName" id="companyName" required placeholder="ТОВ 'Приклад'" />
+                                        <Input name="companyName" id="companyName" placeholder="ТОВ 'Приклад'" />
                                     </div>
                                     <div className="space-y-2">
                                         <Label htmlFor="edrpou">ЄДРПОУ / РНОКПП</Label>
@@ -151,7 +154,6 @@ export default function OnboardingPage() {
                                         name="token"
                                         id="token"
                                         type="password"
-                                        required
                                         placeholder="Вставте ваш токен тут..."
                                         className="bg-white"
                                     />

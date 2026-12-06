@@ -38,93 +38,63 @@ export async function saveProfileData(prevState: any, formData: FormData) {
     }
 }
 
-export async function saveCompanyData(prevState: any, formData: FormData) {
-    const session = await auth();
+const invitationRequired = "Не вдалося підключити компанію. Якщо приєднуєтесь до команди, відкрийте запрошення від власника. Якщо створюєте нову компанію, перевірте її код.";
 
-    if (!session || !session.user || !session.user.email) {
-        return { error: "Неавторизований доступ" };
-    }
+function formText(formData: FormData, key: string): string {
+    const value = formData.get(key);
+    return typeof value === "string" ? value.trim() : "";
+}
 
-    const companyName = formData.get("companyName") as string;
-    const edrpou = formData.get("edrpou") as string;
-    const token = formData.get("token") as string;
-
-    if (!companyName || !edrpou || !token) {
-        return { error: "Всі поля є обов'язковими" };
-    }
+export async function saveCompanyData(_prevState: unknown, formData: FormData) {
+    const account = (await auth())?.user;
+    if (!account?.email) return { error: "Неавторизований доступ" };
+    const email = account.email;
+    const edrpou = formText(formData, "edrpou");
+    if (!edrpou) return { error: "Вкажіть ЄДРПОУ або РНОКПП" };
 
     try {
-        let userId = session.user.id;
-        if (!userId) {
-            const userByEmail = await db.user.findUnique({
-                where: { email: session.user.email },
-                select: { id: true }
-            });
-            userId = userByEmail?.id;
-        }
+        const userId = account.id || (await db.user.findUnique({
+            where: { email }, select: { id: true },
+        }))?.id;
+        if (!userId) return { error: "Неавторизований доступ" };
 
-        if (!userId) {
-            return { error: "Неавторизований доступ" };
-        }
-
-        const existingCompany = await db.company.findUnique({
-            where: { edrpou: edrpou },
-            select: { id: true, customsToken: true }
-        });
-
-        const encryptedToken = await encrypt(token);
-
-        const company = existingCompany
-            ? await db.company.update({
-                where: { id: existingCompany.id },
-                data: existingCompany.customsToken
-                    ? {}
-                    : { customsToken: encryptedToken },
-                select: { id: true }
-            })
-            : await db.company.create({
-                data: {
-                    name: companyName,
-                    edrpou: edrpou,
-                    customsToken: encryptedToken,
-                },
-                select: { id: true }
-            });
-
-        await db.userCompany.upsert({
-            where: {
-                userId_companyId: {
-                    userId: userId,
-                    companyId: company.id,
-                }
-            },
-            update: {
-                isActive: true,
-            },
-            create: {
-                userId: userId,
-                companyId: company.id,
-                role: existingCompany ? 'MEMBER' : 'OWNER',
-                isActive: true,
+        const result = await db.$transaction(async (tx) => {
+            const existing = await tx.company.findUnique({ where: { edrpou }, select: { id: true } });
+            if (existing) {
+                // Invitations are accepted by their own authenticated flow. Onboarding never grants or reactivates membership.
+                const selected = await tx.user.updateMany({
+                    where: {
+                        id: userId,
+                        companies: { some: {
+                            companyId: existing.id,
+                            isActive: true,
+                            role: { in: ["OWNER", "MEMBER", "VIEWER"] },
+                            company: { isActive: true, deletedAt: null },
+                        } },
+                    },
+                    data: { activeCompanyId: existing.id },
+                });
+                return selected.count === 1 ? { success: true } : { error: invitationRequired };
             }
-        });
 
-        await db.user.update({
-            where: { id: userId },
-            data: {
-                activeCompanyId: company.id,
-                companyId: company.id,
-            }
-        });
+            const name = formText(formData, "companyName");
+            const token = formText(formData, "token");
+            if (!name || !token) return { error: "Для нової компанії вкажіть назву й токен Держмитслужби" };
+            const company = await tx.company.create({
+                data: { name, edrpou, customsToken: await encrypt(token) }, select: { id: true },
+            });
+            await tx.userCompany.create({ data: { userId, companyId: company.id, role: "OWNER", isActive: true } });
+            await tx.user.update({ where: { id: userId }, data: { activeCompanyId: company.id, companyId: company.id } });
+            return { success: true };
+        }, { isolationLevel: "Serializable" });
 
-        revalidatePath("/dashboard");
-        return { success: true };
-
-    } catch (error: any) {
-        console.error("Onboarding Error:", error);
-        if (error.code === 'P2002') {
-            return { error: "Компанія з таким ЄДРПОУ вже існує" };
+        if (result.success) revalidatePath("/dashboard");
+        return result;
+    } catch (error: unknown) {
+        // Never turn a concurrent create into implicit access to the company created by the other request.
+        if (error && typeof error === "object" && "code" in error && error.code === "P2002") {
+            return { error: invitationRequired };
         }
-        return { error: "Помилка збереження даних: " + error.message };
+        return { error: "Не вдалося зберегти дані компанії. Спробуйте ще раз." };
     }
 }
