@@ -1,0 +1,95 @@
+import { XMLParser, XMLValidator } from 'fast-xml-parser';
+
+export type ArchiveFormBoxes = Partial<Record<string, string | readonly string[]>>;
+const parser = new XMLParser({
+    parseTagValue: false,
+    removeNSPrefix: true,
+    processEntities: false,
+    trimValues: true,
+});
+type Fields = Record<string, unknown>;
+const asObject = (v: unknown): Fields | null =>
+    v && typeof v === 'object' && !Array.isArray(v) ? v as Fields : null;
+const rows = (v: unknown): Fields[] => (Array.isArray(v) ? v : [v]).flatMap(x => {
+    const row = asObject(x);
+    return row ? [row] : [];
+});
+const val = (o: Fields | null | undefined, k: string) => {
+    const v = o?.[k];
+    return typeof v === 'string' ? v.trim() : '';
+};
+const join = (...values: string[]) => values.filter(Boolean).join(' · ');
+const partyLines = (r: Fields) => [
+    val(r, 'ccd_cl_name'), val(r, 'ccd_cl_adr'),
+    [val(r, 'ccd_cl_cnt'), val(r, 'ccd_cl_code')].filter(Boolean).join('/'),
+].filter(Boolean);
+
+// The official first sheet shows the declaration header and the first goods item.
+// Keep source text (including zeros and classification-code leading zeros).
+// Per-item charges in 47 are not declaration-level totals in box B.
+export function extractArchiveFormBoxes(stored: string | null | undefined): ArchiveFormBoxes | null {
+    if (!stored?.trim()) return null;
+    let xml = stored.trim();
+    try {
+        if (xml.startsWith('{') || xml.startsWith('[')) {
+            const embedded: unknown = asObject(JSON.parse(xml))?.data61_1;
+            if (typeof embedded !== 'string') return null;
+            xml = embedded.trim();
+        }
+        if (xml.length > 8_000_000 || !xml.startsWith('<') || /<!DOCTYPE|<!ENTITY/i.test(xml) ||
+            XMLValidator.validate(xml) !== true) return null;
+        const c = asObject(asObject(parser.parse(xml))?.ccd);
+        if (!c) return null;
+        const goods = rows(c.ccd_goods);
+        const g = goods.find(x => val(x, 'ccd_32_01') === '1') ??
+            (goods.every(x => !val(x, 'ccd_32_01')) ? goods[0] : undefined);
+        const boxes: ArchiveFormBoxes = {};
+        const add = (box: string, content: string | string[]) => {
+            const input = typeof content === 'string' ? [content] : content;
+            const cleaned = input.filter(x => !!x.trim()).slice(0, 40).map(x => x.slice(0, 3500));
+            if (cleaned.length) boxes[box] = cleaned;
+        };
+        const headFields: Record<string, string[]> = {
+            '1': ['ccd_01_01', 'ccd_01_02', 'ccd_01_03'], '3': ['ccd_03_01', 'ccd_03_02'], '4': ['ccd_04_02'],
+            '5': ['ccd_05_01'], '6': ['ccd_06_01'], '7': ['ccd_07_04'], '11': ['ccd_11_01'], '12': ['ccd_12_01'],
+            '15а': ['ccd_15_01'], '17а': ['ccd_17_01'],
+            '19': ['ccd_19_01'], '20': ['ccd_20_01', 'ccd_20_cnt', 'ccd_20_02'], '22': ['ccd_22_01', 'ccd_22_02'],
+            '23': ['ccd_23_01'], '24': ['ccd_24_01', 'ccd_24_02'], '25': ['ccd_25_01'], '26': ['ccd_26_01'],
+            '27': ['ccd_27_01'], '29': ['ccd_29_01'], '30': ['ccd_30_01'], '48': ['ccd_48_01'], '53': ['ccd_53_01'],
+        };
+        for (const [box, keys] of Object.entries(headFields)) add(box, join(...keys.map(k => val(c, k))));
+        add('A', val(c, 'MRN') || [val(c, 'ccd_07_01'), val(c, 'ccd_07_02'), val(c, 'ccd_07_03')].filter(Boolean).join('/'));
+        const party = rows(c.ccd_clients ?? c.ccd_client);
+        for (const box of ['2', '8', '9', '14', '50']) {
+            add(box, party.filter(x => val(x, 'ccd_cl_gr') === box).flatMap(partyLines));
+        }
+        const transport = rows(c.ccd_transport);
+        for (const box of ['18', '21']) {
+            add(box, transport.filter(x => val(x, 'ccd_trn_gr') === box).map(x => join(val(x,'ccd_trn_name'), val(x,'ccd_trn_cnt'))));
+        }
+        add('28', rows(c.ccd_banks ?? c.ccd_bank).filter(x => val(x,'ccd_bn_gr') === '28')
+            .map(x => join(val(x,'ccd_bn_name'), val(x,'ccd_bn_code'), val(x,'ccd_bn_mfo'))));
+        const goodsFields: Record<string, string[]> = {
+            '31': ['ccd_31_01'], '32': ['ccd_32_01'], '33': ['ccd_33_01', 'ccd_33_02', 'ccd_33_03'],
+            '34': ['ccd_34_01'], '35': ['ccd_35_01'], '36': ['ccd_36_02', 'ccd_36_03', 'ccd_36_04'],
+            '37': ['ccd_37_01', 'ccd_37_02', 'ccd_37_03', 'ccd_37_04'], '38': ['ccd_38_01'], '39': ['ccd_39_01'],
+            '41': ['ccd_41_01'], '42': ['ccd_42_01'], '43': ['ccd_43_01'], '45': ['ccd_45_01'], '46': ['ccd_46_01'],
+        };
+        if (g) for (const [box, keys] of Object.entries(goodsFields)) add(box, join(...keys.map(k => val(g, k))));
+        add('40', rows(g?.ccd_goods_prv).map(x => join(val(x, 'ccd_doc_code'), val(x, 'ccd_doc_name'), val(x, 'ccd_doc_date_beg'))));
+        const documentLines = rows(c.ccd_docs ?? c.ccd_doc).concat(rows(g?.ccd_goods_docs)).map(x =>
+            join(val(x, 'ccd_doc_code'), val(x, 'ccd_doc_nom') || val(x, 'ccd_doc_name'), val(x, 'ccd_doc_dat') || val(x, 'ccd_doc_date_beg')));
+        add('44', [...new Set(documentLines)]);
+        add('47', rows(g?.ccd_goods_pay).filter(x => val(x, 'ccd_47_hidden') !== '1').map(x => {
+            const code = val(x, 'ccd_47_code'), base = val(x, 'ccd_47_base'), rate = val(x, 'ccd_47_tax');
+            const amount = val(x, 'ccd_47_sum'), method = val(x, 'ccd_47_sp');
+            return join(code, base && 'База: '+base, rate && 'Ставка: '+rate,
+                amount && 'Сума: '+[amount,val(x,'ccd_47_cur')].filter(Boolean).join(' '), method && 'СП: '+method);
+        }));
+        add('B', rows(c.ccd_payments).map(x => join(val(x,'ccd_pay_code'), val(x,'ccd_pay_sum'), val(x,'ccd_pay_cur'), val(x,'ccd_pay_sp'))));
+        add('54', ['ccd_54_01','ccd_54_03','ccd_54_05','ccd_54_02'].map(k => val(c,k)));
+        return Object.keys(boxes).length ? boxes : null;
+    } catch {
+        return null;
+    }
+}

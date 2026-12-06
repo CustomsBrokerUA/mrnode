@@ -1,6 +1,13 @@
 'use client';
 
 import React, { useCallback, useState, useMemo, useRef, useEffect } from "react";
+import dynamic from "next/dynamic";
+import type { PilotDeclarationBoxes } from './components/pilot-declaration';
+
+const PilotDeclarationDrawer = dynamic(
+    () => import('./components/pilot-declaration').then(module => module.PilotDeclarationDrawer),
+    { ssr: false }
+);
 import { Button, Input, cn } from "@/components/ui";
 import { Search, FileSpreadsheet, Eye, Trash2, Calendar, ChevronLeft, ChevronRight, ArrowUpDown, ArrowUp, ArrowDown, SlidersHorizontal, X, Download, RotateCcw, Table, LayoutGrid, List } from "lucide-react";
 // No router needed - all state is client-side
@@ -50,10 +57,14 @@ interface ArchivePageClientProps {
     activeTab?: 'list60' | 'list61';
     statistics?: ArchiveStatistics | null;
     activeCompanyId?: string;
+    archiveFormPilot?: boolean;
 }
 
 export default function ArchivePageClient({
     declarations,
+    total,
+    totalPages: initialTotalPages,
+    archiveFormPilot = false,
     activeCompanyId = ''
 }: ArchivePageClientProps) {
     // Safety check: ensure declarations is always an array
@@ -92,8 +103,8 @@ export default function ArchivePageClient({
     const [currentPage, setCurrentPage] = useState(1);
     const [itemsPerPage, setItemsPerPage] = useState<number>(20);
 
-    const [serverTotal, setServerTotal] = useState<number>(initialDeclarations.length);
-    const [serverTotalPages, setServerTotalPages] = useState<number>(1);
+    const [serverTotal, setServerTotal] = useState<number>(total ?? initialDeclarations.length);
+    const [serverTotalPages, setServerTotalPages] = useState<number>(initialTotalPages ?? 1);
 
     // Sorting state - read from URL or props
     const [sortColumn, setSortColumn] = useState<SortColumn | null>(null);
@@ -163,8 +174,46 @@ export default function ArchivePageClient({
             : [];
     }, [selectedCompanyIds]);
 
-    // Quick preview state
+    // The experimental layout follows one company, never a combined view.
+    const pilotLayout = archiveFormPilot && activeTab === 'list61' &&
+        (sanitizedSelectedCompanyIds.length === 0 ||
+            (sanitizedSelectedCompanyIds.length === 1 && sanitizedSelectedCompanyIds[0] === activeCompanyId));
     const [previewDoc, setPreviewDoc] = useState<DeclarationWithRawData | null>(null);
+    const [formDoc, setFormDoc] = useState<DeclarationWithRawData | null>(null);
+    const [formResult, setFormResult] = useState<{
+        id: string; state: 'ready' | 'unavailable'; boxes?: PilotDeclarationBoxes | null;
+    } | null>(null);
+
+    const openPreview = useCallback((doc: DeclarationWithRawData) => {
+        if (pilotLayout && doc.companyId === activeCompanyId) {
+            setFormResult(null);
+            setFormDoc(doc);
+        } else {
+            setPreviewDoc(doc);
+        }
+    }, [pilotLayout, activeCompanyId]);
+
+    useEffect(() => {
+        if (!pilotLayout || !formDoc) return;
+        const id = formDoc.id;
+        const controller = new AbortController();
+        void fetch(`/api/archive/form/${encodeURIComponent(id)}`, { signal: controller.signal, cache: 'no-store' })
+            .then(async response => {
+                if (!response.ok) throw new Error('Archive form unavailable');
+                const payload: { boxes: PilotDeclarationBoxes | null } = await response.json();
+                if (!controller.signal.aborted) setFormResult({
+                    id, state: payload.boxes ? 'ready' : 'unavailable', boxes: payload.boxes,
+                });
+            })
+            .catch(() => {
+                if (!controller.signal.aborted) setFormResult({ id, state: 'unavailable' });
+            });
+        return () => controller.abort();
+    }, [formDoc, pilotLayout]);
+
+    useEffect(() => {
+        if (!pilotLayout) setFormDoc(null);
+    }, [pilotLayout]);
 
     // Grouping state
     const [groupByDate, setGroupByDate] = useState(false);
@@ -279,12 +328,22 @@ export default function ArchivePageClient({
     // Loading state for tab switching
     const [isProcessing, setIsProcessing] = useState(false);
 
-    // Load declarations from server based on active filters.
-    // We fetch only the current page to keep memory usage bounded.
+    // The pilot receives a true, counted first page from the same action. Avoid
+    // repeating that request on hydration, including the active-company selector's
+    // initial callback. Once filters change, never reuse the old seeded results.
+    const mayReuseSeed = useRef(archiveFormPilot);
+    const [archiveLoadError, setArchiveLoadError] = useState(false);
     useEffect(() => {
+        const emptyFilters = !searchTerm && !filterDateFrom && !filterDateTo && !filterCustomsOffice &&
+            filterCurrency === 'all' && !filterConsignor && !filterConsignee && !filterRepresentative &&
+            !filterCarrier && !filterBank && !filterContractHolder && !filterHSCode && !filterDeclarationType;
+        if (mayReuseSeed.current && pilotLayout && emptyFilters && backgroundSyncVersion === 0 &&
+            currentPage === 1 && itemsPerPage === 20 && sortColumn === null && sortDirection === 'desc') return;
+        mayReuseSeed.current = false;
         let cancelled = false;
         const timer = setTimeout(() => {
             setIsListLoading(true);
+            setArchiveLoadError(false);
 
             (async () => {
                 try {
@@ -337,6 +396,8 @@ export default function ArchivePageClient({
                             setServerTotalPages(fallbackTotalPages);
                         }
                     }
+                } catch {
+                    if (!cancelled) setArchiveLoadError(true);
                 } finally {
                     if (!cancelled) {
                         setIsListLoading(false);
@@ -350,6 +411,7 @@ export default function ArchivePageClient({
             clearTimeout(timer);
         };
     }, [
+        pilotLayout,
         backgroundSyncVersion,
         activeTab,
         currentPage,
@@ -430,16 +492,19 @@ export default function ArchivePageClient({
 
     const [serverStatistics, setServerStatistics] = useState<any | null>(null);
     const [isStatsLoading, setIsStatsLoading] = useState(false);
+    const [statsExpanded, setStatsExpanded] = useState(false);
+    const [statsError, setStatsError] = useState(false);
 
     // Server-side statistics (for full DB, not just the currently loaded declarations)
     useEffect(() => {
-        if (activeTab !== 'list61') {
+        if (activeTab !== 'list61' || (pilotLayout && !statsExpanded)) {
             return;
         }
 
         let cancelled = false;
         const timer = setTimeout(() => {
             setIsStatsLoading(true);
+            setStatsError(false);
 
             (async () => {
                 try {
@@ -466,6 +531,8 @@ export default function ArchivePageClient({
                     if (!cancelled) {
                         setServerStatistics(stats);
                     }
+                } catch {
+                    if (!cancelled) setStatsError(true);
                 } finally {
                     if (!cancelled) {
                         setIsStatsLoading(false);
@@ -479,6 +546,8 @@ export default function ArchivePageClient({
             clearTimeout(timer);
         };
     }, [
+        pilotLayout,
+        statsExpanded,
         backgroundSyncVersion,
         activeTab,
         filters.dateFrom,
@@ -864,6 +933,51 @@ export default function ArchivePageClient({
 
     }, [someSelected]);
 
+    const statsContent = (
+        <ArchiveStatistics
+                    statistics={serverStatistics || clientStatistics || { total: 0, totalCustomsValue: 0, totalInvoiceValue: 0, totalItems: 0, topConsignors: [], topConsignees: [], topRepresentatives: [], topCarriers: [], topBanks: [], topContractHolders: [], topHSCodes: [], topDeclarationTypes: [], topCustomsOffices: [] }}
+                    statsSettings={statsSettings}
+                    isMounted={isMounted}
+                    onSettingsClick={() => setShowStatsSettings(true)}
+                    onFilterByType={(type) => {
+                        setFilterDeclarationType(type);
+                        setCurrentPage(1);
+                    }}
+                    onFilterByOffice={(office) => {
+                        setFilterCustomsOffice(office);
+                        setCurrentPage(1);
+                    }}
+                    onFilterByConsignor={(name) => {
+                        setFilterConsignor(name);
+                        setCurrentPage(1);
+                    }}
+                    onFilterByConsignee={(name) => {
+                        setFilterConsignee(name);
+                        setCurrentPage(1);
+                    }}
+                    onFilterByRepresentative={(name) => {
+                        setFilterRepresentative(name);
+                        setCurrentPage(1);
+                    }}
+                    onFilterByCarrier={(name) => {
+                        setFilterCarrier(name);
+                        setCurrentPage(1);
+                    }}
+                    onFilterByBank={(name) => {
+                        setFilterBank(name);
+                        setCurrentPage(1);
+                    }}
+                    onFilterByContractHolder={(name) => {
+                        setFilterContractHolder(name);
+                        setCurrentPage(1);
+                    }}
+                    onFilterByHSCode={(code) => {
+                        setFilterHSCode(code);
+                        setCurrentPage(1);
+                    }}
+                />
+    );
+
     return (
         <div className="space-y-6 max-w-7xl mx-auto">
             {isExtendedExporting && extendedExportProgress && (
@@ -962,7 +1076,9 @@ export default function ArchivePageClient({
                 <div className="flex items-center gap-2">
                     <CompanyFilter
                         onFilterChange={(companyIds) => {
-                            setSelectedCompanyIds(companyIds);
+                            setSelectedCompanyIds(previous =>
+                                previous.length === companyIds.length && previous.every((id, index) => id === companyIds[index])
+                                    ? previous : companyIds);
                             setCurrentPage(1);
                         }}
                         activeCompanyId={activeCompanyId}
@@ -989,51 +1105,7 @@ export default function ArchivePageClient({
                 </div>
             </div>
 
-            {/* Statistics - Only show for list61 */}
-            {activeTab === 'list61' && (
-                <ArchiveStatistics
-                    statistics={serverStatistics || clientStatistics || { total: 0, totalCustomsValue: 0, totalInvoiceValue: 0, totalItems: 0, topConsignors: [], topConsignees: [], topRepresentatives: [], topCarriers: [], topBanks: [], topContractHolders: [], topHSCodes: [], topDeclarationTypes: [], topCustomsOffices: [] }}
-                    statsSettings={statsSettings}
-                    isMounted={isMounted}
-                    onSettingsClick={() => setShowStatsSettings(true)}
-                    onFilterByType={(type) => {
-                        setFilterDeclarationType(type);
-                        setCurrentPage(1);
-                    }}
-                    onFilterByOffice={(office) => {
-                        setFilterCustomsOffice(office);
-                        setCurrentPage(1);
-                    }}
-                    onFilterByConsignor={(name) => {
-                        setFilterConsignor(name);
-                        setCurrentPage(1);
-                    }}
-                    onFilterByConsignee={(name) => {
-                        setFilterConsignee(name);
-                        setCurrentPage(1);
-                    }}
-                    onFilterByRepresentative={(name) => {
-                        setFilterRepresentative(name);
-                        setCurrentPage(1);
-                    }}
-                    onFilterByCarrier={(name) => {
-                        setFilterCarrier(name);
-                        setCurrentPage(1);
-                    }}
-                    onFilterByBank={(name) => {
-                        setFilterBank(name);
-                        setCurrentPage(1);
-                    }}
-                    onFilterByContractHolder={(name) => {
-                        setFilterContractHolder(name);
-                        setCurrentPage(1);
-                    }}
-                    onFilterByHSCode={(code) => {
-                        setFilterHSCode(code);
-                        setCurrentPage(1);
-                    }}
-                />
-            )}
+            {!pilotLayout && activeTab === 'list61' && statsContent}
 
             {/* Tabs and View Mode */}
             <div className="flex items-center justify-between gap-4">
@@ -1108,10 +1180,12 @@ export default function ArchivePageClient({
                     <div className="flex-1 relative">
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
                         <Input
-                            placeholder={searchPlaceholder}
+                            aria-label="Пошук декларацій"
+                            placeholder={pilotLayout ? 'Номер МД або назва компанії' : searchPlaceholder}
                             value={searchTerm}
                             onChange={(e) => {
                                 setSearchTerm(e.target.value);
+                                if (pilotLayout) setCurrentPage(1);
                                 // URL will be updated by useEffect with debounce
                             }}
                             className="pl-10"
@@ -1391,6 +1465,9 @@ export default function ArchivePageClient({
                 )}
             </div>
 
+            {archiveLoadError && <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">
+                Не вдалося оновити список. Змініть фільтр або оновіть сторінку.
+            </p>}
             {/* Main List View */}
             <div className="bg-white rounded-lg border border-slate-200">
                 {viewMode === 'table' && (
@@ -1409,7 +1486,7 @@ export default function ArchivePageClient({
                         handleSort={handleSort}
                         sortColumn={sortColumn}
                         sortDirection={sortDirection}
-                        onPreview={setPreviewDoc}
+                        onPreview={openPreview}
                         onDelete={handleDeleteOne}
                         isDeleting={isDeleting}
                         declarations={declarations}
@@ -1428,7 +1505,7 @@ export default function ArchivePageClient({
                         useVirtualization={useVirtualization}
                         selectedIds={selectedIds}
                         handleSelectOne={handleSelectOne}
-                        onPreview={setPreviewDoc}
+                        onPreview={openPreview}
                         declarations={declarations}
                     />
                 )}
@@ -1436,6 +1513,7 @@ export default function ArchivePageClient({
                 {/* Compact List View */}
                 {viewMode === 'compact' && (
                     <CompactView
+                        pilotLayout={pilotLayout}
                         activeTab={activeTab}
                         sortedDocs={sortedDocs}
                         paginatedDocs={paginatedDocs}
@@ -1444,7 +1522,7 @@ export default function ArchivePageClient({
                         useVirtualization={useVirtualization}
                         selectedIds={selectedIds}
                         handleSelectOne={handleSelectOne}
-                        onPreview={setPreviewDoc}
+                        onPreview={openPreview}
                         declarations={declarations}
                     />
                 )}
@@ -1532,6 +1610,36 @@ export default function ArchivePageClient({
                     </div>
                 </div>
             )}
+
+            {pilotLayout && (
+                <details className="rounded-lg border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900"
+                    onToggle={event => setStatsExpanded(event.currentTarget.open)}>
+                    <summary className="cursor-pointer px-4 py-3 font-semibold">Статистика вибірки</summary>
+                    {statsExpanded && <div className="px-4 pb-4">
+                        {isStatsLoading || (!serverStatistics && !statsError)
+                            ? <p role="status">Завантажуємо статистику…</p>
+                            : statsError ? <p role="alert">Не вдалося завантажити статистику.</p> : statsContent}
+                    </div>}
+                </details>
+            )}
+
+            {pilotLayout && formDoc && <PilotDeclarationDrawer
+                open
+                onClose={() => { setFormDoc(null); setFormResult(null); }}
+                record={{
+                    mrn: getMDNumber(formDoc.rawData, formDoc.mrn) || formDoc.mrn || formDoc.customsId,
+                    date: new Intl.DateTimeFormat('uk-UA', { timeZone: 'Europe/Kyiv' }).format(
+                        new Date(formDoc.summary?.registeredDate ?? formDoc.date)
+                    ),
+                    type: formDoc.summary?.declarationType,
+                    status: formDoc.status === 'R' ? 'Оформлено' : formDoc.status === 'N' ? 'Анульована' :
+                        formDoc.status === 'F' ? 'Відкликана / відмовлена' :
+                        statusLabels[formDoc.status as keyof typeof statusLabels] ?? formDoc.status,
+                    fullDetailsHref: `/dashboard/archive/${encodeURIComponent(formDoc.id)}`,
+                }}
+                boxes={formResult?.id === formDoc.id ? formResult.boxes : null}
+                state={formResult?.id === formDoc.id ? formResult.state : 'loading'}
+            />}
 
             {/* Quick Preview Modal */}
             <QuickPreviewModal

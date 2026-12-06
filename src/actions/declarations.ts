@@ -336,7 +336,7 @@ export async function getDeclarationsPaginated(
     }
 
     // Build orderBy clause
-    let orderBy: any = { date: 'desc' }; // Default sort
+    let orderBy: Prisma.DeclarationOrderByWithRelationInput | Prisma.DeclarationOrderByWithRelationInput[] = { date: 'desc' };
 
     if (sortColumn) {
         switch (sortColumn) {
@@ -373,7 +373,12 @@ export async function getDeclarationsPaginated(
         }
     }
 
-    // Calculate skip
+    // A unique last key makes offset pagination stable for otherwise tied rows.
+    // Preserve the existing primary/secondary sort and append only the tie-break.
+    const stableOrderBy: Prisma.DeclarationOrderByWithRelationInput[] = [
+        ...(Array.isArray(orderBy) ? orderBy : [orderBy]),
+        { id: 'asc' },
+    ];
     const skip = (page - 1) * pageSize;
 
     // Get total count and declarations in parallel
@@ -383,7 +388,7 @@ export async function getDeclarationsPaginated(
             where,
             skip,
             take: pageSize,
-            orderBy,
+            orderBy: stableOrderBy,
             select: {
                 id: true,
                 customsId: true,
@@ -405,7 +410,7 @@ export async function getDeclarationsPaginated(
                         hsCode: true
                     }
                 } : false,
-            } as any
+            }
         })
     ]);
 
