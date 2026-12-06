@@ -26,6 +26,7 @@ import {
 } from './hooks';
 import CompanyFilter from '@/components/company-filter';
 import { setArchivePartyQueryParams } from '@/lib/archive-party-filters';
+import { BACKGROUND_SYNC_UPDATED_EVENT } from '@/components/background-sync-indicator';
 
 interface ArchiveStatistics {
     total: number;
@@ -59,6 +60,13 @@ export default function ArchivePageClient({
     const initialDeclarations = Array.isArray(declarations) ? declarations : [];
     const [loadedDeclarations, setLoadedDeclarations] = useState<Declaration[]>(initialDeclarations);
     const [isListLoading, setIsListLoading] = useState(false);
+    const [backgroundSyncVersion, setBackgroundSyncVersion] = useState(0);
+
+    useEffect(() => {
+        const refresh = () => setBackgroundSyncVersion(version => version + 1);
+        window.addEventListener(BACKGROUND_SYNC_UPDATED_EVENT, refresh);
+        return () => window.removeEventListener(BACKGROUND_SYNC_UPDATED_EVENT, refresh);
+    }, []);
     const [activeTab, setActiveTab] = useState<'list60' | 'list61'>('list61');
     const [searchTerm, setSearchTerm] = useState("");
     const [showDeletePeriodModal, setShowDeletePeriodModal] = useState(false);
@@ -342,6 +350,7 @@ export default function ArchivePageClient({
             clearTimeout(timer);
         };
     }, [
+        backgroundSyncVersion,
         activeTab,
         currentPage,
         itemsPerPage,
@@ -470,6 +479,7 @@ export default function ArchivePageClient({
             clearTimeout(timer);
         };
     }, [
+        backgroundSyncVersion,
         activeTab,
         filters.dateFrom,
         filters.dateTo,

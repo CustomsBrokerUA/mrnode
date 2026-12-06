@@ -1,0 +1,301 @@
+import 'server-only';
+import { createHash, randomUUID } from 'node:crypto';
+import type { Prisma } from '@prisma/client';
+import { db } from '@/lib/db';
+import { getBackgroundSyncPilotCompanyWhere } from './background-sync-config';
+import { countUnverifiedDays, selectBackgroundSyncList } from './background-sync-planner';
+import {
+    BACKGROUND_SYNC_POLL_INTERVAL_MS, getBackgroundSyncHistoryFloor, getBackgroundSyncRetryDecision,
+    getBackgroundSyncToday, isBackgroundSyncOnline,
+} from './background-sync-policy';
+
+const GATE = 'customs';
+const TICK_MS = 5_000;
+const LEASE_MS = 90_000;
+const COOLDOWN_MS = 6 * 60 * 60_000;
+const MINUTE_MS = 60_000;
+type Failure = { status?: number; code: string; retryAfter?: string | number };
+
+function credentialVersion(token: string): string {
+    return createHash('sha256').update(token).digest('hex');
+}
+
+async function isBackgroundSyncCompanyEnabled(companyId: string) {
+    const scope = getBackgroundSyncPilotCompanyWhere();
+    if (!scope) return false;
+    const company = await db.company.findFirst({ where: { ...scope, id: companyId }, select: { id: true } });
+    return !!company && !!getBackgroundSyncPilotCompanyWhere();
+}
+
+export async function recordBackgroundSyncPresence(companyId: string, token: string, now = new Date()) {
+    if (!await isBackgroundSyncCompanyEnabled(companyId)) return;
+    const version = credentialVersion(token);
+    await db.backgroundSyncState.createMany({
+        data: [{ companyId, credentialVersion: version, lastSeenAt: now, nextRunAt: now }],
+        skipDuplicates: true,
+    });
+    // Competing dashboard tabs cannot rewind the last-seen timestamp or skip Retry-After.
+    await db.backgroundSyncState.updateMany({ where: { companyId, lastSeenAt: { lt: now } }, data: { lastSeenAt: now } });
+    const reset = await db.backgroundSyncState.updateMany({
+        where: { companyId, credentialVersion: { not: version } },
+        data: { credentialVersion: version, blockedReason: null, nextRunAt: now },
+    });
+    if (!reset.count) {
+        await db.backgroundSyncState.updateMany({
+            where: { companyId, blockedReason: null, nextRunAt: null },
+            data: { nextRunAt: now },
+        });
+    }
+}
+
+export async function getBackgroundSyncStatus(companyId: string, now = new Date()) {
+    if (!await isBackgroundSyncCompanyEnabled(companyId)) return { enabled: false };
+    const floor = getBackgroundSyncHistoryFloor(now);
+    const today = getBackgroundSyncToday(now);
+    const [state, details, gate] = await Promise.all([
+        db.backgroundSyncState.findUnique({
+            where: { companyId },
+            select: {
+                lastCompletedAt: true, lastRecentAt: true, lastSeenAt: true, nextRunAt: true, blockedReason: true,
+                days: { where: { day: { gte: floor, lte: today } }, select: { day: true, closed: true, verifiedAt: true } },
+            },
+        }),
+        db.backgroundSyncDetail.count({ where: { companyId, priorityDay: { gte: floor } } }),
+        db.backgroundSyncGate.findUnique({ where: { id: GATE }, select: { activeCompanyId: true, leaseUntil: true, nextRequestAt: true } }),
+    ]);
+    if (!state) return { enabled: true, status: 'idle' };
+    const pendingDays = countUnverifiedDays(now, state.days);
+    const active = gate?.activeCompanyId === companyId && !!gate?.leaseUntil && gate.leaseUntil > now;
+    const freshnessDue = isBackgroundSyncOnline(state.lastSeenAt, now) &&
+        (!state.lastRecentAt || now.getTime() - state.lastRecentAt.getTime() >= 2 * BACKGROUND_SYNC_POLL_INTERVAL_MS);
+    const hasWork = pendingDays > 0 || details > 0 || freshnessDue;
+    const status = state.blockedReason ? 'blocked'
+        : active ? 'syncing'
+        : hasWork ? (state.nextRunAt && state.nextRunAt <= now && (!gate?.nextRequestAt || gate.nextRequestAt <= now) ? 'syncing' : 'waiting')
+        : 'up-to-date';
+    return { enabled: true, status, lastCompletedAt: state.lastCompletedAt, pendingDays, pendingDetails: details };
+}
+
+function classify(failure: Failure, attempt: number, now: Date) {
+    const result = getBackgroundSyncRetryDecision({ failure, attempt, now });
+    if (!result.retry && (result.reason === 'auth-denied' || ['TOKEN_MISSING', 'AUTH', 'ACCESS_DENIED'].includes(failure.code))) {
+        return { blocked: true, retryAt: null, gateUntil: null };
+    }
+    // A finite retry burst followed by slow reconciliation, not a tight loop on bad/malformed responses.
+    // Evaluate the first attempt as well, so Retry-After is honored even after the burst is exhausted.
+    const first = getBackgroundSyncRetryDecision({ failure, attempt: 1, now });
+    const retryAt = result.retry ? result.retryAt : new Date(Math.max(
+        now.getTime() + COOLDOWN_MS, first.retry ? first.retryAt.getTime() : 0,
+    ));
+    return { blocked: false, retryAt, gateUntil: first.retry && first.reason === 'rate-limit' ? retryAt : null };
+}
+
+export async function runBackgroundSyncTick() {
+    const started = new Date();
+    const scope = getBackgroundSyncPilotCompanyWhere(started);
+    if (!scope) return;
+    const state = await db.backgroundSyncState.findFirst({
+        where: { company: scope, nextRunAt: { lte: started }, blockedReason: null },
+        orderBy: [{ nextRunAt: 'asc' }, { companyId: 'asc' }],
+        select: { companyId: true },
+    });
+    if (!state || !getBackgroundSyncPilotCompanyWhere()) return;
+    const companyId = state.companyId;
+    const leaseId = randomUUID();
+    await db.backgroundSyncGate.createMany({ data: [{ id: GATE }], skipDuplicates: true });
+    if (!getBackgroundSyncPilotCompanyWhere()) return;
+    const claim = await db.backgroundSyncGate.updateMany({
+        where: { id: GATE, AND: [
+            { OR: [{ leaseUntil: null }, { leaseUntil: { lte: started } }] },
+            { OR: [{ nextRequestAt: null }, { nextRequestAt: { lte: started } }] },
+        ] },
+        data: { leaseId, leaseUntil: new Date(started.getTime() + LEASE_MS), activeCompanyId: companyId },
+    });
+    if (!claim.count) return;
+    const timer = setInterval(() => {
+        const now = new Date();
+        void db.backgroundSyncGate.updateMany({
+            where: { id: GATE, leaseId, leaseUntil: { gt: now } },
+            data: { leaseUntil: new Date(now.getTime() + LEASE_MS) },
+        }).catch(() => {});
+    }, LEASE_MS / 3);
+    timer.unref();
+
+    try {
+        const activeScope = getBackgroundSyncPilotCompanyWhere();
+        if (!activeScope) return;
+        const run = await db.backgroundSyncState.findFirst({
+            where: { companyId, company: activeScope },
+            include: { company: { select: { customsToken: true, syncSettings: true } } },
+        }).catch(() => null);
+        if (!run || run.blockedReason || !run.nextRunAt || run.nextRunAt > started) return;
+        async function checkpoint<T>(
+            write: (tx: Prisma.TransactionClient) => Promise<T>,
+            gateUntil?: Date | null,
+        ) {
+            const now = new Date();
+            return db.$transaction(async (tx) => {
+                const lock = await tx.backgroundSyncGate.updateMany({
+                    where: { id: GATE, leaseId, leaseUntil: { gt: now } },
+                    data: { leaseUntil: new Date(now.getTime() + LEASE_MS), ...(gateUntil ? { nextRequestAt: gateUntil } : {}) },
+                });
+                if (!lock.count) return;
+                // Do not commit checkpoints using credentials superseded while a request was in flight.
+                const current = await tx.backgroundSyncState.updateMany({
+                    where: { companyId, credentialVersion: run!.credentialVersion },
+                    data: { nextRunAt: now },
+                });
+                if (!current.count) return;
+                return write(tx);
+            });
+        }
+        if (!run.company.customsToken || credentialVersion(run.company.customsToken) !== run.credentialVersion) {
+            await checkpoint((tx) => tx.backgroundSyncState.update({
+                where: { companyId }, data: { nextRunAt: null, blockedReason: 'TOKEN_OR_COMPANY' },
+            }));
+            return;
+        }
+        // A legacy/manual task that is still reporting progress gets priority during the transition.
+        const manual = await db.syncJob.findFirst({
+            where: { companyId, status: 'processing', updatedAt: { gte: new Date(started.getTime() - 10 * MINUTE_MS) } },
+            select: { id: true },
+        });
+        if (manual) {
+            await checkpoint((tx) => tx.backgroundSyncState.update({
+                where: { companyId }, data: { nextRunAt: new Date(started.getTime() + MINUTE_MS) },
+            }));
+            return;
+        }
+
+        const settings = run.company.syncSettings;
+        const rawDelay = settings && typeof settings === 'object' && !Array.isArray(settings)
+            ? Number(settings.requestDelay) : NaN;
+        const delayMs = (Number.isFinite(rawDelay) ? Math.min(10, Math.max(1, Math.floor(rawDelay))) : 1) * 1000;
+        const requestGate = (now: Date, provider?: Date | null) =>
+            new Date(Math.max(now.getTime() + delayMs, provider?.getTime() ?? 0));
+        const floor = getBackgroundSyncHistoryFloor(started);
+        const today = getBackgroundSyncToday(started);
+        const [days, nextDetail] = await Promise.all([
+            db.backgroundSyncDay.findMany({ where: { companyId, day: { gte: floor, lte: today } } }),
+            db.backgroundSyncDetail.findFirst({
+                where: { companyId, retryAt: { lte: started }, priorityDay: { gte: floor } },
+                orderBy: [{ priorityDay: 'desc' }, { retryAt: 'asc' }],
+            }),
+        ]);
+        const list = selectBackgroundSyncList({ now: started, lastSeenAt: run.lastSeenAt, lastRecentAt: run.lastRecentAt,
+            lastListKind: run.lastListKind, checkpoints: days });
+        const nextListAt = run.nextListAt ?? started;
+
+        if (list && nextListAt <= started) {
+            // Persist the per-company request budget before contacting Customs; restart must not reset it.
+            const budget = await checkpoint((tx) => tx.backgroundSyncState.update({
+                where: { companyId }, data: {
+                    nextListAt: new Date(started.getTime() + BACKGROUND_SYNC_POLL_INTERVAL_MS), lastListKind: list.kind,
+                },
+            }));
+            if (!budget) return;
+            const dateTo = list.days[0];
+            const { loadBackgroundSyncList } = await import('./background-sync-customs');
+            if (!await isBackgroundSyncCompanyEnabled(companyId)) return;
+            const result = await loadBackgroundSyncList(companyId, list.days[list.days.length - 1], dateTo);
+            const finished = new Date();
+            if (result.ok) {
+                await checkpoint(async (tx) => {
+                    for (const day of list.days) {
+                        const saved = { verifiedAt: finished, closed: day < today, retryAt: null, attempts: 0 };
+                        await tx.backgroundSyncDay.upsert({
+                            where: { companyId_day: { companyId, day } }, create: { companyId, day, ...saved }, update: saved,
+                        });
+                    }
+                    if (result.guids.length) {
+                        await tx.backgroundSyncDetail.createMany({
+                            data: [...new Set(result.guids)].map((guid) => ({ companyId, guid, priorityDay: dateTo, retryAt: finished })),
+                            skipDuplicates: true,
+                        });
+                    }
+                    await tx.backgroundSyncState.update({ where: { companyId }, data: {
+                        lastCompletedAt: finished, ...(dateTo === today ? { lastRecentAt: finished } : {}),
+                    } });
+                }, requestGate(finished));
+            } else {
+                const attempts = Math.max(0, ...days.filter((row) => list.days.includes(row.day)).map((row) => row.attempts)) + 1;
+                const failure = classify(result.failure, attempts, finished);
+                await checkpoint(async (tx) => {
+                    for (const day of list.days) {
+                        const saved = { retryAt: failure.retryAt, attempts };
+                        await tx.backgroundSyncDay.upsert({
+                            where: { companyId_day: { companyId, day } }, create: { companyId, day, ...saved }, update: saved,
+                        });
+                    }
+                    if (failure.blocked) await tx.backgroundSyncState.update({ where: { companyId }, data: { blockedReason: 'CUSTOMS_ACCESS', nextRunAt: null } });
+                }, requestGate(finished, failure.gateUntil));
+            }
+            return;
+        }
+        if (nextDetail) {
+            const { loadBackgroundSyncDetail } = await import('./background-sync-customs');
+            if (!await isBackgroundSyncCompanyEnabled(companyId)) return;
+            const result = await loadBackgroundSyncDetail(companyId, nextDetail.guid);
+            const finished = new Date();
+            if (result.ok) {
+                await checkpoint(async (tx) => {
+                    await tx.backgroundSyncDetail.deleteMany({ where: { companyId, guid: nextDetail.guid } });
+                    if (result.outcome === 'stored') {
+                        await tx.backgroundSyncState.update({ where: { companyId }, data: { lastCompletedAt: finished } });
+                    }
+                }, requestGate(finished));
+            } else {
+                const attempts = nextDetail.attempts + 1;
+                const failure = classify(result.failure, attempts, finished);
+                await checkpoint(async (tx) => {
+                    if (failure.retryAt) await tx.backgroundSyncDetail.update({
+                        where: { companyId_guid: { companyId, guid: nextDetail.guid } },
+                        data: { attempts, retryAt: failure.retryAt },
+                    });
+                    if (failure.blocked) await tx.backgroundSyncState.update({ where: { companyId }, data: { blockedReason: 'CUSTOMS_ACCESS', nextRunAt: null } });
+                }, requestGate(finished, failure.gateUntil));
+            }
+            return;
+        }
+
+        // No request is eligible now. Wake at the first deferred checkpoint or future online poll.
+        const deferredDetail = await db.backgroundSyncDetail.findFirst({
+            where: { companyId, priorityDay: { gte: floor }, retryAt: { gt: started } }, orderBy: { retryAt: 'asc' },
+        });
+        const times = [
+            ...(list ? [nextListAt.getTime()] : []),
+            ...days.filter((row) => row.retryAt && row.retryAt > started).map((row) => row.retryAt!.getTime()),
+            ...(deferredDetail ? [deferredDetail.retryAt.getTime()] : []),
+            ...(isBackgroundSyncOnline(run.lastSeenAt, started) ? [
+                Math.max(nextListAt.getTime(), (run.lastRecentAt?.getTime() ?? started.getTime()) + BACKGROUND_SYNC_POLL_INTERVAL_MS),
+            ] : []),
+        ];
+        await checkpoint((tx) => tx.backgroundSyncState.update({
+            where: { companyId }, data: { nextRunAt: times.length ? new Date(Math.max(started.getTime() + TICK_MS, Math.min(...times))) : null },
+        }));
+    } finally {
+        clearInterval(timer);
+        await db.backgroundSyncGate.updateMany({
+            where: { id: GATE, leaseId }, data: { leaseId: null, leaseUntil: null, activeCompanyId: null },
+        });
+    }
+}
+
+type ProcessState = { timer?: ReturnType<typeof setInterval>; running?: boolean };
+const processState = globalThis as typeof globalThis & { mrnodeBackgroundSync?: ProcessState };
+export function startBackgroundSyncWorker() {
+    if (!getBackgroundSyncPilotCompanyWhere()) return;
+    const state = processState.mrnodeBackgroundSync ??= {};
+    if (state.timer) return;
+    const run = () => {
+        if (state.running) return;
+        state.running = true;
+        void runBackgroundSyncTick().catch(() => {
+            // Do not print raw Customs responses, credentials, or declaration identifiers.
+            console.error('MRNode background sync tick failed');
+        }).finally(() => { state.running = false; });
+    };
+    state.timer = setInterval(run, TICK_MS);
+    state.timer.unref();
+    run();
+}

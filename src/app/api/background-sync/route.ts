@@ -1,0 +1,60 @@
+import { auth } from '@/auth';
+import { getActiveCompanyWithAccess } from '@/lib/company-access';
+import { db } from '@/lib/db';
+import { getBackgroundSyncPilotCompanyWhere } from '@/lib/background-sync-config';
+import { getBackgroundSyncStatus, recordBackgroundSyncPresence } from '@/lib/background-sync-worker';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+const respond = (data: unknown, status = 200) =>
+    Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
+
+async function handle(announcePresence: boolean) {
+    if (!getBackgroundSyncPilotCompanyWhere()) return respond({ enabled: false });
+    const access = await getActiveCompanyWithAccess();
+    if (!access.success || !access.companyId || !access.role) return respond({ enabled: true, status: 'idle' }, 401);
+    const companyId = access.companyId;
+    const scope = getBackgroundSyncPilotCompanyWhere();
+    if (!scope) return respond({ enabled: false });
+    // The shared demo account must not trigger the real Customs transport.
+    const isDemo = announcePresence && (await auth())?.user?.email === 'test@gmail.com';
+    const canAnnounce = announcePresence && !isDemo && (access.role === 'OWNER' || access.role === 'MEMBER');
+    const company = await db.company.findFirst({
+        where: { id: companyId, ...scope },
+        select: { id: true, customsToken: canAnnounce },
+    });
+    if (!company) return respond({ enabled: false });
+    if (isDemo) return respond({ enabled: true, status: 'idle' });
+    if (canAnnounce) {
+        if (!company.customsToken) return respond({ enabled: true, status: 'blocked' });
+        await recordBackgroundSyncPresence(companyId, company.customsToken);
+    }
+    return respond(await getBackgroundSyncStatus(companyId));
+}
+
+export async function GET() {
+    return handle(false);
+}
+
+function getRenderExternalOrigin(): string | null {
+    const raw = process.env.RENDER_EXTERNAL_URL;
+    if (!raw || !/^https?:\/\//i.test(raw)) return null;
+    try {
+        const url = new URL(raw);
+        if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password) return null;
+        return url.origin;
+    } catch {
+        return null;
+    }
+}
+
+export async function POST(request: Request) {
+    const origin = request.headers.get('origin');
+    // Render can forward to an internal host, so also trust its server-configured public origin.
+    if (request.headers.get('sec-fetch-site') === 'cross-site' ||
+        (origin && origin !== new URL(request.url).origin && origin !== getRenderExternalOrigin())) {
+        return respond({ enabled: true, status: 'idle' }, 403);
+    }
+    return handle(true);
+}

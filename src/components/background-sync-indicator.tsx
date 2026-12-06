@@ -1,0 +1,244 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+
+export const BACKGROUND_SYNC_UPDATED_EVENT = 'mrnode:background-sync-updated';
+
+const PRESENCE_INTERVAL_MS = 5 * 60 * 1000;
+const PROGRESS_INTERVAL_MS = 10 * 1000;
+const WAKE_COALESCE_MS = 1_000;
+const REQUEST_TIMEOUT_MS = 15_000;
+const DATA_REFRESH_INTERVAL_MS = 60_000;
+
+type SyncSnapshot = {
+    enabled: boolean;
+    status: 'idle' | 'syncing' | 'waiting' | 'blocked' | 'up-to-date';
+    lastCompletedAt?: string | null;
+    pendingDays?: number;
+    pendingDetails?: number;
+};
+
+type Props = {
+    onDataReady: () => void;
+    onDisabled?: () => void;
+};
+
+const statusText: Record<SyncSnapshot['status'], string> = {
+    idle: 'Синхронізація ще не запускалася.',
+    syncing: 'Завантажуємо декларації у фоні.',
+    waiting: 'Довантажимо дані автоматично.',
+    blocked: 'Не вдалося оновити дані. Перевірте доступ до митниці в налаштуваннях.',
+    'up-to-date': 'За останньою перевіркою дані актуальні.',
+};
+
+function isSnapshot(value: unknown): value is SyncSnapshot {
+    if (!value || typeof value !== 'object') return false;
+    const { enabled, status } = value as Partial<SyncSnapshot>;
+    if (enabled === false) return true;
+    return enabled === true && typeof status === 'string' && Object.hasOwn(statusText, status);
+}
+
+function formatTime(value?: string | null): string | null {
+    if (!value) return null;
+    const time = new Date(value);
+    if (!Number.isFinite(time.getTime())) return null;
+    const now = new Date();
+    const isToday = time.getDate() === now.getDate() && time.getMonth() === now.getMonth()
+        && time.getFullYear() === now.getFullYear();
+    return new Intl.DateTimeFormat('uk-UA', {
+        ...(isToday ? {} : { day: 'numeric', month: 'short' }),
+        hour: '2-digit',
+        minute: '2-digit',
+    }).format(time);
+}
+
+export default function BackgroundSyncIndicator({ onDataReady, onDisabled }: Props) {
+    const [snapshot, setSnapshot] = useState<SyncSnapshot | null>(null);
+    const [unreachable, setUnreachable] = useState(false);
+    const callbacks = useRef({ onDataReady, onDisabled });
+
+    useEffect(() => {
+        callbacks.current = { onDataReady, onDisabled };
+    }, [onDataReady, onDisabled]);
+
+    useEffect(() => {
+        let active = true;
+        let quiet = false;
+        let current: SyncSnapshot | null = null;
+        let inFlight: AbortController | null = null;
+        let queuedPresence = false;
+        let companySwitching = false;
+        let generation = 0;
+        let lastPostAt = -Infinity;
+        let checked = false;
+        let lastCompletion: number | null = null;
+        let observedFrom = Date.now();
+        let lastRefreshAt = -Infinity;
+        let refreshDue = false;
+        let refreshTimer: number | undefined;
+
+        function canRequest() {
+            return active && !quiet && !companySwitching && document.visibilityState === 'visible' && navigator.onLine !== false;
+        }
+
+        function setCurrent(next: SyncSnapshot | null) {
+            current = next;
+            setSnapshot(next);
+        }
+
+        function flushDataRefresh() {
+            if (refreshTimer !== undefined) window.clearTimeout(refreshTimer);
+            refreshTimer = undefined;
+            if (!refreshDue || !canRequest()) return;
+            const delay = DATA_REFRESH_INTERVAL_MS - (Date.now() - lastRefreshAt);
+            if (delay > 0) {
+                refreshTimer = window.setTimeout(flushDataRefresh, delay);
+                return;
+            }
+            refreshDue = false;
+            lastRefreshAt = Date.now();
+            callbacks.current.onDataReady();
+        }
+
+        async function request(method: 'GET' | 'POST', force = false) {
+            if (!canRequest() || (method === 'POST' && !force && Date.now() - lastPostAt < WAKE_COALESCE_MS)) return;
+            if (inFlight) {
+                if (method === 'POST') queuedPresence = true;
+                return;
+            }
+
+            if (method === 'POST') lastPostAt = Date.now();
+            const controller = new AbortController();
+            const requestGeneration = generation;
+            inFlight = controller;
+            const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+            const isCurrent = () => active && generation === requestGeneration && !companySwitching;
+            try {
+                const response = await fetch('/api/background-sync', {
+                    method,
+                    cache: 'no-store',
+                    credentials: 'same-origin',
+                    signal: controller.signal,
+                });
+                if (!isCurrent()) return;
+                if (response.status === 401) {
+                    quiet = true;
+                    setCurrent(null);
+                    setUnreachable(false);
+                    return;
+                }
+                if (!response.ok) {
+                    if (current) setUnreachable(true);
+                    return;
+                }
+                const next: unknown = await response.json();
+                if (!isCurrent()) return;
+                if (!isSnapshot(next)) {
+                    if (current) setUnreachable(true);
+                    return;
+                }
+                setUnreachable(false);
+                if (!next.enabled) {
+                    quiet = true;
+                    setCurrent(null);
+                    callbacks.current.onDisabled?.();
+                    return;
+                }
+
+                const timestamp = next.lastCompletedAt ? Date.parse(next.lastCompletedAt) : NaN;
+                const newCompletion = Number.isFinite(timestamp) && (lastCompletion === null || timestamp > lastCompletion);
+                const becameReady = checked && current?.status !== 'up-to-date' && next.status === 'up-to-date';
+                if (newCompletion) lastCompletion = timestamp;
+                setCurrent(next);
+                if ((newCompletion && (checked || timestamp >= observedFrom)) || becameReady) {
+                    refreshDue = true;
+                    flushDataRefresh();
+                }
+                checked = true;
+            } catch {
+                if (isCurrent() && current) setUnreachable(true);
+            } finally {
+                window.clearTimeout(timeout);
+                if (inFlight === controller) inFlight = null;
+                if (queuedPresence) {
+                    queuedPresence = false;
+                    void request('POST', true);
+                }
+            }
+        }
+
+        const presence = () => { void request('POST'); };
+        const handleVisibility = () => {
+            lastPostAt = -Infinity;
+            presence();
+            flushDataRefresh();
+        };
+        const handleOnline = () => {
+            presence();
+            flushDataRefresh();
+        };
+        const handleOffline = () => { lastPostAt = -Infinity; };
+        const handleSwitchStart = () => {
+            companySwitching = true;
+            generation++;
+            queuedPresence = false;
+            lastPostAt = -Infinity;
+            checked = false;
+            lastCompletion = null;
+            observedFrom = Date.now();
+            lastRefreshAt = -Infinity;
+            refreshDue = false;
+            if (refreshTimer !== undefined) window.clearTimeout(refreshTimer);
+            refreshTimer = undefined;
+            setCurrent(null);
+            setUnreachable(false);
+        };
+        const handleSwitchEnd = () => {
+            companySwitching = false;
+            presence();
+        };
+
+        document.addEventListener('visibilitychange', handleVisibility);
+        window.addEventListener('online', handleOnline);
+        window.addEventListener('offline', handleOffline);
+        window.addEventListener('companySwitchStart', handleSwitchStart);
+        window.addEventListener('companySwitchEnd', handleSwitchEnd);
+        const heartbeat = window.setInterval(presence, PRESENCE_INTERVAL_MS);
+        const progress = window.setInterval(() => {
+            if (current?.status === 'syncing' || current?.status === 'waiting') void request('GET');
+        }, PROGRESS_INTERVAL_MS);
+        presence();
+        return () => {
+            active = false;
+            inFlight?.abort();
+            document.removeEventListener('visibilitychange', handleVisibility);
+            window.removeEventListener('online', handleOnline);
+            window.removeEventListener('offline', handleOffline);
+            window.removeEventListener('companySwitchStart', handleSwitchStart);
+            window.removeEventListener('companySwitchEnd', handleSwitchEnd);
+            window.clearInterval(heartbeat);
+            window.clearInterval(progress);
+            if (refreshTimer !== undefined) window.clearTimeout(refreshTimer);
+        };
+    }, []);
+
+    if (!snapshot?.enabled || snapshot.status === 'idle') return null;
+
+    const lastCheck = formatTime(snapshot.lastCompletedAt);
+    const details = [
+        Number.isInteger(snapshot.pendingDays) && (snapshot.pendingDays ?? 0) > 0 ? `Днів до перевірки: ${snapshot.pendingDays}.` : null,
+        Number.isInteger(snapshot.pendingDetails) && (snapshot.pendingDetails ?? 0) > 0 ? `Декларацій без деталей: ${snapshot.pendingDetails}.` : null,
+        lastCheck ? `Останнє успішне оновлення: ${lastCheck}.` : null,
+    ].filter(Boolean).join(' ');
+    const notice = unreachable ? 'Не вдалося оновити статус синхронізації.' : statusText[snapshot.status];
+    const tone = unreachable || snapshot.status === 'blocked'
+        ? 'border-amber-200 bg-amber-50 text-amber-900'
+        : 'border-slate-200 bg-slate-50 text-slate-700';
+
+    return (
+        <div role="status" className={`border-b px-4 py-2 text-xs sm:text-sm ${tone}`}>
+            <span className="font-medium">{notice}</span>
+            {details && <span className="ml-2">{details}</span>}
+        </div>
+    );
+}

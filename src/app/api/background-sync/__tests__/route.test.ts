@@ -1,0 +1,186 @@
+// @vitest-environment node
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+const mocks = vi.hoisted(() => ({ access: vi.fn(), find: vi.fn(), record: vi.fn(), status: vi.fn(), start: vi.fn() }));
+vi.mock('server-only', () => ({}));
+vi.mock('@/auth', () => ({ auth: async () => ({ user: { email: 'synthetic@example.invalid' } }) }));
+vi.mock('@/lib/db', () => ({ db: { company: { findFirst: mocks.find } } }));
+vi.mock('@/lib/company-access', () => ({ getActiveCompanyWithAccess: mocks.access }));
+vi.mock('@/lib/background-sync-worker', () => ({
+    getBackgroundSyncStatus: mocks.status,
+    recordBackgroundSyncPresence: mocks.record,
+    startBackgroundSyncWorker: mocks.start,
+}));
+import { register } from '@/instrumentation';
+import { GET, POST } from '../route';
+const endpoint = 'https://example.invalid/api/background-sync';
+const allowedCode = '0123456789';
+const testCompany = { id: 'session-company', edrpou: allowedCode, isActive: true, deletedAt: null, customsToken: 'test-only' };
+let company = { ...testCompany } as Omit<typeof testCompany, 'deletedAt'> & { deletedAt: Date | null };
+
+beforeEach(() => {
+    vi.resetAllMocks();
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_ENABLED', '1');
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_IDS', ' , session-company, session-company, ,');
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_CODES', undefined);
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_PILOT_UNTIL', undefined);
+    vi.stubEnv('RENDER_EXTERNAL_URL', undefined);
+    company = { ...testCompany };
+    mocks.status.mockResolvedValue({ enabled: true, status: 'syncing' });
+    mocks.find.mockImplementation(async ({ where, select }) =>
+        company.id === where.id && company.isActive === where.isActive && company.deletedAt === where.deletedAt
+        && where.OR.some((predicate: { id?: { in: string[] }; edrpou?: { in: string[] } }) =>
+            predicate.id?.in.includes(company.id) || predicate.edrpou?.in.includes(company.edrpou),
+        ) ? (select.customsToken ? { id: company.id, customsToken: company.customsToken } : { id: company.id }) : null,
+    );
+});
+
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
+
+it('leaves legacy behavior unchanged while the feature is off', async () => {
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_ENABLED', '0');
+    const response = await POST(new Request(endpoint, { method: 'POST' }));
+    expect(await response.json()).toEqual({ enabled: false });
+    expect(mocks.access).not.toHaveBeenCalled();
+});
+
+it.each([undefined, '', ' , , '])('fails closed for an absent or empty allowlist (%s)', async (list) => {
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_IDS', list);
+    for (const result of [await GET(), await POST(new Request(endpoint, { method: 'POST' }))]) {
+        expect(await result.json()).toEqual({ enabled: false });
+    }
+    expect(mocks.access).not.toHaveBeenCalled();
+    expect(mocks.status).not.toHaveBeenCalled();
+    expect(mocks.record).not.toHaveBeenCalled();
+});
+
+it.each(['other-company', 'session-company-extra', 'SESSION-COMPANY'])(
+    'keeps legacy behavior for exact nonmatching company %s without reading or writing sync state',
+    async (companyId) => {
+        mocks.access.mockResolvedValue({ success: true, companyId, role: 'OWNER' });
+        const request = new Request(endpoint, { method: 'POST', body: JSON.stringify({ companyId: 'session-company' }) });
+        for (const result of [await GET(), await POST(request)]) {
+            expect(await result.json()).toEqual({ enabled: false });
+        }
+        expect(mocks.find).toHaveBeenCalledTimes(2);
+        expect(mocks.status).not.toHaveBeenCalled();
+        expect(mocks.record).not.toHaveBeenCalled();
+    },
+);
+
+it('starts a Node worker only with a nonempty enabled allowlist and not during build', async () => {
+    vi.stubEnv('NEXT_RUNTIME', 'nodejs');
+    vi.stubEnv('NEXT_PHASE', 'phase-production-build');
+    await register();
+    expect(mocks.start).not.toHaveBeenCalled();
+
+    vi.stubEnv('NEXT_PHASE', 'phase-production-server');
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_IDS', undefined);
+    await register();
+    expect(mocks.start).not.toHaveBeenCalled();
+
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_CODES', '*, 123, 123456789x');
+    await register();
+    expect(mocks.start).not.toHaveBeenCalled();
+
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_CODES', allowedCode);
+    await register();
+    expect(mocks.start).toHaveBeenCalledTimes(1);
+
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-06T12:00:00Z'));
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_PILOT_UNTIL', '2026-12-06T12:00:00Z');
+    await register();
+    expect(mocks.start).toHaveBeenCalledTimes(1);
+});
+
+it.each([allowedCode, '01234567'])('matches the exact code from the active authenticated company (%s)', async (code) => {
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_IDS', undefined);
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_CODES', `bad,* , ${code}`);
+    company.edrpou = code;
+    mocks.access.mockResolvedValue({ success: true, companyId: company.id, role: 'OWNER' });
+    expect(await (await GET()).json()).toEqual({ enabled: true, status: 'syncing' });
+    expect(mocks.find).toHaveBeenLastCalledWith({
+        where: { id: company.id, isActive: true, deletedAt: null, OR: [{ edrpou: { in: [code] } }] },
+        select: { id: true, customsToken: false },
+    });
+    expect(await (await POST(new Request(endpoint, { method: 'POST' }))).json()).toEqual({ enabled: true, status: 'syncing' });
+    expect(mocks.record).toHaveBeenCalledExactlyOnceWith(company.id, 'test-only');
+});
+
+it.each(['different code', 'inactive', 'deleted'])('denies pilot scope for an active-session company with %s', async (condition) => {
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_IDS', undefined);
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_CODES', allowedCode);
+    mocks.access.mockResolvedValue({ success: true, companyId: company.id, role: 'OWNER' });
+    if (condition === 'different code') company.edrpou = allowedCode.slice(1);
+    if (condition === 'inactive') company.isActive = false;
+    if (condition === 'deleted') company.deletedAt = new Date();
+    const request = new Request(endpoint, { method: 'POST', body: JSON.stringify({ companyCode: allowedCode }) });
+    expect(await (await GET()).json()).toEqual({ enabled: false });
+    expect(await (await POST(request)).json()).toEqual({ enabled: false });
+    expect(mocks.record).not.toHaveBeenCalled();
+    expect(mocks.status).not.toHaveBeenCalled();
+});
+
+it.each(['', '2026-02-30T18:00:00Z', '2026-12-07T14:00:00+02:00', '2026-12-06T12:00:00Z'])(
+    'stops before any company read when expiry is invalid or reached (%s)',
+    async (value) => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date('2026-12-06T12:00:00Z'));
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_PILOT_UNTIL', value);
+        expect(await (await GET()).json()).toEqual({ enabled: false });
+        expect(await (await POST(new Request(endpoint, { method: 'POST' }))).json()).toEqual({ enabled: false });
+        expect(mocks.access).not.toHaveBeenCalled();
+        expect(mocks.find).not.toHaveBeenCalled();
+        expect(mocks.record).not.toHaveBeenCalled();
+    },
+);
+
+it('rejects cross-origin and unauthenticated presence without enqueueing', async () => {
+    const request = new Request(endpoint, { method: 'POST', headers: { origin: 'https://other.invalid' } });
+    expect((await POST(request)).status).toBe(403);
+    expect(mocks.access).not.toHaveBeenCalled();
+    mocks.access.mockResolvedValue({ success: false });
+    expect((await POST(new Request(endpoint, { method: 'POST' }))).status).toBe(401);
+    expect(mocks.record).not.toHaveBeenCalled();
+});
+
+it('trusts only a configured Render HTTP(S) origin across the internal proxy host', async () => {
+    const canonicalOrigin = 'https://pilot.example.invalid';
+    const internal = 'http://localhost:4000/api/background-sync';
+    const request = (origin: string, site = 'same-origin') => new Request(internal, {
+        method: 'POST', headers: { origin, 'sec-fetch-site': site, 'x-forwarded-host': 'untrusted.example.invalid' },
+    });
+    mocks.access.mockResolvedValue({ success: true, companyId: company.id, role: 'OWNER' });
+
+    vi.stubEnv('RENDER_EXTERNAL_URL', 'not-a-url');
+    expect((await POST(request(canonicalOrigin))).status).toBe(403);
+    vi.stubEnv('RENDER_EXTERNAL_URL', 'https:pilot.example.invalid');
+    expect((await POST(request(canonicalOrigin))).status).toBe(403);
+    vi.stubEnv('RENDER_EXTERNAL_URL', 'ftp://pilot.example.invalid');
+    expect((await POST(request(canonicalOrigin))).status).toBe(403);
+    vi.stubEnv('RENDER_EXTERNAL_URL', canonicalOrigin + '/');
+    expect((await POST(request('https://untrusted.example.invalid'))).status).toBe(403);
+    expect((await POST(request(canonicalOrigin, 'cross-site'))).status).toBe(403);
+    expect(mocks.access).not.toHaveBeenCalled();
+
+    expect((await POST(request(canonicalOrigin))).status).toBe(200);
+    expect(mocks.record).toHaveBeenCalledExactlyOnceWith(company.id, 'test-only');
+});
+
+it('writes presence only for the session company and ignores a posted company override', async () => {
+    mocks.access.mockResolvedValue({ success: true, companyId: 'session-company', role: 'MEMBER' });
+    const request = new Request(endpoint, { method: 'POST', body: JSON.stringify({ companyId: 'other-company' }) });
+    const result = await POST(request);
+    expect(result.status).toBe(200);
+    expect(result.headers.get('cache-control')).toBe('no-store');
+    expect(mocks.record).toHaveBeenCalledExactlyOnceWith('session-company', 'test-only');
+    expect(mocks.status).toHaveBeenCalledExactlyOnceWith('session-company');
+});
+
+it('does not enqueue on read-only refresh or when a viewer is present', async () => {
+    mocks.access.mockResolvedValue({ success: true, companyId: 'session-company', role: 'VIEWER' });
+    expect((await POST(new Request(endpoint, { method: 'POST' }))).status).toBe(200);
+    expect((await GET()).status).toBe(200);
+    expect(mocks.status).toHaveBeenCalledTimes(2);
+    expect(mocks.record).not.toHaveBeenCalled();
+});
