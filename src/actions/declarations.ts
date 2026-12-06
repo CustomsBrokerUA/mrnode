@@ -2,6 +2,7 @@
 
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
+import { getArchivePartySummaryFilters } from "@/lib/archive-party-filters";
 import { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import iconv from "iconv-lite";
@@ -230,7 +231,7 @@ export async function getDeclarationsPaginated(
     }
 
     // Build summary filters
-    const summaryFilters: any = {};
+    const summaryFilters: any = getArchivePartySummaryFilters(filters);
 
     // Customs office filter (from summary)
     if (filters.customsOffice) {
@@ -263,27 +264,6 @@ export async function getDeclarationsPaginated(
         summaryFilters.recipientName = {
             contains: filters.consignee,
             mode: 'insensitive' as const
-        };
-    }
-
-    if (filters.representative) {
-        summaryFilters.representativeName = {
-            contains: filters.representative,
-            mode: 'insensitive' as const,
-        };
-    }
-
-    if (filters.carrier) {
-        summaryFilters.carrierName = {
-            contains: filters.carrier,
-            mode: 'insensitive' as const,
-        };
-    }
-
-    if (filters.bank) {
-        summaryFilters.bankName = {
-            contains: filters.bank,
-            mode: 'insensitive' as const,
         };
     }
 
