@@ -30,6 +30,17 @@ async function handle(announcePresence: boolean) {
         if (!company.customsToken) return respond({ enabled: true, status: 'blocked' });
         await recordBackgroundSyncPresence(companyId, company.customsToken);
     }
+    if (!announcePresence) {
+        const [status, tokenCount] = await Promise.all([
+            getBackgroundSyncStatus(companyId),
+            // On GET only check for a credential, never select its encrypted value.
+            db.company.count({ where: { ...scope, id: companyId, AND: [
+                { customsToken: { not: null } },
+                { customsToken: { not: '' } },
+            ] } }),
+        ]);
+        return respond(status.enabled && !tokenCount ? { ...status, status: 'blocked' } : status);
+    }
     return respond(await getBackgroundSyncStatus(companyId));
 }
 

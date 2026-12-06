@@ -52,6 +52,9 @@ model Company {
   syncHistory   SyncHistory[]
   syncJobs      SyncJob[]
   backgroundSync BackgroundSyncState?
+  deletedDeclarations DeletedDeclaration[]
+  declarationRestoreJobs DeclarationRestoreJob[]
+  backgroundSyncActivities BackgroundSyncActivity[]
 }
 
 model Declaration {
@@ -405,4 +408,61 @@ model BackgroundSyncGate {
   leaseUntil   DateTime?
   nextRequestAt DateTime?
   activeCompanyId String?
+}
+
+// A marker retains identifiers only, not the deleted declaration or its XML.
+model DeletedDeclaration {
+  id          String   @id @default(uuid())
+  companyId   String
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customsId   String?
+  mrn         String?
+  archiveDate DateTime
+  archiveStatus String @default("PROCESSING")
+  deletedAt   DateTime @default(now())
+  deletedBy   String
+
+  @@unique([companyId, customsId])
+  @@unique([companyId, mrn])
+  @@index([companyId, deletedAt, id])
+}
+
+// Recent aggregate outcomes for the status screen, not declaration contents.
+model BackgroundSyncActivity {
+  id             String   @id @default(uuid())
+  companyId      String
+  company        Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  fromDay        String
+  toDay          String
+  checkedAt      DateTime
+  received       Int
+  added          Int
+  updated        Int
+  skippedDeleted Int
+
+  @@index([companyId, checkedAt, id])
+}
+
+
+// One durable request per deletion marker; the receipt survives a successful restore.
+model DeclarationRestoreJob {
+  id          String   @id @default(uuid())
+  companyId   String
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  deletionId  String   @unique
+  requestedBy String
+  mrn         String?
+  status      String   @default("queued")
+  notBefore   DateTime @default(now())
+  attempts    Int      @default(0)
+  leaseId     String?
+  leaseUntil  DateTime?
+  lastError   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  finishedAt  DateTime?
+
+  @@index([status, notBefore, id])
+  @@index([status, leaseUntil])
+  @@index([companyId, updatedAt, id])
 }

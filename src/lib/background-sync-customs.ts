@@ -4,11 +4,17 @@ import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { CustomsService, type CustomsFailure } from '@/lib/customs-api';
 import { decrypt } from '@/lib/crypto';
 import { db } from '@/lib/db';
+import { findDeletedDeclaration } from '@/lib/deleted-declarations';
+import { writeSyncedDeclaration } from '@/lib/sync-declaration-guard';
 import { updateDeclarationSummary } from '@/lib/declaration-summary';
 import { mapXmlToDeclaration } from '@/lib/xml-mapper';
 
 type Failure = { ok: false; failure: CustomsFailure };
-type ListResult = { ok: true; guids: string[] } | Failure;
+type ListResult = {
+    ok: true;
+    guids: string[];
+    counts: { received: number; added: number; updated: number; skippedDeleted: number };
+} | Failure;
 type DetailResult = { ok: true; outcome: 'stored' | 'already-present' | 'not-found' } | Failure;
 type CustomsListItem = Record<string, unknown>;
 type Envelope = {
@@ -81,9 +87,7 @@ async function getService(companyId: string): Promise<{ ok: true; service: Custo
     }
 }
 
-// Civil ranges contain no timezone-dependent instants on the wire. The worker
-// keeps one active job per company; serializable persistence also protects the
-// background writer from a concurrent manual archive operation.
+// Civil ranges contain no timezone-dependent instants on the wire.
 export async function loadBackgroundSyncList(companyId: string, fromDay: string, toDay: string): Promise<ListResult> {
     const dateFrom = dayDate(fromDay);
     const dateTo = dayDate(toDay);
@@ -97,6 +101,7 @@ export async function loadBackgroundSyncList(companyId: string, fromDay: string,
         if (!response.success) return { ok: false, failure: response.failure ?? { code: 'INVALID_RESPONSE' } };
         if (!Array.isArray(response.data?.md)) return fail('INVALID_RESPONSE');
 
+        const counts = { received: response.data.md.length, added: 0, updated: 0, skippedDeleted: 0 };
         const seen = new Set<string>();
         const pending = new Set<string>();
         const items: Array<{
@@ -123,7 +128,7 @@ export async function loadBackgroundSyncList(companyId: string, fromDay: string,
         }
 
         for (const { source, guid, mrn, submittedDate, registeredDate } of items) {
-            const detailNeeded = await db.$transaction(async tx => {
+            const saved = await writeSyncedDeclaration(companyId, { customsId: guid, mrn }, async tx => {
                 const existing = await tx.declaration.findFirst({
                     where: { companyId, OR: [{ customsId: guid }, ...(mrn ? [{ mrn }] : [])] },
                     select: { id: true, xmlData: true, summary: { select: { id: true } } },
@@ -153,7 +158,10 @@ export async function loadBackgroundSyncList(companyId: string, fromDay: string,
                             xmlData: JSON.stringify({ ...envelope, data60_1 }),
                         },
                     });
-                    return !envelope.data61_1?.trim() || !existing.summary || !!envelope.backgroundSummaryPending;
+                    return {
+                        added: false,
+                        detailNeeded: !envelope.data61_1?.trim() || !existing.summary || !!envelope.backgroundSummaryPending,
+                    };
                 }
                 await tx.declaration.create({
                     // Declaration.date is non-null. Until 60.1 gives us a
@@ -167,18 +175,24 @@ export async function loadBackgroundSyncList(companyId: string, fromDay: string,
                         }),
                     },
                 });
-                return true;
-            }, { isolationLevel: 'Serializable' });
-            if (detailNeeded) pending.add(guid);
+                return { added: true, detailNeeded: true };
+            });
+            if (!saved.applied) {
+                counts.skippedDeleted++;
+                continue;
+            }
+            if (saved.value.added) counts.added++;
+            else counts.updated++;
+            if (saved.value.detailNeeded) pending.add(guid);
         }
-        // Aggregate pilot diagnostics: all unique entries here were persisted.
+        // Aggregate pilot diagnostics, including exclusions.
         // Never log company identifiers, declaration identifiers, tokens or response bodies.
         console.info('[background-sync] list persisted', JSON.stringify({
-            fromDay, toDay, received: response.data.md.length,
-            archived: items.length, pendingDetails: pending.size,
+            fromDay, toDay, ...counts,
+            archived: counts.added + counts.updated, pendingDetails: pending.size,
         }));
         // A successful, empty list is positive evidence that the period has been checked.
-        return { ok: true, guids: [...pending] };
+        return { ok: true, guids: [...pending], counts };
     } catch {
         return fail('TRANSIENT');
     }
@@ -188,20 +202,24 @@ async function projectStoredDetail(
     id: string,
     companyId: string,
     guid: string,
+    mrn: string | null,
     xmlData: string,
     envelope: Envelope,
 ): Promise<boolean> {
+    // The projection only references a live declaration via foreign keys;
+    // deletion winning after this check cannot recreate the declaration.
+    if (await findDeletedDeclaration(db, companyId, { customsId: guid, mrn })) return false;
     const before = await db.declarationSummary.findUnique({ where: { declarationId: id }, select: { updatedAt: true } });
     await updateDeclarationSummary(id, xmlData);
     const after = await db.declarationSummary.findUnique({ where: { declarationId: id }, select: { updatedAt: true } });
     if (!after || (before && after.updatedAt.getTime() <= before.updatedAt.getTime())) return false;
     if (envelope.backgroundSummaryPending) {
         const { backgroundSummaryPending: _pending, ...clean } = envelope;
-        const marked = await db.declaration.updateMany({
+        const marked = await writeSyncedDeclaration(companyId, { customsId: guid, mrn }, tx => tx.declaration.updateMany({
             where: { id, companyId, customsId: guid, xmlData },
             data: { xmlData: JSON.stringify(clean) },
-        });
-        if (!marked.count) return false;
+        }));
+        if (!marked.applied || !marked.value.count) return false;
     }
     return true;
 }
@@ -211,23 +229,25 @@ export async function loadBackgroundSyncDetail(companyId: string, guid: string):
     try {
         const declaration = await db.declaration.findFirst({
             where: { companyId, customsId: guid },
-            select: { id: true, date: true, xmlData: true, summary: { select: { id: true } } },
+            select: { id: true, mrn: true, date: true, xmlData: true, summary: { select: { id: true } } },
         });
-        if (!declaration) return { ok: true, outcome: 'not-found' };
+        const ids = { customsId: guid, mrn: declaration?.mrn };
+        if (!declaration || await findDeletedDeclaration(db, companyId, ids)) return { ok: true, outcome: 'not-found' };
         const envelope = parseEnvelope(declaration.xmlData);
         if (typeof envelope.data61_1 === 'string' && envelope.data61_1.trim()) {
             const registeredDate = promoteProvisionalArchiveDate(envelope);
             let xmlData = declaration.xmlData;
             if (registeredDate) {
                 xmlData = JSON.stringify(envelope);
-                const saved = await db.declaration.updateMany({
+                const saved = await writeSyncedDeclaration(companyId, ids, tx => tx.declaration.updateMany({
                     where: { id: declaration.id, companyId, customsId: guid, xmlData: declaration.xmlData, date: declaration.date },
                     data: { xmlData, date: registeredDate },
-                });
-                if (!saved.count) return fail('TRANSIENT');
+                }));
+                if (!saved.applied) return { ok: true, outcome: 'not-found' };
+                if (!saved.value.count) return fail('TRANSIENT');
             }
             if ((!declaration.summary || envelope.backgroundSummaryPending) && xmlData &&
-                !await projectStoredDetail(declaration.id, companyId, guid, xmlData, envelope)) {
+                !await projectStoredDetail(declaration.id, companyId, guid, declaration.mrn, xmlData, envelope)) {
                 return fail('TRANSIENT');
             }
             return { ok: true, outcome: 'already-present' };
@@ -246,15 +266,16 @@ export async function loadBackgroundSyncDetail(companyId: string, guid: string):
         const registeredDate = promoteProvisionalArchiveDate(savedEnvelope);
         const xmlData = JSON.stringify(savedEnvelope);
         // Never overwrite a concurrent manual refresh or recreate a deleted record.
-        const saved = await db.declaration.updateMany({
+        const saved = await writeSyncedDeclaration(companyId, ids, tx => tx.declaration.updateMany({
             where: {
                 id: declaration.id, companyId, customsId: guid, xmlData: declaration.xmlData,
                 ...(registeredDate ? { date: declaration.date } : {}),
             },
             data: { xmlData, ...(registeredDate ? { date: registeredDate } : {}) },
-        });
-        if (!saved.count) return fail('TRANSIENT');
-        if (!await projectStoredDetail(declaration.id, companyId, guid, xmlData, savedEnvelope)) {
+        }));
+        if (!saved.applied) return { ok: true, outcome: 'not-found' };
+        if (!saved.value.count) return fail('TRANSIENT');
+        if (!await projectStoredDetail(declaration.id, companyId, guid, declaration.mrn, xmlData, savedEnvelope)) {
             return fail('TRANSIENT');
         }
         return { ok: true, outcome: 'stored' };

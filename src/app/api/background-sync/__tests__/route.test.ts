@@ -1,9 +1,9 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ access: vi.fn(), find: vi.fn(), record: vi.fn(), status: vi.fn(), start: vi.fn() }));
+const mocks = vi.hoisted(() => ({ access: vi.fn(), find: vi.fn(), count: vi.fn(), record: vi.fn(), status: vi.fn(), start: vi.fn() }));
 vi.mock('server-only', () => ({}));
 vi.mock('@/auth', () => ({ auth: async () => ({ user: { email: 'synthetic@example.invalid' } }) }));
-vi.mock('@/lib/db', () => ({ db: { company: { findFirst: mocks.find } } }));
+vi.mock('@/lib/db', () => ({ db: { company: { findFirst: mocks.find, count: mocks.count } } }));
 vi.mock('@/lib/company-access', () => ({ getActiveCompanyWithAccess: mocks.access }));
 vi.mock('@/lib/background-sync-worker', () => ({
     getBackgroundSyncStatus: mocks.status,
@@ -15,7 +15,7 @@ import { GET, POST } from '../route';
 const endpoint = 'https://example.invalid/api/background-sync';
 const allowedCode = '0123456789';
 const testCompany = { id: 'session-company', edrpou: allowedCode, isActive: true, deletedAt: null, customsToken: 'test-only' };
-let company = { ...testCompany } as Omit<typeof testCompany, 'deletedAt'> & { deletedAt: Date | null };
+let company = { ...testCompany } as Omit<typeof testCompany, 'deletedAt' | 'customsToken'> & { deletedAt: Date | null; customsToken: string | null };
 
 beforeEach(() => {
     vi.resetAllMocks();
@@ -26,6 +26,7 @@ beforeEach(() => {
     vi.stubEnv('RENDER_EXTERNAL_URL', undefined);
     company = { ...testCompany };
     mocks.status.mockResolvedValue({ enabled: true, status: 'syncing' });
+    mocks.count.mockImplementation(async ({ where }) => company.id === where.id && company.customsToken ? 1 : 0);
     mocks.find.mockImplementation(async ({ where, select }) =>
         company.id === where.id && company.isActive === where.isActive && company.deletedAt === where.deletedAt
         && where.OR.some((predicate: { id?: { in: string[] }; edrpou?: { in: string[] } }) =>
@@ -182,5 +183,36 @@ it('does not enqueue on read-only refresh or when a viewer is present', async ()
     expect((await POST(new Request(endpoint, { method: 'POST' }))).status).toBe(200);
     expect((await GET()).status).toBe(200);
     expect(mocks.status).toHaveBeenCalledTimes(2);
+    expect(mocks.record).not.toHaveBeenCalled();
+});
+
+it('returns the signed-in company journal without refreshing presence or caching', async () => {
+    mocks.access.mockResolvedValue({ success: true, companyId: 'session-company', role: 'VIEWER' });
+    const checkedAt = '2026-12-06T12:05:00.000Z';
+    const payload = {
+        enabled: true, status: 'waiting', failedDetails: 1, lastSuccessfulCheckAt: checkedAt,
+        activity: [{ fromDay: '2026-11-30', toDay: '2026-12-06', checkedAt, received: 0, added: 0, updated: 0, skippedDeleted: 0 }],
+    };
+    mocks.status.mockResolvedValue(payload);
+    const response = await GET();
+    expect(await response.json()).toEqual(payload);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(mocks.status).toHaveBeenCalledExactlyOnceWith('session-company');
+    expect(mocks.record).not.toHaveBeenCalled();
+});
+
+it('reads no token on GET and shows blocked while retaining the scoped journal when the token is missing', async () => {
+    mocks.access.mockResolvedValue({ success: true, companyId: 'session-company', role: 'OWNER' });
+    company.customsToken = null;
+    mocks.status.mockResolvedValue({ enabled: true, status: 'idle', activity: [], lastSuccessfulCheckAt: null });
+    expect(await (await GET()).json()).toEqual({
+        enabled: true, status: 'blocked', activity: [], lastSuccessfulCheckAt: null,
+    });
+    expect(mocks.find).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ select: { id: true, customsToken: false } }));
+    expect(mocks.count).toHaveBeenCalledExactlyOnceWith({ where: {
+        id: 'session-company', isActive: true, deletedAt: null,
+        OR: [{ id: { in: ['session-company'] } }],
+        AND: [{ customsToken: { not: null } }, { customsToken: { not: '' } }],
+    } });
     expect(mocks.record).not.toHaveBeenCalled();
 });

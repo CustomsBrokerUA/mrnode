@@ -2,6 +2,7 @@ import 'server-only';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
+import { lockDeclarationChanges, normalizeCustomsRefs } from '@/lib/deleted-declarations';
 import { getBackgroundSyncPilotCompanyWhere } from './background-sync-config';
 import { countUnverifiedDays, getBackgroundSyncRecheckState, rememberBackgroundSyncListKind, selectBackgroundSyncList } from './background-sync-planner';
 import {
@@ -14,6 +15,8 @@ const TICK_MS = 5_000;
 const LEASE_MS = 90_000;
 const COOLDOWN_MS = 6 * 60 * 60_000;
 const MINUTE_MS = 60_000;
+const ACTIVITY_DISPLAY_LIMIT = 12;
+const ACTIVITY_RETENTION_LIMIT = 100;
 type Failure = { status?: number; code: string; retryAfter?: string | number };
 
 function credentialVersion(token: string): string {
@@ -52,7 +55,7 @@ export async function getBackgroundSyncStatus(companyId: string, now = new Date(
     if (!await isBackgroundSyncCompanyEnabled(companyId)) return { enabled: false };
     const floor = getBackgroundSyncHistoryFloor(now);
     const today = getBackgroundSyncToday(now);
-    const [state, details, gate] = await Promise.all([
+    const [state, detailCounts, gate, activity] = await Promise.all([
         db.backgroundSyncState.findUnique({
             where: { companyId },
             select: {
@@ -60,10 +63,23 @@ export async function getBackgroundSyncStatus(companyId: string, now = new Date(
                 days: { where: { day: { gte: floor, lte: today } }, select: { day: true, closed: true, verifiedAt: true, retryAt: true } },
             },
         }),
-        db.backgroundSyncDetail.count({ where: { companyId, priorityDay: { gte: floor } } }),
+        db.backgroundSyncDetail.groupBy({
+            by: ['attempts'],
+            where: { companyId, priorityDay: { gte: floor } },
+            _count: { _all: true },
+        }),
         db.backgroundSyncGate.findUnique({ where: { id: GATE }, select: { activeCompanyId: true, leaseUntil: true, nextRequestAt: true } }),
+        db.backgroundSyncActivity.findMany({
+            where: { companyId },
+            orderBy: [{ checkedAt: 'desc' }, { id: 'desc' }],
+            take: ACTIVITY_DISPLAY_LIMIT,
+            select: { fromDay: true, toDay: true, checkedAt: true, received: true, added: true, updated: true, skippedDeleted: true },
+        }),
     ]);
-    if (!state) return { enabled: true, status: 'idle' };
+    const details = detailCounts.reduce((total, counts) => total + counts._count._all, 0);
+    const failedDetails = detailCounts.reduce((total, counts) => total + (counts.attempts > 0 ? counts._count._all : 0), 0);
+    const lastSuccessfulCheckAt = activity[0]?.checkedAt ?? null;
+    if (!state) return { enabled: true, status: 'idle', activity, lastSuccessfulCheckAt, failedDetails };
     const pendingDays = countUnverifiedDays(now, state.days);
     const recheck = getBackgroundSyncRecheckState(now, state.days);
     const active = gate?.activeCompanyId === companyId && !!gate?.leaseUntil && gate.leaseUntil > now;
@@ -75,7 +91,75 @@ export async function getBackgroundSyncStatus(companyId: string, now = new Date(
         : active ? 'syncing'
         : hasWork ? (state.nextRunAt && state.nextRunAt <= now && (!gate?.nextRequestAt || gate.nextRequestAt <= now) ? 'syncing' : 'waiting')
         : 'up-to-date';
-    return { enabled: true, status, lastCompletedAt: state.lastCompletedAt, pendingDays, pendingDetails: details, refreshRetryDays: recheck.retryingDays };
+    return {
+        enabled: true, status, lastCompletedAt: state.lastCompletedAt, lastSuccessfulCheckAt,
+        pendingDays, pendingDetails: details, failedDetails, refreshRetryDays: recheck.retryingDays, activity,
+    };
+}
+
+async function appendListActivity(
+    tx: Prisma.TransactionClient,
+    companyId: string,
+    fromDay: string,
+    toDay: string,
+    checkedAt: Date,
+    counts: { received: number; added: number; updated: number; skippedDeleted: number },
+) {
+    const { received, added, updated, skippedDeleted } = counts;
+    await tx.backgroundSyncActivity.create({
+        data: { companyId, fromDay, toDay, checkedAt, received, added, updated, skippedDeleted },
+    });
+    // Trim only this company's journal. The ordering matches the response, including tie breaks.
+    const oldestKept = await tx.backgroundSyncActivity.findFirst({
+        where: { companyId },
+        orderBy: [{ checkedAt: 'desc' }, { id: 'desc' }],
+        skip: ACTIVITY_RETENTION_LIMIT - 1,
+        select: { checkedAt: true, id: true },
+    });
+    if (oldestKept) {
+        await tx.backgroundSyncActivity.deleteMany({
+            where: { companyId, OR: [
+                { checkedAt: { lt: oldestKept.checkedAt } },
+                { checkedAt: oldestKept.checkedAt, id: { lt: oldestKept.id } },
+            ] },
+        });
+    }
+}
+
+async function enqueueListDetails(
+    tx: Prisma.TransactionClient,
+    companyId: string,
+    sourceGuids: string[],
+    priorityDay: string,
+    retryAt: Date,
+) {
+    const included = [...new Set(sourceGuids)];
+    for (let offset = 0; offset < included.length; offset += 500) {
+        const guids = included.slice(offset, offset + 500);
+        const live = await tx.declaration.findMany({
+            where: { companyId, customsId: { in: guids } },
+            select: { customsId: true, mrn: true },
+        });
+        if (!live.length) continue;
+        const normalized = live.map((row) => ({ originalGuid: row.customsId, ...normalizeCustomsRefs(row) }));
+        const normalizedGuids = [...new Set(normalized.flatMap(({ customsId }) => customsId ? [customsId] : []))];
+        const mrns = [...new Set(normalized.flatMap(({ mrn }) => mrn ? [mrn] : []))];
+        const excluded = await tx.deletedDeclaration.findMany({
+            where: { companyId, OR: [{ customsId: { in: normalizedGuids } }, ...(mrns.length ? [{ mrn: { in: mrns } }] : [])] },
+            select: { customsId: true, mrn: true },
+        });
+        const deletedGuids = new Set(excluded.map(({ customsId }) => customsId));
+        const deletedMrns = new Set(excluded.map(({ mrn }) => mrn));
+        const eligible = normalized.flatMap(({ originalGuid, customsId, mrn }) =>
+            originalGuid && customsId && !deletedGuids.has(customsId) && (!mrn || !deletedMrns.has(mrn)) ? [originalGuid] : [],
+        );
+        if (eligible.length) {
+            await tx.backgroundSyncDetail.createMany({
+                data: [...new Set(eligible)].map((guid) => ({ companyId, guid, priorityDay, retryAt })),
+                skipDuplicates: true,
+            });
+        }
+    }
 }
 
 function classify(failure: Failure, attempt: number, now: Date) {
@@ -134,9 +218,11 @@ export async function runBackgroundSyncTick() {
         async function checkpoint<T>(
             write: (tx: Prisma.TransactionClient) => Promise<T>,
             gateUntil?: Date | null,
+            withDeclarationLock = false,
         ) {
-            const now = new Date();
             return db.$transaction(async (tx) => {
+                if (withDeclarationLock) await lockDeclarationChanges(tx, companyId);
+                const now = new Date();
                 const lock = await tx.backgroundSyncGate.updateMany({
                     where: { id: GATE, leaseId, leaseUntil: { gt: now } },
                     data: { leaseUntil: new Date(now.getTime() + LEASE_MS), ...(gateUntil ? { nextRequestAt: gateUntil } : {}) },
@@ -149,7 +235,7 @@ export async function runBackgroundSyncTick() {
                 });
                 if (!current.count) return;
                 return write(tx);
-            });
+            }, { isolationLevel: 'ReadCommitted' });
         }
         if (!run.company.customsToken || credentialVersion(run.company.customsToken) !== run.credentialVersion) {
             await checkpoint((tx) => tx.backgroundSyncState.update({
@@ -198,9 +284,10 @@ export async function runBackgroundSyncTick() {
             }));
             if (!budget) return;
             const dateTo = list.days[0];
+            const dateFrom = list.days[list.days.length - 1];
             const { loadBackgroundSyncList } = await import('./background-sync-customs');
             if (!await isBackgroundSyncCompanyEnabled(companyId)) return;
-            const result = await loadBackgroundSyncList(companyId, list.days[list.days.length - 1], dateTo);
+            const result = await loadBackgroundSyncList(companyId, dateFrom, dateTo);
             const finished = new Date();
             if (result.ok) {
                 await checkpoint(async (tx) => {
@@ -210,16 +297,14 @@ export async function runBackgroundSyncTick() {
                             where: { companyId_day: { companyId, day } }, create: { companyId, day, ...saved }, update: saved,
                         });
                     }
-                    if (result.guids.length) {
-                        await tx.backgroundSyncDetail.createMany({
-                            data: [...new Set(result.guids)].map((guid) => ({ companyId, guid, priorityDay: dateTo, retryAt: finished })),
-                            skipDuplicates: true,
-                        });
-                    }
+                    // A delete may have committed since the adapter returned these GUIDs.
+                    // The company lock makes queue verification atomic with deletes/restores.
+                    await enqueueListDetails(tx, companyId, result.guids, dateTo, finished);
+                    await appendListActivity(tx, companyId, dateFrom, dateTo, finished, result.counts);
                     await tx.backgroundSyncState.update({ where: { companyId }, data: {
                         lastCompletedAt: finished, ...(dateTo === today ? { lastRecentAt: finished } : {}),
                     } });
-                }, requestGate(finished));
+                }, requestGate(finished), result.guids.length > 0);
             } else {
                 const attempts = Math.max(0, ...days.filter((row) => list.days.includes(row.day)).map((row) => row.attempts)) + 1;
                 const failure = classify(result.failure, attempts, finished);
@@ -251,9 +336,9 @@ export async function runBackgroundSyncTick() {
                 const attempts = nextDetail.attempts + 1;
                 const failure = classify(result.failure, attempts, finished);
                 await checkpoint(async (tx) => {
-                    if (failure.retryAt) await tx.backgroundSyncDetail.update({
+                    await tx.backgroundSyncDetail.update({
                         where: { companyId_guid: { companyId, guid: nextDetail.guid } },
-                        data: { attempts, retryAt: failure.retryAt },
+                        data: { attempts, ...(failure.retryAt ? { retryAt: failure.retryAt } : {}) },
                     });
                     if (failure.blocked) await tx.backgroundSyncState.update({ where: { companyId }, data: { blockedReason: 'CUSTOMS_ACCESS', nextRunAt: null } });
                 }, requestGate(finished, failure.gateUntil));

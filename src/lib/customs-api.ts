@@ -14,7 +14,7 @@ const API_ENDPOINT = 'https://sw4.customs.gov.ua/AskCustomsR2';
 
 export type CustomsFailure = { status?: number; code: string; retryAfter?: string | number };
 
-type CustomsServiceOptions = { background?: boolean };
+type CustomsServiceOptions = { background?: boolean; detailTimeoutMs?: number };
 type CustomsCivilRange = { fromDay: string; toDay: string };
 
 function retryAfterHeader(error: any): string | number | undefined {
@@ -698,7 +698,10 @@ export class CustomsService {
      * }
      * ```
      */
-    async getDeclarationDetails(guid: string): Promise<CustomsResponse> {
+    async getDeclarationDetails(guid: string, referenceType: 'guid' | 'MRN' = 'guid'): Promise<CustomsResponse> {
+        // Restores may have only an MRN. Never insert unvalidated text as XML.
+        const valid = referenceType === 'MRN' ? /^[A-Z0-9]{18}$/.test(guid) : /^[\w.:/\-]{1,128}$/.test(guid);
+        if (!valid) return { success: false, failure: { code: 'INVALID_REQUEST' } };
         const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
         const parseRetryAfterMs = (v: any) => {
             if (!v) return 0;
@@ -726,7 +729,7 @@ export class CustomsService {
                 // 1. Construct XML Body for 61.1
                 const creationDate = this.getTimestamp();
 
-                const xmlBody = `<UA.SFS.REQ.61.1><creation_date>${creationDate}</creation_date><cli_code>${this.edrpou}</cli_code><guid>${guid}</guid></UA.SFS.REQ.61.1>`;
+                const xmlBody = `<UA.SFS.REQ.61.1><creation_date>${creationDate}</creation_date><cli_code>${this.edrpou}</cli_code><${referenceType}>${guid}</${referenceType}></UA.SFS.REQ.61.1>`;
 
                 // 2. Construct Payload
                 const payload = {
@@ -742,7 +745,7 @@ export class CustomsService {
                         'Content-Type': 'application/json'
                     },
                     httpsAgent: httpsAgent,
-                    timeout: 60000 // Increased to 60 seconds for 61.1 requests (details can be large)
+                    timeout: this.options.detailTimeoutMs ?? 60_000 // Details can be large
                 });
 
                 CustomsService.consecutiveRateLimitHits = 0;

@@ -6,6 +6,8 @@ import { Button, Input, Card, CardContent, CardHeader, CardTitle, Label } from "
 import { RefreshCw, DownloadCloud, Clock, CheckCircle2, AlertCircle, Play, CheckSquare, Square, ChevronDown, Calendar } from "lucide-react";
 import { syncDeclarations, getDeclarationsWithoutDetails, fetchDeclarationDetail, getSyncHistory, syncAllPeriod, syncAllPeriodStaged, getSyncJobStatus, cancelSyncJob } from "@/actions/sync";
 import SyncPeriodsStatusBar from "@/components/sync-periods-status-bar";
+import { AutomaticSyncDashboard, SyncUnavailable, useSyncSummary } from "./automatic-sync";
+import DeletedDeclarations from "./deleted-declarations";
 
 type SyncHistoryItem = {
     id: string;
@@ -28,6 +30,19 @@ type DeclarationWithoutDetails = {
 };
 
 export default function SyncPage() {
+    const gate = useSyncSummary();
+    const main = gate.mode === "automatic" ? <AutomaticSyncDashboard snapshot={gate.snapshot} stale={gate.stale} />
+        : gate.mode === "manual" ? <LegacySyncPage />
+            : <SyncUnavailable loading={gate.mode === "checking"} />;
+    return (
+        <div className="max-w-5xl mx-auto space-y-8">
+            {main}
+            {(gate.mode === "automatic" || gate.mode === "manual") && <DeletedDeclarations />}
+        </div>
+    );
+}
+
+function LegacySyncPage() {
     const [isLoading, setIsLoading] = useState(false);
     const [progress, setProgress] = useState(0);
     const [currentAction, setCurrentAction] = useState("");

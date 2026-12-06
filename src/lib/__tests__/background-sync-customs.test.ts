@@ -6,7 +6,7 @@ import axios from 'axios';
 
 const mocks = vi.hoisted(() => ({
     findCompany: vi.fn(), findDeclaration: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn(),
-    updateSummary: vi.fn(), findSummary: vi.fn(),
+    updateSummary: vi.fn(), findSummary: vi.fn(), findDeleted: vi.fn(), lockChanges: vi.fn(),
 }));
 vi.mock('server-only', () => ({}));
 vi.mock('axios', () => ({ default: { post: vi.fn() } }));
@@ -19,6 +19,9 @@ vi.mock('@/lib/db', () => {
         },
     };
 });
+vi.mock('@/lib/deleted-declarations', () => ({
+    findDeletedDeclaration: mocks.findDeleted, lockDeclarationChanges: mocks.lockChanges,
+}));
 vi.mock('@/lib/crypto', () => ({ decrypt: async () => 'synthetic-key' }));
 vi.mock('@/lib/declaration-summary', () => ({ updateDeclarationSummary: mocks.updateSummary }));
 
@@ -40,13 +43,14 @@ beforeEach(() => {
     mocks.findCompany.mockResolvedValue({ customsToken: 'encrypted-synthetic', edrpou: '12345678', isActive: true, deletedAt: null });
     mocks.findDeclaration.mockResolvedValue(null);
     mocks.updateMany.mockResolvedValue({ count: 1 });
+    mocks.findDeleted.mockResolvedValue(null);
     mocks.findSummary.mockResolvedValueOnce(null).mockResolvedValue({ updatedAt: new Date('2026-01-01') });
 });
 
 describe('Customs adapter (fake gateway and database)', () => {
     it('distinguishes 204 from invalid data and uses exact Kyiv civil dates', async () => {
         post.mockResolvedValueOnce({ status: 204, data: '' });
-        expect(await loadBackgroundSyncList(companyId, fromDay, toDay)).toEqual({ ok: true, guids: [] });
+        expect(await loadBackgroundSyncList(companyId, fromDay, toDay)).toMatchObject({ ok: true, guids: [] });
         expect(post.mock.calls[0][1]).toMatchObject({
             MessageBody: expect.stringContaining('<date_begin>20260102T000000</date_begin><date_end>20260107T235959</date_end>'),
         });
@@ -60,9 +64,9 @@ describe('Customs adapter (fake gateway and database)', () => {
         try {
             const row = '<md><guid>synthetic-id</guid><MRN>synthetic-MRN</MRN><ccd_submitted>20260103T120000</ccd_submitted><ccd_registered>20260104T120000</ccd_registered></md>';
             post.mockResolvedValueOnce(gatewayXml('<response>' + row + row + '</response>'));
-            expect(await loadBackgroundSyncList(companyId, fromDay, toDay)).toEqual({ ok: true, guids: ['synthetic-id'] });
+            expect(await loadBackgroundSyncList(companyId, fromDay, toDay)).toMatchObject({ ok: true, guids: ['synthetic-id'] });
             expect(log.mock.calls).toEqual([['[background-sync] list persisted', JSON.stringify({
-                fromDay, toDay, received: 2, archived: 1, pendingDetails: 1,
+                fromDay, toDay, received: 2, added: 1, updated: 0, skippedDeleted: 0, archived: 1, pendingDetails: 1,
             })]]);
         } finally {
             log.mockRestore();
@@ -73,7 +77,7 @@ describe('Customs adapter (fake gateway and database)', () => {
         const xml61 = '<ccd><ccd_registered>20260102T120000</ccd_registered></ccd>';
         mocks.findDeclaration.mockResolvedValue({ id: 'row-1', xmlData: JSON.stringify({ data61_1: xml61 }), summary: {id:'s1'} });
         post.mockResolvedValueOnce(gatewayXml('<response><md><guid>synthetic-guid</guid><MRN>SYNTH-1</MRN><ccd_submitted>20260102T113000</ccd_submitted><ccd_registered>20260102T120000</ccd_registered><ccd_status>R</ccd_status></md></response>'));
-        expect(await loadBackgroundSyncList(companyId, fromDay, toDay)).toEqual({ ok: true, guids: [] });
+        expect(await loadBackgroundSyncList(companyId, fromDay, toDay)).toMatchObject({ ok: true, guids: [] });
         expect(mocks.findDeclaration.mock.calls[0][0].where).toMatchObject({ companyId });
         const updated = mocks.update.mock.calls[0][0].data;
         expect(updated).toMatchObject({ customsId: 'synthetic-guid', mrn: 'SYNTH-1', status: 'CLEARED', date: new Date('2026-01-02') });
@@ -110,7 +114,7 @@ describe('Customs adapter (fake gateway and database)', () => {
             '<md><guid>last-guid</guid><ccd_submitted>20260101T235959</ccd_submitted><ccd_registered>20260103T080000</ccd_registered></md>' +
             '</response>',
         ));
-        expect(await loadBackgroundSyncList(companyId, '2025-12-31', '2026-01-01')).toEqual({
+        expect(await loadBackgroundSyncList(companyId, '2025-12-31', '2026-01-01')).toMatchObject({
             ok: true, guids: ['first-guid', 'last-guid'],
         });
         const writes = mocks.create.mock.calls.map(([args]) => args.data);
@@ -139,7 +143,7 @@ describe('Customs adapter (fake gateway and database)', () => {
 
     it('indexes a new list row by submission when optional registration is absent, without fabricating registration', async () => {
         post.mockResolvedValueOnce(gatewayXml('<response><md><guid>synthetic-guid</guid><ccd_submitted>20260102T050000</ccd_submitted></md></response>'));
-        expect(await loadBackgroundSyncList(companyId, fromDay, toDay)).toEqual({ ok: true, guids: ['synthetic-guid'] });
+        expect(await loadBackgroundSyncList(companyId, fromDay, toDay)).toMatchObject({ ok: true, guids: ['synthetic-guid'] });
         const saved = mocks.create.mock.calls[0][0].data;
         expect(saved.date).toEqual(new Date(fromDay));
         expect(JSON.parse(saved.xmlData)).toEqual({
@@ -156,7 +160,7 @@ describe('Customs adapter (fake gateway and database)', () => {
             summary: null,
         });
         post.mockResolvedValueOnce(gatewayXml('<response><md><guid>synthetic-guid</guid><ccd_submitted>20260102T050000</ccd_submitted></md></response>'));
-        expect(await loadBackgroundSyncList(companyId, fromDay, toDay)).toEqual({ ok: true, guids: ['synthetic-guid'] });
+        expect(await loadBackgroundSyncList(companyId, fromDay, toDay)).toMatchObject({ ok: true, guids: ['synthetic-guid'] });
         const updated = mocks.update.mock.calls[0][0].data;
         expect(updated).toMatchObject({ date: undefined, status: undefined });
         expect(JSON.parse(updated.xmlData)).toEqual({
@@ -204,6 +208,62 @@ describe('Customs adapter (fake gateway and database)', () => {
         expect(JSON.parse(mocks.updateMany.mock.calls[1][0].data.xmlData)).not.toHaveProperty('backgroundSummaryPending');
     });
 
+    it('keeps an excluded GUID or MRN out of the archive, detail queue and archived count', async () => {
+        const row = (guid: string, mrn: string) =>
+            `<md><guid>${guid}</guid><MRN>${mrn}</MRN><ccd_submitted>20260102T050000</ccd_submitted></md>`;
+        post.mockResolvedValueOnce(gatewayXml('<response>'
+            + row('excluded-guid', 'MRN-A')
+            + row('another-guid', 'EXCLUDED-MRN')
+            + row('remaining-guid', 'MRN-C')
+            + row('remaining-guid', 'MRN-C')
+            + '</response>'));
+        mocks.findDeleted.mockImplementation(async (_client, scopedCompany, ids) =>
+            scopedCompany === companyId && (ids.customsId === 'excluded-guid' || ids.mrn === 'EXCLUDED-MRN')
+                ? { id: 'synthetic-exclusion' } : null);
+        expect(await loadBackgroundSyncList(companyId, fromDay, toDay)).toEqual({
+            ok: true, guids: ['remaining-guid'],
+            counts: { received: 4, added: 1, updated: 0, skippedDeleted: 2 },
+        });
+        expect(mocks.create).toHaveBeenCalledTimes(1);
+        expect(mocks.create.mock.calls[0][0].data.customsId).toBe('remaining-guid');
+        expect(mocks.lockChanges).toHaveBeenCalledTimes(3);
+        expect(mocks.lockChanges.mock.invocationCallOrder[0]).toBeLessThan(mocks.findDeleted.mock.invocationCallOrder[0]);
+        expect(mocks.updateSummary).not.toHaveBeenCalled();
+    });
+
+    it('certifies an excluded-only response without recreating any row', async () => {
+        post.mockResolvedValueOnce(gatewayXml('<response><md><guid>excluded-guid</guid><ccd_submitted>20260102T050000</ccd_submitted></md></response>'));
+        mocks.findDeleted.mockResolvedValue({ id: 'synthetic-exclusion' });
+        expect(await loadBackgroundSyncList(companyId, fromDay, toDay)).toEqual({
+            ok: true, guids: [], counts: { received: 1, added: 0, updated: 0, skippedDeleted: 1 },
+        });
+        expect(mocks.create).not.toHaveBeenCalled();
+        expect(mocks.update).not.toHaveBeenCalled();
+    });
+
+    it('does not process stale detail work when a deletion commits after the request began', async () => {
+        mocks.findDeclaration.mockResolvedValue({ id: 'row-1', mrn: 'MRN-A', xmlData: JSON.stringify({ data60_1: {} }) });
+        post.mockImplementationOnce(async () => {
+            mocks.findDeleted.mockResolvedValue({ id: 'synthetic-exclusion' });
+            return gatewayXml('<ccd><ccd_registered>20260102T120000</ccd_registered></ccd>');
+        });
+        expect(await loadBackgroundSyncDetail(companyId, 'synthetic-guid')).toEqual({ ok: true, outcome: 'not-found' });
+        expect(post).toHaveBeenCalledTimes(1);
+        expect(mocks.lockChanges).toHaveBeenCalledTimes(1);
+        expect(mocks.updateMany).not.toHaveBeenCalled();
+        expect(mocks.updateSummary).not.toHaveBeenCalled();
+    });
+
+    it('does not call Customs at all for existing excluded detail work', async () => {
+        mocks.findDeclaration.mockResolvedValue({ id: 'row-1', mrn: 'EXCLUDED-MRN', xmlData: null });
+        mocks.findDeleted.mockResolvedValue({ id: 'synthetic-exclusion' });
+        expect(await loadBackgroundSyncDetail(companyId, 'synthetic-guid')).toEqual({ ok: true, outcome: 'not-found' });
+        expect(mocks.findDeleted).toHaveBeenCalledWith(expect.anything(), companyId, {
+            customsId: 'synthetic-guid', mrn: 'EXCLUDED-MRN',
+        });
+        expect(post).not.toHaveBeenCalled();
+    });
+
     it('defers 429 without emitting the request and does not retry 403', async () => {
         vi.useFakeTimers();
         const log = vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -219,7 +279,7 @@ describe('Customs adapter (fake gateway and database)', () => {
             expect(error).not.toHaveBeenCalled();
             vi.setSystemTime(Date.now() + 121_000);
             post.mockResolvedValueOnce({ status: 204 });
-            expect(await loadBackgroundSyncList(companyId, fromDay, toDay)).toEqual({ ok: true, guids: [] });
+            expect(await loadBackgroundSyncList(companyId, fromDay, toDay)).toMatchObject({ ok: true, guids: [] });
         } finally {
             vi.useRealTimers();
             log.mockRestore();

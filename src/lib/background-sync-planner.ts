@@ -93,6 +93,13 @@ export function selectBackgroundSyncList({ now, lastSeenAt, lastRecentAt, lastLi
             break;
         }
     }
+    // After a failed first-week check, the next eligible attempt should still
+    // prefer those unchecked dates over ordinary historical backfill.
+    const firstWeekStart = shiftBackgroundSyncDay(today, 1 - BACKGROUND_SYNC_WINDOW_DAYS);
+    const verifiesFirstWeek = (candidate: Candidate | null) => candidate?.days.some(day => day >= firstWeekStart && missing(day));
+    if (verifiesFirstWeek(recent)) return recent;
+    if (verifiesFirstWeek(history)) return history;
+
     // Keep online freshness first and at least every other healthy list slot.
     if (recent && !lastListKind?.startsWith('recent')) return recent;
 

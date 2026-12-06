@@ -1460,15 +1460,9 @@ export async function deleteDeclaration(id: string) {
             meta: { kind: 'single', id },
         });
 
-        // Verify that the declaration belongs to the user's company
-        const declaration = await db.declaration.findFirst({
-            where: {
-                id: id,
-                companyId: access.companyId
-            }
-        });
-
-        if (!declaration) {
+        const { deleteDeclarationsAndRemember } = await import("@/lib/deleted-declarations");
+        const result = await deleteDeclarationsAndRemember(access.companyId, userId, { id }, 1);
+        if (!result.found) {
             await finishOperationLog({
                 id: op.id,
                 status: 'error',
@@ -1476,10 +1470,6 @@ export async function deleteDeclaration(id: string) {
             });
             return { error: "Декларацію не знайдено або немає доступу" };
         }
-
-        await db.declaration.delete({
-            where: { id: id }
-        });
 
         await finishOperationLog({
             id: op.id,
@@ -1725,15 +1715,11 @@ export async function deleteDeclarationsByPeriod(dateFrom: Date, dateTo: Date) {
         const endOfDay = new Date(dateTo);
         endOfDay.setHours(23, 59, 59, 999);
 
-        const result = await db.declaration.deleteMany({
-            where: {
-                companyId: access.companyId,
-                date: {
-                    gte: startOfDay,
-                    lte: endOfDay
-                }
-            }
+        const { deleteDeclarationsAndRemember } = await import("@/lib/deleted-declarations");
+        const result = await deleteDeclarationsAndRemember(access.companyId, userId, {
+            date: { gte: startOfDay, lte: endOfDay },
         });
+        if (!result.found) return { error: "Недостатньо прав для видалення." };
 
         await finishOperationLog({
             id: op.id,
@@ -1859,30 +1845,20 @@ export async function deleteDeclarationsByIds(ids: string[]) {
             meta: { kind: 'ids', idsCount: ids.length },
         });
 
-        // Verify all declarations belong to the user's company
-        const declarations = await db.declaration.findMany({
-            where: {
-                id: { in: ids },
-                companyId: access.companyId
-            }
-        });
-
-        if (declarations.length !== ids.length) {
+        const selectedIds = [...new Set(ids)];
+        const { deleteDeclarationsAndRemember } = await import("@/lib/deleted-declarations");
+        const result = await deleteDeclarationsAndRemember(access.companyId, userId, {
+            id: { in: selectedIds },
+        }, selectedIds.length);
+        if (!result.found) {
             await finishOperationLog({
                 id: op.id,
                 status: 'error',
                 details: 'Some declarations not found or no access',
-                meta: { idsCount: ids.length, foundCount: declarations.length },
+                meta: { idsCount: selectedIds.length },
             });
             return { error: "Деякі декларації не знайдено або немає доступу" };
         }
-
-        const result = await db.declaration.deleteMany({
-            where: {
-                id: { in: ids },
-                companyId: access.companyId
-            }
-        });
 
         await finishOperationLog({
             id: op.id,
