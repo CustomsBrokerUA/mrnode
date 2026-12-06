@@ -127,7 +127,7 @@ export default function CompactView({
                         <Download className="w-12 h-12 text-slate-400" />
                         <div>
                             <p className="text-lg font-medium text-slate-700">Деталі декларацій не завантажені</p>
-                            <p className="text-sm mt-1 text-slate-500">Перейдіть на вкладку "Синхронізація" та завантажте деталі (61.1) для декларацій</p>
+                            <p className="text-sm mt-1 text-slate-500">Перейдіть на вкладку "Синхронізація" та завантажте деталі декларацій</p>
                         </div>
                     </div>
                 ) : (

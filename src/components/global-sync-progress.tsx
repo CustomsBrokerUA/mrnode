@@ -198,7 +198,7 @@ export default function GlobalSyncProgress() {
                         {!is61_1Active && syncJobStatus.totalChunks60_1 > 0 && (
                             <div className="space-y-1">
                                 <div className="flex items-center justify-between text-xs text-slate-600">
-                                    <span>Завантаження списків (60.1)</span>
+                                    <span>Завантаження списку декларацій</span>
                                     <span>{syncJobStatus.completedChunks60_1} / {syncJobStatus.totalChunks60_1}</span>
                                 </div>
                                 <div className="w-full bg-slate-200 rounded-full h-2 overflow-hidden">
@@ -214,7 +214,7 @@ export default function GlobalSyncProgress() {
                         {is61_1Active && syncJobStatus.totalGuids > 0 && (
                             <div className="space-y-1">
                                 <div className="flex items-center justify-between text-xs text-slate-600">
-                                    <span>Завантаження деталей (61.1)</span>
+                                    <span>Завантаження деталей декларацій</span>
                                     <span>{syncJobStatus.completed61_1} / {syncJobStatus.totalGuids}</span>
                                 </div>
                                 <div className="w-full bg-slate-200 rounded-full h-2 overflow-hidden">

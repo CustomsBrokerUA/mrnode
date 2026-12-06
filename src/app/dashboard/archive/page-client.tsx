@@ -644,7 +644,7 @@ export default function ArchivePageClient({
     // Extended export function (one row per goods item)
     const handleExtendedExport = async (e?: React.MouseEvent) => {
         if (activeTab !== 'list61') {
-            alert('Розширений експорт доступний лише на вкладці "Деталі (61.1)"');
+            alert('Розширений експорт доступний лише на вкладці "Деталі декларацій"');
             return;
         }
 
@@ -929,8 +929,8 @@ export default function ArchivePageClient({
                         <div className="flex items-center justify-between text-sm">
                             <span className="text-slate-600 font-medium">
                                 {activeTab === 'list60'
-                                    ? 'Обробка списку (60.1)...'
-                                    : 'Обробка списку з деталями (61.1)...'}
+                                    ? 'Обробка списку декларацій...'
+                                    : 'Обробка деталей декларацій...'}
                             </span>
                             <span className="text-slate-500">
                                 {loadedDeclarations.length} декларацій
@@ -1051,7 +1051,7 @@ export default function ArchivePageClient({
                                 }, 10);
                             }
                         }}
-                        label="З деталями (61.1)"
+                        label="Деталі декларацій"
                     />
                 </div>
 

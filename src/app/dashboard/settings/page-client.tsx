@@ -1091,7 +1091,7 @@ export default function SettingsPageClient({
                                         }`}
                                 >
                                     <FileText className="w-5 h-5" />
-                                    <span className="text-sm font-medium">Список (60.1)</span>
+                                    <span className="text-sm font-medium">Список декларацій</span>
                                 </button>
 
                                 <button
@@ -1113,7 +1113,7 @@ export default function SettingsPageClient({
                                         }`}
                                 >
                                     <FileText className="w-5 h-5" />
-                                    <span className="text-sm font-medium">Деталі (61.1)</span>
+                                    <span className="text-sm font-medium">Деталі декларацій</span>
                                 </button>
                             </div>
                             <p className="text-xs text-slate-500">

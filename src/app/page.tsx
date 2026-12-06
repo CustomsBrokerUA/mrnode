@@ -76,7 +76,7 @@ export default async function Home() {
                 </div>
                 <h3 className="text-xl font-bold text-slate-900 mb-3">Автоматична синхронізація</h3>
                 <p className="text-slate-600 leading-relaxed">
-                  Пряме з'єднання з API Держмитслужби. Запити 60.1 та 61.1 виконуються автоматично за розкладом або вручну.
+                  Пряме з'єднання з API Держмитслужби. Список декларацій і їхні деталі можна завантажити за розкладом або вручну.
                 </p>
               </div>
               {/* Feature 2 */}

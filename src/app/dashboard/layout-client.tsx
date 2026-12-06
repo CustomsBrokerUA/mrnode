@@ -1,5 +1,6 @@
 'use client';
 
+import { formatQuickSyncMessage } from "@/lib/sync-display-labels";
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
@@ -213,7 +214,7 @@ export default function DashboardLayoutClient({
                 alert(result.error);
             } else if (result.success) {
                 // @ts-ignore
-                alert(result.message || 'Синхронізація запущена');
+                alert(formatQuickSyncMessage(result.message || 'Синхронізація запущена'));
                 router.refresh();
             }
         } catch (error: any) {
