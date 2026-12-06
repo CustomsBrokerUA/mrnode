@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { XMLValidator } from 'fast-xml-parser';
+import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { CustomsService, type CustomsFailure } from '@/lib/customs-api';
 import { decrypt } from '@/lib/crypto';
 import { db } from '@/lib/db';
@@ -11,7 +11,12 @@ type Failure = { ok: false; failure: CustomsFailure };
 type ListResult = { ok: true; guids: string[] } | Failure;
 type DetailResult = { ok: true; outcome: 'stored' | 'already-present' | 'not-found' } | Failure;
 type CustomsListItem = Record<string, unknown>;
-type Envelope = { data60_1?: unknown; data61_1?: string; backgroundSummaryPending?: true };
+type Envelope = {
+    data60_1?: unknown;
+    data61_1?: string;
+    backgroundSummaryPending?: true;
+    backgroundArchiveDateFromSubmission?: true;
+};
 
 function fail(code: string): Failure {
     return { ok: false, failure: { code } };
@@ -42,8 +47,22 @@ function dayDate(day: string): Date | undefined {
 }
 
 function recordDate(value: unknown): Date | undefined {
-    const stamp = text(value)?.match(/^(\d{4})(\d\d)(\d\d)(?:T\d{6})?$/);
+    const stamp = text(value)?.match(/^(\d{4})(\d\d)(\d\d)(?:T(?:[01]\d|2[0-3])[0-5]\d[0-5]\d)?$/);
     return stamp ? dayDate(`${stamp[1]}-${stamp[2]}-${stamp[3]}`) : undefined;
+}
+
+// Only the exact scalar, declaration-level ccd_registered can replace the
+// provisional archive date. Ignore nested metadata, version dates and aliases.
+const registrationParser = new XMLParser({
+    parseTagValue: false, removeNSPrefix: true, processEntities: false,
+});
+
+function promoteProvisionalArchiveDate(envelope: Envelope): Date | undefined {
+    if (!envelope.backgroundArchiveDateFromSubmission || !envelope.data61_1) return;
+    if (XMLValidator.validate(envelope.data61_1) !== true) return;
+    const registeredDate = recordDate(registrationParser.parse(envelope.data61_1)?.ccd?.ccd_registered);
+    if (registeredDate) delete envelope.backgroundArchiveDateFromSubmission;
+    return registeredDate;
 }
 
 async function getService(companyId: string): Promise<{ ok: true; service: CustomsService } | Failure> {
@@ -80,57 +99,84 @@ export async function loadBackgroundSyncList(companyId: string, fromDay: string,
 
         const seen = new Set<string>();
         const pending = new Set<string>();
-        const items: Array<{ source: CustomsListItem; guid: string; mrn?: string; date?: Date }> = [];
+        const items: Array<{
+            source: CustomsListItem;
+            guid: string;
+            mrn?: string;
+            submittedDate: Date;
+            registeredDate?: Date;
+        }> = [];
         for (const raw of response.data.md) {
             if (!raw || typeof raw !== 'object') return fail('INVALID_RESPONSE');
             const source = raw as CustomsListItem;
             const guid = text(source.guid);
-            const date = recordDate(source.ccd_registered);
+            // 60.1 date_type=1 filters the submission day, not the optional
+            // clearance/registration day shown separately in the archive.
+            const submittedDate = recordDate(source.ccd_submitted);
+            const registeredDate = recordDate(source.ccd_registered);
             if (!guid || !/^[\w.:/\-]{1,128}$/.test(guid) ||
-                (text(source.ccd_registered) && !date) ||
-                (date && (date < dateFrom || date > dateTo))) return fail('INVALID_RESPONSE');
+                !submittedDate || submittedDate < dateFrom || submittedDate > dateTo ||
+                (text(source.ccd_registered) && !registeredDate)) return fail('INVALID_RESPONSE');
             if (seen.has(guid)) continue;
             seen.add(guid);
-            items.push({ source, guid, mrn: text(source.MRN), date });
+            items.push({ source, guid, mrn: text(source.MRN), submittedDate, registeredDate });
         }
 
-        for (const { source, guid, mrn, date } of items) {
+        for (const { source, guid, mrn, submittedDate, registeredDate } of items) {
             const detailNeeded = await db.$transaction(async tx => {
                 const existing = await tx.declaration.findFirst({
                     where: { companyId, OR: [{ customsId: guid }, ...(mrn ? [{ mrn }] : [])] },
-                    select: { id: true, date: true, xmlData: true, summary: { select: { id: true } } },
+                    select: { id: true, xmlData: true, summary: { select: { id: true } } },
                 });
-                const storedDate = date ?? existing?.date;
-                if (!storedDate || storedDate.toISOString().slice(0, 10) < fromDay || storedDate.toISOString().slice(0, 10) > toDay) {
-                    return null;
-                }
                 const ccdStatus = text(source.ccd_status);
                 const status = !ccdStatus ? undefined : ['R', '10', '11'].includes(ccdStatus) ? 'CLEARED'
                     : ['N', 'F', '90'].includes(ccdStatus) ? 'REJECTED' : 'PROCESSING';
                 const metadata = {
-                    date, status, customsId: guid,
+                    date: registeredDate, status, customsId: guid,
                     mrn, declarantName: text(source.ccd_decl_name),
                     senderName: text(source.ccd_sender_name), recipientName: text(source.ccd_recipient_name),
                 };
                 if (existing) {
                     const envelope = parseEnvelope(existing.xmlData);
+                    if (registeredDate) delete envelope.backgroundArchiveDateFromSubmission;
+                    const previous = envelope.data60_1 as CustomsListItem | undefined;
+                    const previousRegistration = previous?.ccd_registered;
+                    // Keep an already observed registration on list refreshes that
+                    // omit it. Never copy submission time into ccd_registered.
+                    const data60_1 = !registeredDate && recordDate(previousRegistration)
+                        ? { ...source, ccd_registered: previousRegistration }
+                        : source;
                     await tx.declaration.update({
                         where: { id: existing.id },
                         data: {
                             ...metadata,
-                            xmlData: JSON.stringify({ ...envelope, data60_1: source }),
+                            xmlData: JSON.stringify({ ...envelope, data60_1 }),
                         },
                     });
                     return !envelope.data61_1?.trim() || !existing.summary || !!envelope.backgroundSummaryPending;
                 }
                 await tx.declaration.create({
-                    data: { ...metadata, date: storedDate, status: status ?? 'PROCESSING', companyId, xmlData: JSON.stringify({ data60_1: source }) },
+                    // Declaration.date is non-null. Until 60.1 gives us a
+                    // registered day, a new record is indexed by submission day.
+                    data: {
+                        ...metadata, date: registeredDate ?? submittedDate,
+                        status: status ?? 'PROCESSING', companyId,
+                        xmlData: JSON.stringify({
+                            data60_1: source,
+                            ...(!registeredDate ? { backgroundArchiveDateFromSubmission: true } : {}),
+                        }),
+                    },
                 });
                 return true;
             }, { isolationLevel: 'Serializable' });
-            if (detailNeeded === null) return fail('INVALID_RESPONSE');
             if (detailNeeded) pending.add(guid);
         }
+        // Aggregate pilot diagnostics: all unique entries here were persisted.
+        // Never log company identifiers, declaration identifiers, tokens or response bodies.
+        console.info('[background-sync] list persisted', JSON.stringify({
+            fromDay, toDay, received: response.data.md.length,
+            archived: items.length, pendingDetails: pending.size,
+        }));
         // A successful, empty list is positive evidence that the period has been checked.
         return { ok: true, guids: [...pending] };
     } catch {
@@ -165,13 +211,23 @@ export async function loadBackgroundSyncDetail(companyId: string, guid: string):
     try {
         const declaration = await db.declaration.findFirst({
             where: { companyId, customsId: guid },
-            select: { id: true, xmlData: true, summary: { select: { id: true } } },
+            select: { id: true, date: true, xmlData: true, summary: { select: { id: true } } },
         });
         if (!declaration) return { ok: true, outcome: 'not-found' };
         const envelope = parseEnvelope(declaration.xmlData);
         if (typeof envelope.data61_1 === 'string' && envelope.data61_1.trim()) {
-            if ((!declaration.summary || envelope.backgroundSummaryPending) && declaration.xmlData &&
-                !await projectStoredDetail(declaration.id, companyId, guid, declaration.xmlData, envelope)) {
+            const registeredDate = promoteProvisionalArchiveDate(envelope);
+            let xmlData = declaration.xmlData;
+            if (registeredDate) {
+                xmlData = JSON.stringify(envelope);
+                const saved = await db.declaration.updateMany({
+                    where: { id: declaration.id, companyId, customsId: guid, xmlData: declaration.xmlData, date: declaration.date },
+                    data: { xmlData, date: registeredDate },
+                });
+                if (!saved.count) return fail('TRANSIENT');
+            }
+            if ((!declaration.summary || envelope.backgroundSummaryPending) && xmlData &&
+                !await projectStoredDetail(declaration.id, companyId, guid, xmlData, envelope)) {
                 return fail('TRANSIENT');
             }
             return { ok: true, outcome: 'already-present' };
@@ -187,11 +243,15 @@ export async function loadBackgroundSyncDetail(companyId: string, guid: string):
             return fail('INVALID_RESPONSE');
         }
         const savedEnvelope: Envelope = { ...envelope, data61_1: xml, backgroundSummaryPending: true };
+        const registeredDate = promoteProvisionalArchiveDate(savedEnvelope);
         const xmlData = JSON.stringify(savedEnvelope);
         // Never overwrite a concurrent manual refresh or recreate a deleted record.
         const saved = await db.declaration.updateMany({
-            where: { id: declaration.id, companyId, customsId: guid, xmlData: declaration.xmlData },
-            data: { xmlData },
+            where: {
+                id: declaration.id, companyId, customsId: guid, xmlData: declaration.xmlData,
+                ...(registeredDate ? { date: declaration.date } : {}),
+            },
+            data: { xmlData, ...(registeredDate ? { date: registeredDate } : {}) },
         });
         if (!saved.count) return fail('TRANSIENT');
         if (!await projectStoredDetail(declaration.id, companyId, guid, xmlData, savedEnvelope)) {

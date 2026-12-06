@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import { getBackgroundSyncPilotCompanyWhere } from './background-sync-config';
-import { countUnverifiedDays, selectBackgroundSyncList } from './background-sync-planner';
+import { countUnverifiedDays, getBackgroundSyncRecheckState, rememberBackgroundSyncListKind, selectBackgroundSyncList } from './background-sync-planner';
 import {
     BACKGROUND_SYNC_POLL_INTERVAL_MS, getBackgroundSyncHistoryFloor, getBackgroundSyncRetryDecision,
     getBackgroundSyncToday, isBackgroundSyncOnline,
@@ -57,7 +57,7 @@ export async function getBackgroundSyncStatus(companyId: string, now = new Date(
             where: { companyId },
             select: {
                 lastCompletedAt: true, lastRecentAt: true, lastSeenAt: true, nextRunAt: true, blockedReason: true,
-                days: { where: { day: { gte: floor, lte: today } }, select: { day: true, closed: true, verifiedAt: true } },
+                days: { where: { day: { gte: floor, lte: today } }, select: { day: true, closed: true, verifiedAt: true, retryAt: true } },
             },
         }),
         db.backgroundSyncDetail.count({ where: { companyId, priorityDay: { gte: floor } } }),
@@ -65,15 +65,17 @@ export async function getBackgroundSyncStatus(companyId: string, now = new Date(
     ]);
     if (!state) return { enabled: true, status: 'idle' };
     const pendingDays = countUnverifiedDays(now, state.days);
+    const recheck = getBackgroundSyncRecheckState(now, state.days);
     const active = gate?.activeCompanyId === companyId && !!gate?.leaseUntil && gate.leaseUntil > now;
     const freshnessDue = isBackgroundSyncOnline(state.lastSeenAt, now) &&
         (!state.lastRecentAt || now.getTime() - state.lastRecentAt.getTime() >= 2 * BACKGROUND_SYNC_POLL_INTERVAL_MS);
-    const hasWork = pendingDays > 0 || details > 0 || freshnessDue;
+    const hasWork = pendingDays > 0 || details > 0 || freshnessDue ||
+        recheck.retryingDays > 0 || (!!recheck.nextAt && recheck.nextAt <= now);
     const status = state.blockedReason ? 'blocked'
         : active ? 'syncing'
         : hasWork ? (state.nextRunAt && state.nextRunAt <= now && (!gate?.nextRequestAt || gate.nextRequestAt <= now) ? 'syncing' : 'waiting')
         : 'up-to-date';
-    return { enabled: true, status, lastCompletedAt: state.lastCompletedAt, pendingDays, pendingDetails: details };
+    return { enabled: true, status, lastCompletedAt: state.lastCompletedAt, pendingDays, pendingDetails: details, refreshRetryDays: recheck.retryingDays };
 }
 
 function classify(failure: Failure, attempt: number, now: Date) {
@@ -190,7 +192,8 @@ export async function runBackgroundSyncTick() {
             // Persist the per-company request budget before contacting Customs; restart must not reset it.
             const budget = await checkpoint((tx) => tx.backgroundSyncState.update({
                 where: { companyId }, data: {
-                    nextListAt: new Date(started.getTime() + BACKGROUND_SYNC_POLL_INTERVAL_MS), lastListKind: list.kind,
+                    nextListAt: new Date(started.getTime() + BACKGROUND_SYNC_POLL_INTERVAL_MS),
+                    lastListKind: rememberBackgroundSyncListKind(list.kind, run.lastListKind),
                 },
             }));
             if (!budget) return;
@@ -262,8 +265,10 @@ export async function runBackgroundSyncTick() {
         const deferredDetail = await db.backgroundSyncDetail.findFirst({
             where: { companyId, priorityDay: { gte: floor }, retryAt: { gt: started } }, orderBy: { retryAt: 'asc' },
         });
+        const nextRecheck = getBackgroundSyncRecheckState(started, days).nextAt;
         const times = [
             ...(list ? [nextListAt.getTime()] : []),
+            ...(nextRecheck && nextRecheck > started ? [Math.max(nextRecheck.getTime(), nextListAt.getTime())] : []),
             ...days.filter((row) => row.retryAt && row.retryAt > started).map((row) => row.retryAt!.getTime()),
             ...(deferredDetail ? [deferredDetail.retryAt.getTime()] : []),
             ...(isBackgroundSyncOnline(run.lastSeenAt, started) ? [

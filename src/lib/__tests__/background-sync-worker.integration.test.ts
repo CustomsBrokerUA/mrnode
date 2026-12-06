@@ -160,6 +160,49 @@ describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
         expect(await db.backgroundSyncDay.count({ where: { companyId, verifiedAt: { not: null } } })).toBe(7);
     });
 
+    it('retains prior coverage after a failed late-arrival recheck, obeys budget, then queues newly found details', async () => {
+        const now = new Date('2026-12-06T12:00:00Z');
+        const priorVerifiedAt = new Date('2026-12-03T11:00:00Z');
+        const olderDay = '2026-11-28';
+        await worker.recordBackgroundSyncPresence(companyId, fakeToken);
+        await db.backgroundSyncState.update({
+            where: { companyId },
+            data: { lastSeenAt: new Date('2026-12-06T11:00:00Z'), lastRecentAt: now, lastListKind: 'history' },
+        });
+        const days = ['2026-12-06', '2026-12-05', '2026-12-04', '2026-12-03', '2026-12-02', '2026-12-01', '2026-11-30'];
+        await db.backgroundSyncDay.createMany({ data: [
+            ...days.map((day, index) => ({ companyId, day, closed: index > 0, verifiedAt: now })),
+            { companyId, day: olderDay, closed: true, verifiedAt: priorVerifiedAt },
+        ] });
+        gateway.list.mockResolvedValueOnce({ ok: false, failure: { status: 500, code: 'TRANSIENT' } })
+            .mockResolvedValueOnce({ ok: true, guids: [] })
+            .mockResolvedValueOnce({ ok: true, guids: ['SYNTH-LATE-GUID'] });
+        const before = await worker.getBackgroundSyncStatus(companyId);
+        await worker.runBackgroundSyncTick();
+        expect(gateway.list).toHaveBeenCalledExactlyOnceWith(companyId, olderDay, olderDay);
+        const where = { companyId_day: { companyId, day: olderDay } };
+        expect(await db.backgroundSyncDay.findUnique({ where })).toMatchObject({
+            verifiedAt: priorVerifiedAt, closed: true, attempts: 1, retryAt: new Date('2026-12-06T12:01:00Z'),
+        });
+        expect(await worker.getBackgroundSyncStatus(companyId)).toMatchObject({
+            pendingDays: 'pendingDays' in before ? before.pendingDays : undefined, refreshRetryDays: 1,
+        });
+        vi.setSystemTime(new Date('2026-12-06T12:01:01Z'));
+        await worker.runBackgroundSyncTick();
+        expect(gateway.list).toHaveBeenCalledTimes(1);
+        vi.setSystemTime(new Date('2026-12-06T12:15:01Z'));
+        await worker.runBackgroundSyncTick();
+        expect(gateway.list).toHaveBeenCalledTimes(2);
+        vi.setSystemTime(new Date('2026-12-06T12:30:02Z'));
+        await worker.runBackgroundSyncTick();
+        expect(gateway.list).toHaveBeenNthCalledWith(3, companyId, olderDay, olderDay);
+        expect(await db.backgroundSyncDay.findUnique({ where })).toMatchObject({
+            verifiedAt: new Date('2026-12-06T12:30:02Z'), closed: true, attempts: 0, retryAt: null,
+        });
+        expect(await db.backgroundSyncDetail.count({ where: { companyId, guid: 'SYNTH-LATE-GUID' } })).toBe(1);
+        expect(await worker.getBackgroundSyncStatus(companyId)).toMatchObject({ refreshRetryDays: 0 });
+    });
+
     it('does not retry denied credentials and never deletes a saved declaration beyond the import floor', async () => {
         await db.declaration.create({ data: { companyId, mrn: 'SYNTH-OLD', date: new Date('2016-02-01T12:00:00Z') } });
         gateway.list.mockResolvedValue({ ok: false, failure: { status: 403, code: 'ACCESS_DENIED' } });

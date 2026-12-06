@@ -1,7 +1,7 @@
 import {
-    BACKGROUND_SYNC_POLL_INTERVAL_MS,
+    BACKGROUND_SYNC_POLL_INTERVAL_MS, BACKGROUND_SYNC_WINDOW_DAYS,
     buildBackgroundSyncWindows,
-    getBackgroundSyncToday,
+    getBackgroundSyncHistoryFloor, getBackgroundSyncToday,
     isBackgroundSyncOnline,
     shiftBackgroundSyncDay,
 } from './background-sync-policy';
@@ -14,7 +14,47 @@ type Context = {
     lastListKind: string | null;
     checkpoints: DayCheckpoint[];
 };
-type Candidate = { kind: 'recent' | 'history'; days: string[] };
+type Candidate = { kind: 'recent' | 'history' | 'recheck'; days: string[] };
+
+const RECHECK_DAYS = 14;
+const RECHECK_AGE_MS = 48 * 60 * 60_000;
+
+/** Replay a bounded recent period, not the full archive, under the existing request budget. */
+function planRechecks(now: Date, checkpoints: DayCheckpoint[]) {
+    const today = getBackgroundSyncToday(now);
+    const oldest = shiftBackgroundSyncDay(today, -RECHECK_DAYS);
+    const floor = getBackgroundSyncHistoryFloor(now);
+    const known = new Map(checkpoints.map((row) => [row.day, row]));
+    // Provision the first week before allocating list slots to rechecks.
+    for (let offset = 0; offset < BACKGROUND_SYNC_WINDOW_DAYS; offset++) {
+        const day = shiftBackgroundSyncDay(today, -offset);
+        if (day < floor) break;
+        const row = known.get(day);
+        if (!row?.verifiedAt || (offset > 0 && !row.closed)) return [];
+    }
+    return checkpoints.flatMap((row) => {
+        if (!row.closed || !row.verifiedAt || row.day < floor || row.day < oldest || row.day >= today) return [];
+        const dueAt = Math.max(row.verifiedAt.getTime() + RECHECK_AGE_MS, row.retryAt?.getTime() ?? 0);
+        // Don't wake for a day that will have rolled out of the window by then.
+        if (getBackgroundSyncToday(new Date(dueAt)) > shiftBackgroundSyncDay(row.day, RECHECK_DAYS)) return [];
+        return [{ day: row.day, dueAt, retrying: row.retryAt !== null }];
+    }).sort((a, b) => a.dueAt - b.dueAt || a.day.localeCompare(b.day));
+}
+
+export function getBackgroundSyncRecheckState(now: Date, checkpoints: DayCheckpoint[]) {
+    const candidates = planRechecks(now, checkpoints);
+    return {
+        nextAt: candidates.length ? new Date(candidates[0].dueAt) : null,
+        retryingDays: candidates.filter((row) => row.retrying).length,
+    };
+}
+
+export function rememberBackgroundSyncListKind(kind: Candidate['kind'], previous: string | null): string {
+    if (kind !== 'recent') return kind;
+    if (previous === 'history' || previous === 'recent-after-history') return 'recent-after-history';
+    if (previous === 'recheck' || previous === 'recent-after-recheck') return 'recent-after-recheck';
+    return 'recent';
+}
 
 // RetryAt is recorded even for failed windows that have never contained a declaration.
 export function selectBackgroundSyncList({ now, lastSeenAt, lastRecentAt, lastListKind, checkpoints }: Context): Candidate | null {
@@ -53,8 +93,25 @@ export function selectBackgroundSyncList({ now, lastSeenAt, lastRecentAt, lastLi
             break;
         }
     }
-    // Reserve the first request for new data, but let history progress while users stay online.
-    return recent && history ? (lastListKind === 'recent' ? history : recent) : recent ?? history;
+    // Keep online freshness first and at least every other healthy list slot.
+    if (recent && !lastListKind?.startsWith('recent')) return recent;
+
+    const eligibleRechecks = planRechecks(now, checkpoints).filter((row) => row.dueAt <= now.getTime());
+    const eligibleByDay = new Set(eligibleRechecks.map((row) => row.day));
+    const recheckDays: string[] = [];
+    const anchor = eligibleRechecks[0]?.day;
+    if (anchor) {
+        for (let offset = 0; offset < BACKGROUND_SYNC_WINDOW_DAYS; offset++) {
+            const day = shiftBackgroundSyncDay(anchor, offset);
+            if (!eligibleByDay.has(day)) break;
+            recheckDays.unshift(day); // Worker expects the newest date first.
+        }
+    }
+    const recheck: Candidate | null = recheckDays.length ? { kind: 'recheck', days: recheckDays } : null;
+    if (history && recheck) {
+        return lastListKind === 'history' || lastListKind === 'recent-after-history' ? recheck : history;
+    }
+    return history ?? recheck ?? recent;
 }
 
 export function countUnverifiedDays(now: Date, checkpoints: Pick<DayCheckpoint, 'day' | 'closed' | 'verifiedAt'>[]): number {
