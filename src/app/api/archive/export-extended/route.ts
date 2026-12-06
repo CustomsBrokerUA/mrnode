@@ -1,5 +1,6 @@
 import { auth } from '@/auth';
 import { db } from '@/lib/db';
+import { getArchivePartySummaryFilters, readArchivePartyQueryParams } from '@/lib/archive-party-filters';
 import { filterAllowedCompanyIds, getActiveCompanyWithAccess } from '@/lib/company-access';
 import { mapXmlToDeclaration } from '@/lib/xml-mapper';
 import { getUSDExchangeRateForDate } from '@/lib/nbu-api';
@@ -209,7 +210,7 @@ async function getShowEeDeclarationsForCompany(companyId: string): Promise<boole
 function buildWhere(params: {
   companyIds: string[];
   showEeDeclarations: boolean;
-  filters: {
+  filters: ReturnType<typeof readArchivePartyQueryParams> & {
     dateFrom?: string;
     dateTo?: string;
     customsOffice?: string;
@@ -265,7 +266,7 @@ function buildWhere(params: {
     });
   }
 
-  const summaryFilters: any = {};
+  const summaryFilters: any = getArchivePartySummaryFilters(filters);
 
   if (filters.customsOffice) {
     summaryFilters.customsOffice = { contains: filters.customsOffice, mode: 'insensitive' as const };
@@ -367,6 +368,7 @@ export async function GET(req: Request) {
   const showEeDeclarations = await getShowEeDeclarationsForCompany(access.companyId);
 
   const filters = {
+    ...readArchivePartyQueryParams(url.searchParams),
     dateFrom: getQueryStringParam(url, 'dateFrom') || undefined,
     dateTo: getQueryStringParam(url, 'dateTo') || undefined,
     customsOffice: getQueryStringParam(url, 'customsOffice') || undefined,

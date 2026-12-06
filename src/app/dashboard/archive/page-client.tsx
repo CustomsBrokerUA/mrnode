@@ -25,6 +25,7 @@ import {
     useArchiveDelete
 } from './hooks';
 import CompanyFilter from '@/components/company-filter';
+import { setArchivePartyQueryParams } from '@/lib/archive-party-filters';
 
 interface ArchiveStatistics {
     total: number;
@@ -658,6 +659,7 @@ export default function ArchivePageClient({
             if (filterCurrency && filterCurrency !== 'all') params.set('currency', filterCurrency);
             if (filterConsignor) params.set('consignor', filterConsignor);
             if (filterConsignee) params.set('consignee', filterConsignee);
+            setArchivePartyQueryParams(params, filters);
             if (filterContractHolder) params.set('contractHolder', filterContractHolder);
             if (filterHSCode) params.set('hsCode', filterHSCode);
             if (filterDeclarationType) params.set('declarationType', filterDeclarationType);
