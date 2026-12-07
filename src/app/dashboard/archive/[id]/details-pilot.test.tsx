@@ -18,16 +18,20 @@ const fixture = {
 
 describe('details pilot entry point', () => {
     it('links goods switching, exact customs unit cost and the existing electronic invoice, without replacing the current data tabs', async () => {
-        render(<DeclarationDetailsClient formPilot declaration={fixture} />);
+        render(<DeclarationDetailsClient formPilot pdfPilot declaration={fixture} />);
         const paper = screen.getByRole('group', { name: 'Бланк першої сторінки митної декларації' });
         expect(await within(paper).findByText('2,0000')).toBeInTheDocument();
-        expect(within(paper).getByRole('button', { name: /Графа A:/ })).toHaveTextContent(fixture.mrn);
+        expect(paper).toHaveAttribute('data-layout','customs-print');
+        expect(paper).toHaveTextContent(fixture.mrn);
         expect(screen.getByRole('button', { name: 'Електронний інвойс', exact: true })).toBeDisabled();
         fireEvent.click(screen.getByRole('button', { name: 'Наступний товар' }));
         expect(within(paper).getByText('3,0000')).toBeInTheDocument();
-        expect(within(paper).getByRole('button', { name: /Графа 33:/ })).toHaveTextContent('4819200000');
-        expect(paper.querySelector('foreignObject')).toHaveTextContent('Закінчення опису');
-        fireEvent.click(screen.getByRole('button', { name: 'Електронний інвойс', exact: true }));
+        expect(paper).toHaveTextContent('4819200000');
+        expect(paper).not.toHaveTextContent('4901990000');
+        expect(screen.getAllByRole('group', { name: 'Бланк першої сторінки митної декларації' })).toHaveLength(1);
+        fireEvent.click(within(paper).getByRole('button', { name: /Графа 31:/ }));
+        expect(screen.getByText(/Закінчення опису/, { selector: 'p' })).toBeInTheDocument();
+        fireEvent.click(screen.getAllByRole('button', { name: 'Електронний інвойс', exact: true })[0]);
         expect(screen.getByText('Специфікація товару №8')).toBeInTheDocument();
         expect(screen.getByText('Рядок інвойсу 8')).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'ТАБЛИЦЯ ГРАФ' })).toBeInTheDocument();

@@ -157,3 +157,39 @@
 .graphMobile .paperWrap .itemPicker button { width: 22px; height: 18px; }
 .graphMobile .paperWrap .itemPicker svg { width: 14px; height: 14px; }
 .graphMobile .paperWrap .itemSelect { min-width: 29px; font-size: .63rem; }
+
+@font-face {
+    font-family: MRNodePaperMono;
+    src: url('../../../../../../assets/declaration-pdf/NimbusMonoPS-Regular.ttf') format('truetype');
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+}
+@font-face {
+    font-family: MRNodePaperNarrow;
+    src: url('../../../../../../assets/declaration-pdf/LiberationSansNarrow-Regular.ttf') format('truetype');
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+}
+@font-face {
+    font-family: MRNodePaperLabel;
+    src: url('../../../../../../assets/declaration-pdf/LiberationSans-Regular.ttf') format('truetype');
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+}
+
+.printFace { background: #fff; color: #000; border-radius: 0; }
+.printFace .fieldBorder { stroke: transparent; }
+.printFace .field:hover .fieldBorder,
+.printFace .field:focus-visible .fieldBorder,
+.printFace .field[aria-pressed='true'] .fieldBorder {
+    fill: #2563eb; fill-opacity: .10; stroke: #2563eb; stroke-width: 1;
+}
+.printPaperWrap { max-width: 60rem; margin-inline: auto; }
+.printPaperWrap .itemPicker { top: 39.32%; right: 42.4%; }
+.printPaperWrap .itemActions { top: 39.5%; left: 2.4%; width: 6.8%; }
+.printPaperWrap .itemActions button { max-width: 100%; }
+.printPaperWrap .itemPicker button { width: clamp(12px, 2.7cqw, 26px); height: clamp(9px, 2.42cqw, 23px); }
+.printPaperWrap .itemSelect { min-width: 3.2cqw; font-size: clamp(6px, 1.3cqw, 11px); }

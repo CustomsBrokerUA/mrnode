@@ -50,6 +50,8 @@ import DeclarationComments from "@/components/declaration-comments";
 import { createArchiveFormProjection } from "@/lib/archive-form-boxes";
 import { getCustomsValueUsdPerKg } from "@/lib/customs-value-usd-kg";
 import { DeclarationPaper } from "../components/pilot-declaration";
+import { projectDeclarationPdf } from "@/lib/declaration-pdf/model";
+import { withScreenCommonDocuments } from "@/lib/declaration-pdf/screen-face";
 import { hasArchiveReturnOrigin } from "../archive-return-state";
 import { MobileInvoice } from "./mobile-invoice";
 import { DownloadDeclarationPdf } from "./download-pdf";
@@ -128,6 +130,10 @@ export default function DeclarationDetailsClient({ declaration, formPilot = fals
         ? createArchiveFormProjection(xmlDataForMapping)
         : null, [formPilot, xmlDataForMapping]);
 
+    const printForm = React.useMemo(() => formPilot && pdfPilot
+        ? projectDeclarationPdf(xmlDataForMapping, declaration.mrn)
+        : null, [formPilot, pdfPilot, xmlDataForMapping, declaration.mrn]);
+
     const usdRateDateRaw = React.useMemo(() => {
         try {
             const s = declaration.xmlData ? declaration.xmlData.trim() : '';
@@ -205,6 +211,7 @@ export default function DeclarationDetailsClient({ declaration, formPilot = fals
     const { header, goods, taxes, generalPayments, protocol, documents, banks, clients, paymentDocs, invoiceCosts, dccCosts, licenses, backContent, obligations, transports } = mappedData;
     const formBoxes = formPilot ? projectForm?.(goods.length ? currentGoodIndex : undefined) : null;
     const currentFormGood = goods[currentGoodIndex];
+    const printedGood = currentFormGood && printForm?.goods.find(g => Number(g.number) === currentFormGood.index);
     const closeInvoice = () => {
         setShowGoodSpecificationModal(false);
         setExpandedSpecIndex(null);
@@ -346,6 +353,7 @@ export default function DeclarationDetailsClient({ declaration, formPilot = fals
                         Бланк не вдалося заповнити. Повні дані доступні у вкладці «Таблиця граф».
                     </p>}
                     <DeclarationPaper mobileGraphSheet={isMobilePilot}
+                        printFace={printForm && printedGood ? { data: printForm, good: withScreenCommonDocuments(printForm, printedGood) } : undefined}
                         boxes={{ ...formBoxes, ...(!formBoxes?.A && header.mrn ? { A: header.mrn } : {}) }}
                         controls={{
                             items: goods.map(item => ({

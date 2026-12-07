@@ -111,7 +111,10 @@ describe('Declaration PDF projection', () => {
   });
   it('continues prose and document registers without repeating anything already on the form',()=>{
     const size=(s:string)=>s.length;
-    expect(planBox(['абв где жзи клм'],5,3,size)).toEqual({visible:['абв','где'],remainder:['жзи клм']});
+    expect(planBox(['абв где жзи клм'],5,3,size)).toEqual({visible:['абв г','де жз','и клм'],remainder:[]});
+    expect(planBox(['абв где жзи клм'],5,2,size)).toEqual({visible:['абв г'],remainder:['де жзи клм']});
+    expect(printableLines(['ЇжакЄхидна'],4,size)).toEqual(['Їжак','Єхид','на']);
+    expect(printableLines(['і\u0308АБ'],2,size)).toEqual(['і\u0308','АБ']);
     expect(planBox(['ПОЗ-1','ПОЗ-2','ДОК З ДАНИМИ','ПОЗ-4'],7,4,size,true))
       .toEqual({visible:['ПОЗ-1','ПОЗ-2'],remainder:['ДОК З ДАНИМИ','ПОЗ-4']});
     expect(planBox(['LONG-CODE'],5,3,size,true)).toEqual({visible:[],remainder:['LONG-CODE']});
