@@ -1,5 +1,3 @@
-'use client';
-
 import { LandingHeader } from "@/components/landing/header";
 import { LandingFooter } from "@/components/landing/footer";
 import { RefreshCw, FileSpreadsheet, ShieldCheck, PieChart, Users, Zap, Search, Download, Clock } from "lucide-react";

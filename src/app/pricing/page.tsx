@@ -1,5 +1,3 @@
-'use client';
-
 import { LandingHeader } from "@/components/landing/header";
 import { LandingFooter } from "@/components/landing/footer";
 import { CheckCircle2, Zap } from "lucide-react";

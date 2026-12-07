@@ -1,7 +1,9 @@
+import "server-only";
 import Link from "next/link";
 import { DemoButton } from "./demo-button";
 import { DemoAutoLogout } from "./demo-auto-logout";
 import { auth } from "@/auth";
+import { LandingMobileNavigation } from "./mobile-navigation";
 
 export async function LandingHeader() {
     const session = await auth();
@@ -25,7 +27,8 @@ export async function LandingHeader() {
                     )}
                     <Link href="/pricing" className="hover:text-brand-blue transition-colors">Ціни</Link>
                 </nav>
-                <div className="flex items-center gap-4">
+                <LandingMobileNavigation signedIn={!!session?.user} />
+                <div className="hidden items-center gap-4 md:flex">
                     {session?.user ? (
                         <Link
                             href="/dashboard"
