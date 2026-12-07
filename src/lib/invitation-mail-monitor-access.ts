@@ -10,6 +10,7 @@ export async function isInviteMailMonitorOperator() {
     const account = (await auth())?.user;
     if (!account?.id || account.id !== operator ||
         account.email?.toLowerCase() !== INVITE_MAIL_ADMIN_EMAIL) return false;
-    const user = await db.user.findUnique({ where: { id: operator }, select: { role: true } });
-    return user?.role === 'ADMIN';
+    const user = await db.user.findUnique({ where: { id: operator }, select: { email: true } });
+    // The existing admin area is assigned by verified account identity, not the legacy User.role field.
+    return user?.email.toLowerCase() === INVITE_MAIL_ADMIN_EMAIL;
 }
