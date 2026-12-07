@@ -6,6 +6,8 @@ import { ArrowLeft, ArrowUpRight, ChevronLeft, ChevronRight, FileText, AlignLeft
 import Link from 'next/link';
 import { Button } from '@/components/ui';
 import { FORM_FIELDS } from './form-fields';
+import { PrintFace } from './print-face';
+import type { DeclarationPrintData, PrintedGood } from '@/lib/declaration-pdf/model';
 import { lockDialogBackground } from '@/lib/dialog-scroll-lock';
 import { MobileWorkspaceSheet } from '../../../mobile/workspace-sheet';
 import styles from './pilot-declaration.module.css';
@@ -68,8 +70,21 @@ const usdFormat = new Intl.NumberFormat('uk-UA', { minimumFractionDigits: 4, max
 const goodsGraph = new Set(['31', '32', '33', '34', '35', '36', '37', '38', '39', '40', '41', '42', '43', '44', '45', '46', '47']);
 type PaperPosition = { target: HTMLElement | SVGElement; main: HTMLElement | null; top: number; left: number; x: number; y: number };
 
-export function DeclarationPaper({ boxes, controls, mobileGraphSheet = false }: {
+type PrintSelection = { data: DeclarationPrintData; good: PrintedGood };
+
+function detailedRows({ data, good }: PrintSelection, key: string): string[] {
+    const notes = data.supplements.filter(row => row.box === key && (!row.item || row.item === good.number)).flatMap(row => row.lines);
+    const printed = data.parties[key]?.flatMap(party => [party.top, ...party.lines, party.bottom].filter(Boolean))
+        ?? (key==='A' ? [data.mrn] : key==='3' ? ['1 | 1'] : key==='47'
+            ? good.payments.map(([code,base,rate,amount,method])=>[code,base && `Основа: ${base}`,rate && `Ставка: ${rate}`,amount && `Сума: ${amount}`, method && `СП: ${method}`].filter(Boolean).join(' · '))
+            : key==='B' ? data.paymentSummary.map(row=>row.filter(Boolean).join(' · '))
+            : good.boxes[key] ?? data.header[key] ?? []);
+    return [...new Set([...printed, ...notes])];
+}
+
+export function DeclarationPaper({ boxes, controls, mobileGraphSheet = false, printFace }: {
     boxes: PilotDeclarationBoxes | null | undefined; controls?: DetailControls; mobileGraphSheet?: boolean;
+    printFace?: PrintSelection;
 }) {
     const id = useId();
     const [selected, setSelected] = useState<string | null>(null);
@@ -77,7 +92,9 @@ export function DeclarationPaper({ boxes, controls, mobileGraphSheet = false }: 
     const paperPosition = useRef<PaperPosition | null>(null);
     const closeFrame = useRef<number | null>(null);
     const selectedField = FORM_FIELDS.find(([key]) => key === selected);
-    const selectedRows = selected === '31' && mobileGraphSheet && controls?.description
+    const projectedRows = selected && printFace ? detailedRows(printFace, selected) : [];
+    const selectedRows = projectedRows.length ? projectedRows
+        : selected === '31' && mobileGraphSheet && controls?.description
         ? [controls.description] : selected ? boxRows(boxes, selected) : [];
     const selectedItem = selected && goodsGraph.has(selected) ? controls?.items[controls.activeItem]?.number : undefined;
     const selectionOrigin = useRef<HTMLElement | SVGElement | null>(null);
@@ -86,6 +103,7 @@ export function DeclarationPaper({ boxes, controls, mobileGraphSheet = false }: 
     const fullDescription = useRef<HTMLDialogElement>(null);
     const releaseDescriptionLock = useRef<(() => void) | null>(null);
     const showItemPicker = !!controls && controls.items.length > 1;
+    const description = printFace ? detailedRows(printFace, '31').join('\n') || controls?.description : controls?.description;
     const metric = controls?.usdPerKg != null ? usdFormat.format(controls.usdPerKg) : '—';
     const unlockDescription = () => {
         releaseDescriptionLock.current?.();
@@ -181,7 +199,7 @@ export function DeclarationPaper({ boxes, controls, mobileGraphSheet = false }: 
                     ) : <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">Для цієї графи немає доступних даних.</p>}
                     {controls && selected === '31' && <div className="mt-3 flex flex-wrap gap-2">
                         <Button type="button" size="sm" variant="outline" disabled={!controls.openInvoice} onClick={controls.openInvoice}>Електронний інвойс</Button>
-                        <Button type="button" size="sm" variant="outline" disabled={!controls.description} onClick={openDescription}>Повний опис</Button>
+                        <Button type="button" size="sm" variant="outline" disabled={!description} onClick={openDescription}>Повний опис</Button>
                     </div>}
                     {controls && selected === 'C' && <Button type="button" size="sm" variant="outline" className="mt-2" onClick={controls.openCustomsOffice}>Реквізити митниці</Button>}
                     <Button type="button" variant="ghost" size="sm" className="mt-2" onClick={() => {
@@ -211,8 +229,9 @@ export function DeclarationPaper({ boxes, controls, mobileGraphSheet = false }: 
                     </Button>}
                 </MobileWorkspaceSheet>
             )}
-            <div className={styles.paperWrap}>
-            <svg className={styles.paper} viewBox="12 20 858 1200" role="group" aria-label="Бланк першої сторінки митної декларації">
+            <div className={printFace ? `${styles.paperWrap} ${styles.printPaperWrap}` : styles.paperWrap}>
+            {printFace ? <PrintFace data={printFace.data} good={printFace.good} metric={controls ? metric : null}
+                rateLoading={!!controls?.rateLoading} select={select} selected={selected} /> : <svg className={styles.paper} viewBox="12 20 858 1200" role="group" aria-label="Бланк першої сторінки митної декларації">
                 <defs>
                     {FORM_FIELDS.map(([key, x, y, width, height], index) => (
                         <clipPath id={`${id}-field-${index}`} key={key}>
@@ -261,10 +280,10 @@ export function DeclarationPaper({ boxes, controls, mobileGraphSheet = false }: 
                     <path d="M80 763H469 M120 763V904 M233 763V904 M339 763V904 M452 763V904 M80 904H469" />
                     <text x="86" y="761">Вид</text><text x="127" y="761">Основа нарахування</text><text x="239" y="761">Ставка</text><text x="345" y="761">Сума</text>
                 </g>
-            </svg>
+            </svg>}
             {controls && controls.items.length > 0 && <div className={styles.itemActions}>
                 <button type="button" aria-label="Електронний інвойс" title={controls.openInvoice ? 'Електронний інвойс' : 'Інвойсу для цього товару немає'} disabled={!controls.openInvoice} onClick={controls.openInvoice}><FileText aria-hidden="true" /></button>
-                <button type="button" aria-label="Повний опис графи 31" title="Повний опис графи 31" disabled={!controls.description} onClick={openDescription}><AlignLeft aria-hidden="true" /></button>
+                <button type="button" aria-label="Повний опис графи 31" title="Повний опис графи 31" disabled={!description} onClick={openDescription}><AlignLeft aria-hidden="true" /></button>
             </div>}
             {showItemPicker && controls && <div className={styles.itemPicker} role="group" aria-label="Товари у графі 31">
                 <button type="button" aria-label="Попередній товар" disabled={controls.activeItem === 0} onClick={() => controls.selectItem(controls.activeItem - 1)}><ChevronLeft aria-hidden="true" /></button>
@@ -286,7 +305,7 @@ export function DeclarationPaper({ boxes, controls, mobileGraphSheet = false }: 
                 </div>}
                 <div className={styles.mobileDocuments}>
                     <button type="button" disabled={!controls.openInvoice} onClick={controls.openInvoice} title={controls.openInvoice ? undefined : 'Інвойсу для цього товару немає'}>Інвойс</button>
-                    <button type="button" aria-label="Повний опис (панель)" disabled={!controls.description} onClick={openDescription}>Повний опис</button>
+                    <button type="button" aria-label="Повний опис (панель)" disabled={!description} onClick={openDescription}>Повний опис</button>
                 </div>
             </div>}
             {controls && <dialog ref={fullDescription} className={styles.descriptionDialog} aria-labelledby={`${id}-description`} onClose={unlockDescription}>
@@ -295,7 +314,7 @@ export function DeclarationPaper({ boxes, controls, mobileGraphSheet = false }: 
                         <h4 id={`${id}-description`}>Повний опис графи 31 · товар {controls.items[controls.activeItem]?.number}</h4>
                         <Button type="button" size="sm" variant="outline" aria-label="Закрити опис" onClick={() => fullDescription.current?.close()}><X aria-hidden="true" className="h-4 w-4" /></Button>
                     </header>
-                    <div className={styles.descriptionBody}>{controls.description}</div>
+                    <div className={styles.descriptionBody}>{description}</div>
                 </section>
             </dialog>}
             <p className="text-xs text-slate-500 dark:text-slate-300">Візуальний перегляд даних. Не замінює оригінал митної декларації.</p>

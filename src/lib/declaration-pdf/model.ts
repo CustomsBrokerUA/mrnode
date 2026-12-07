@@ -14,6 +14,7 @@ export interface DeclarationPrintData {
   mrn: string; header: PrintBoxes; columns: PrintBoxes; goods: PrintedGood[]; supplements: Supplement[]
   transport: Record<'18'|'21', TransportPrint>
   paymentSummary: BoxBPayment[]
+  commonDocuments?: PrintedDocument[]
   parties: Record<string,PrintParty[]>
 }
 
@@ -220,6 +221,7 @@ export function projectDeclarationPdf(stored: string | null, archiveMrn: string 
     originalBack(supplements,list(c.ccd_back));
 
     const commonDocs = list(c.ccd_cmn_docs ?? c.ccd_docs ?? c.ccd_doc);
+    const commonDocuments = commonDocs.map(r=>docColumns(r,true)).filter(r=>r.some(Boolean));
     const firstNumber=Math.min(...rawGoods.map(g=>Number(value(g,'ccd_32_01'))));
     const goods = rawGoods.map((g): PrintedGood => {
       const number = value(g,'ccd_32_01');
@@ -254,7 +256,7 @@ export function projectDeclarationPdf(stored: string | null, archiveMrn: string 
       const itemDocs = list(g.ccd_cmn_docs ?? g.ccd_goods_docs ?? g.ccd_goods_doc).map(r=>docColumns(r));
       // The header ccd_cmn_docs describes the declaration; ccd_doc_goods is a
       // previous-document goods reference, not a reliable destination for these rows.
-      const printedCommonDocs = Number(number)===firstNumber ? commonDocs.map(r=>docColumns(r,true)) : [];
+      const printedCommonDocs = Number(number)===firstNumber ? commonDocuments : [];
       const docKey=([code,...rest]:PrintedDocument)=>JSON.stringify([code.replace(/\*$/,''),...rest]);
       const commonKeys=new Set(commonDocs.map(r=>docKey(docColumns(r))));
       const candidates=[...printedCommonDocs,...itemDocs.filter(row=>!commonKeys.has(docKey(row)))];
@@ -271,7 +273,7 @@ export function projectDeclarationPdf(stored: string | null, archiveMrn: string 
     });
     // Body order is the item number; monetary strings remain exactly as in the archive.
     goods.sort((a,b)=>Number(a.number)-Number(b.number));
-    return { mrn, header, columns, goods, supplements, transport,paymentSummary,parties };
+    return { mrn, header, columns, goods, supplements, transport,paymentSummary,parties,commonDocuments };
   } catch {
     return null;
   }
