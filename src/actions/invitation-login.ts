@@ -1,13 +1,13 @@
 'use server';
 
 import { signIn } from '@/auth';
-import { readInviteToken } from '@/lib/invitation-token';
+import { readPilotAuthInvite } from '@/lib/invitation-pilot-auth';
 import { LoginSchema } from '@/schemas';
 import { AuthError } from 'next-auth';
 import type { z } from 'zod';
 
 export async function loginForInvitation(values: z.infer<typeof LoginSchema>, invite: unknown) {
-    const token = readInviteToken(invite);
+    const token = await readPilotAuthInvite(invite);
     const credentials = LoginSchema.safeParse(values);
 
     if (!token || !credentials.success) return { error: 'Перевірте запрошення, пошту та пароль.' };

@@ -113,11 +113,17 @@ export default function CompanyMembersModal({ isOpen, onClose, companyId, curren
 
             if (result.success) {
                 if (result.method === 'NOTIFICATION') {
-                    setInviteFeedback(result.message || 'Користувача сповіщено!');
+                    toast.success(result.message || 'Користувача сповіщено!');
                     setEmailInvite('');
                 } else if (result.token) {
-                    setInviteLink(`${window.location.origin}/invite/${result.token}`);
-                    setInviteFeedback("Запрошення створено. Передайте посилання учаснику; воно діє 7 днів.");
+                    const link = `${window.location.origin}/invite/${result.token}`;
+                    if (result.pilotLink) {
+                        setInviteLink(link);
+                        setInviteFeedback("Пілотне запрошення створено. Передайте посилання учаснику.");
+                    } else {
+                        try { await navigator.clipboard.writeText(link); } catch { /* The legacy alert still shows the link. */ }
+                        toast.success(`Запрошення створено! Посилання: ${link}`);
+                    }
                     setEmailInvite('');
                 } else {
                     toast.success('Запрошення надіслано');
@@ -192,7 +198,7 @@ export default function CompanyMembersModal({ isOpen, onClose, companyId, curren
                                         </SelectContent>
                                     </Select>}
                                     <Button type="submit" size="lg" className="h-11 px-6 text-base whitespace-nowrap" disabled={isInviting || !emailInvite}>
-                                        {isInviting ? '…' : 'Створити запрошення'}
+                                        {isInviting ? '…' : 'Надіслати'}
                                     </Button>
                                 </div>
                             </form>

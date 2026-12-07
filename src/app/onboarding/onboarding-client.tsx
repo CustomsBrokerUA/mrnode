@@ -9,8 +9,8 @@ import { saveCompanyData, saveProfileData } from "./actions";
 import { readInviteToken } from "@/lib/invitation-token";
 import CustomsTokenInstructionModal from "@/components/customs-token-instruction-modal";
 
-export default function OnboardingClient() {
-    const [step, setStep] = useState(0);
+export default function OnboardingClient({ pilot = false }: { pilot?: boolean }) {
+    const [step, setStep] = useState(pilot ? 0 : 1);
     const [isTokenModalOpen, setIsTokenModalOpen] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
     const router = useRouter();
@@ -64,7 +64,7 @@ export default function OnboardingClient() {
     }
 
     function finishOnboarding() {
-        router.push('/dashboard/archive');
+        router.push(pilot ? '/dashboard/archive' : '/dashboard');
     }
 
     return (
@@ -154,7 +154,7 @@ export default function OnboardingClient() {
                                         </div>
                                     </div>
                                     <div className="flex flex-wrap justify-end gap-2 pt-4">
-                                        <Button type="button" variant="ghost" onClick={() => setStep(0)}>Назад</Button>
+                                        {pilot && <Button type="button" variant="ghost" onClick={() => setStep(0)}>Назад</Button>}
                                         <Button type="submit" disabled={isLoading}>
                                             {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                                             Далі: Компанія
@@ -172,7 +172,9 @@ export default function OnboardingClient() {
                         <CardHeader>
                             <CardTitle>Підключення компанії</CardTitle>
                             <CardDescription>
-                                Для нової компанії заповніть усі поля. Якщо вас запросили до наявної компанії, поверніться до вибору й відкрийте запрошення.
+                                Для нової компанії заповніть усі поля. {pilot
+                                    ? 'Якщо вас запросили до наявної компанії, поверніться до вибору й відкрийте запрошення.'
+                                    : 'Якщо ви вже маєте доступ до компанії в MRNode, достатньо її коду. Якщо ще не маєте доступу, відкрийте запрошення від власника.'}
                             </CardDescription>
                         </CardHeader>
                         <CardContent>
@@ -241,7 +243,7 @@ export default function OnboardingClient() {
                                 </p>
                             </div>
                             <Button onClick={finishOnboarding} size="lg" className="bg-brand-teal hover:bg-cyan-600">
-                                Відкрити архів
+                                {pilot ? "Відкрити архів" : "Перейти до панелі керування"}
                             </Button>
                         </CardContent>
                     </Card>

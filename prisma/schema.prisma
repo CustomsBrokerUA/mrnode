@@ -265,6 +265,7 @@ model CompanyInvitation {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   acceptedAt DateTime?
+  requiresEmailConfirmation Boolean @default(false)
   emailCodeHash String?
   emailCodeExpiresAt DateTime?
   
