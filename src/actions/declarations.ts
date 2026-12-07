@@ -1075,7 +1075,8 @@ export async function getArchiveAutocompleteSuggestions(
         searchTerm?: string;
     } = {},
     companyIds?: string[],
-    limit: number = 10
+    limit: number = 10,
+    allowInitialOptions: boolean = false
 ): Promise<string[]> {
     const session = await auth();
 
@@ -1083,8 +1084,8 @@ export async function getArchiveAutocompleteSuggestions(
         return [];
     }
 
-    const trimmed = (query || '').trim();
-    if (!trimmed) {
+    const trimmed = typeof query === 'string' ? query.trim() : '';
+    if (!trimmed && allowInitialOptions !== true) {
         return [];
     }
 
@@ -1125,10 +1126,10 @@ export async function getArchiveAutocompleteSuggestions(
     }
 
     if (filters.currency && filters.currency !== 'all') {
-        summaryWhere.OR = [
+        summaryWhere.AND = [{ OR: [
             { currency: filters.currency },
             { invoiceCurrency: filters.currency },
-        ];
+        ] }];
     }
 
     if (field !== 'consignor' && filters.consignor) {
@@ -1181,7 +1182,6 @@ export async function getArchiveAutocompleteSuggestions(
         }
 
         summaryWhere.OR = [
-            ...(Array.isArray(summaryWhere.OR) ? summaryWhere.OR : []),
             { declaration: { date: dateFilter } },
             { registeredDate: summaryDateFilter },
         ];
@@ -1270,6 +1270,9 @@ export async function getArchiveAutocompleteSuggestions(
             declAnd.push({ summary: { recipientName: { contains: filters.consignee, mode: 'insensitive' as const } } });
         }
 
+        const parties = getArchivePartySummaryFilters(filters);
+        if (Object.keys(parties).length > 0) declAnd.push({ summary: parties });
+
         if (filters.contractHolder) {
             declAnd.push({ summary: { contractHolder: { contains: filters.contractHolder, mode: 'insensitive' as const } } });
         }
@@ -1296,18 +1299,12 @@ export async function getArchiveAutocompleteSuggestions(
             });
         }
 
-        const hs = await db.declarationHsCode.findMany({
+        const hs = await db.declarationHsCode.groupBy({
+            by: ['hsCode'],
             where: {
-                hsCode: { contains: trimmed, mode: 'insensitive' as const },
-                declaration: {
-                    AND: [
-                        baseDeclarationWhere,
-                        ...declAnd,
-                    ]
-                },
+                hsCode: trimmed ? { contains: trimmed, mode: 'insensitive' } : { not: '' },
+                declaration: { AND: [baseDeclarationWhere, ...declAnd] },
             },
-            distinct: ['hsCode'],
-            select: { hsCode: true },
             take: safeLimit,
             orderBy: { hsCode: 'asc' },
         });
@@ -1315,7 +1312,7 @@ export async function getArchiveAutocompleteSuggestions(
         return (hs || []).map(x => x.hsCode).filter(Boolean);
     }
 
-    const summaryFieldMap: Record<typeof field, keyof any> = {
+    const summaryFieldMap = {
         customsOffice: 'customsOffice',
         consignor: 'senderName',
         consignee: 'recipientName',
@@ -1323,28 +1320,25 @@ export async function getArchiveAutocompleteSuggestions(
         carrier: 'carrierName',
         bank: 'bankName',
         contractHolder: 'contractHolder',
-        hsCode: 'hsCode',
         declarationType: 'declarationType',
-    } as any;
+    } as const;
 
-    const summaryField = summaryFieldMap[field] as string;
-    const rows = await db.declarationSummary.findMany({
+    if (!Object.hasOwn(summaryFieldMap, field)) return [];
+    const summaryField = summaryFieldMap[field];
+    const rows = await db.declarationSummary.groupBy({
+        by: [summaryField],
         where: {
             AND: [
                 summaryWhere,
                 { [summaryField]: { not: null } },
-                { [summaryField]: { contains: trimmed, mode: 'insensitive' as const } },
-            ]
+                { [summaryField]: trimmed ? { contains: trimmed, mode: 'insensitive' } : { not: '' } },
+            ],
         },
-        distinct: [summaryField] as any,
-        select: { [summaryField]: true } as any,
         take: safeLimit,
-        orderBy: { [summaryField]: 'asc' } as any,
+        orderBy: { [summaryField]: 'asc' } as Record<typeof summaryField, 'asc'>,
     });
 
-    return (rows || [])
-        .map((r: any) => String(r?.[summaryField] || ''))
-        .filter(Boolean);
+    return rows.map(row => row[summaryField]).filter((value): value is string => !!value);
 }
 
 // Helper function to decode windows-1251 text that was incorrectly saved

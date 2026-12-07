@@ -18,6 +18,7 @@ import ArchiveStatistics from './components/archive-statistics';
 import { TabControl } from './components/archive-header';
 import { QuickPreviewModal, DeletePeriodModal, StatisticsSettingsModal } from './components/archive-modals';
 import { FiltersPanel } from './components/archive-filters';
+import MobileFilters from './components/archive-filters/mobile-filters';
 import { TableView, CardsView, CompactView } from './components/archive-views';
 import {
     useArchiveData,
@@ -110,7 +111,7 @@ export default function ArchivePageClient({
     const [filterDateFrom, setFilterDateFrom] = useState<string>('');
     const [filterDateTo, setFilterDateTo] = useState<string>('');
     const [filterCustomsOffice, setFilterCustomsOffice] = useState<string>('');
-    const [filterCurrency, setFilterCurrency] = useState<string>('all');
+    const [desktopFilterCurrency, setFilterCurrency] = useState<string>('all');
     const [filterConsignor, setFilterConsignor] = useState<string>('');
     const [filterConsignee, setFilterConsignee] = useState<string>('');
     const [filterRepresentative, setFilterRepresentative] = useState<string>('');
@@ -125,6 +126,37 @@ export default function ArchivePageClient({
     const archiveRoot = useRef<HTMLDivElement>(null);
     const pendingArchiveScroll = useRef<ArchiveReturnState | null>(null);
     const [isRestoringArchive, setIsRestoringArchive] = useState(false);
+
+    const sanitizedSelectedCompanyIds = useMemo(() => {
+        return Array.isArray(selectedCompanyIds)
+            ? selectedCompanyIds.map((id) => String(id || '').trim()).filter(Boolean)
+            : [];
+    }, [selectedCompanyIds]);
+
+    // The experimental layout follows one company, never a combined view.
+    const pilotLayout = archiveFormPilot && activeTab === 'list61' &&
+        (sanitizedSelectedCompanyIds.length === 0 ||
+            (sanitizedSelectedCompanyIds.length === 1 && sanitizedSelectedCompanyIds[0] === activeCompanyId));
+    const mobileFilterPilot = pilotLayout && isMobile;
+    const filterCurrency = mobileFilterPilot ? 'all' : desktopFilterCurrency;
+    const mobileFilterValues = useMemo(() => ({
+        dateFrom: filterDateFrom, dateTo: filterDateTo, customsOffice: filterCustomsOffice,
+        consignor: filterConsignor, consignee: filterConsignee, representative: filterRepresentative,
+        carrier: filterCarrier, bank: filterBank, contractHolder: filterContractHolder,
+        hsCode: filterHSCode, declarationType: filterDeclarationType,
+    }), [filterDateFrom, filterDateTo, filterCustomsOffice, filterConsignor, filterConsignee,
+        filterRepresentative, filterCarrier, filterBank, filterContractHolder, filterHSCode, filterDeclarationType]);
+    const mobileFilterSetters = {
+        dateFrom: setFilterDateFrom, dateTo: setFilterDateTo, customsOffice: setFilterCustomsOffice,
+        consignor: setFilterConsignor, consignee: setFilterConsignee, representative: setFilterRepresentative,
+        carrier: setFilterCarrier, bank: setFilterBank, contractHolder: setFilterContractHolder,
+        hsCode: setFilterHSCode, declarationType: setFilterDeclarationType,
+    };
+    const resetArchiveFilters = () => {
+        Object.values(mobileFilterSetters).forEach(setter => setter(''));
+        setFilterCurrency('all');
+        setCurrentPage(1);
+    };
 
     const searchPlaceholder = useMemo(() => {
         if (activeTab === 'list60') {
@@ -168,16 +200,6 @@ export default function ArchivePageClient({
         filterDeclarationType,
     ]);
 
-    const sanitizedSelectedCompanyIds = useMemo(() => {
-        return Array.isArray(selectedCompanyIds)
-            ? selectedCompanyIds.map((id) => String(id || '').trim()).filter(Boolean)
-            : [];
-    }, [selectedCompanyIds]);
-
-    // The experimental layout follows one company, never a combined view.
-    const pilotLayout = archiveFormPilot && activeTab === 'list61' &&
-        (sanitizedSelectedCompanyIds.length === 0 ||
-            (sanitizedSelectedCompanyIds.length === 1 && sanitizedSelectedCompanyIds[0] === activeCompanyId));
     const [previewDoc, setPreviewDoc] = useState<DeclarationWithRawData | null>(null);
     const openPreview = setPreviewDoc;
 
@@ -1289,19 +1311,7 @@ export default function ArchivePageClient({
                             variant="outline"
                             className="gap-2 text-slate-600 hover:text-slate-900"
                             onClick={() => {
-                                setFilterDateFrom('');
-                                setFilterDateTo('');
-                                setFilterCustomsOffice('');
-                                setFilterCurrency('all');
-                                setFilterConsignor('');
-                                setFilterConsignee('');
-                                setFilterRepresentative('');
-                                setFilterCarrier('');
-                                setFilterBank('');
-                                setFilterContractHolder('');
-                                setFilterHSCode('');
-                                setFilterDeclarationType('');
-                                setCurrentPage(1);
+                                resetArchiveFilters();
                             }}
                         >
                             <RotateCcw className="w-4 h-4" />
@@ -1331,8 +1341,20 @@ export default function ArchivePageClient({
                     </div>
                 </div>
 
-                {/* Mobile Filters Drawer */}
-                {activeTab === 'list61' && showFilters && isMobile && (
+                {showFilters && mobileFilterPilot && (
+                    <MobileFilters
+                        values={mobileFilterValues}
+                        companyIds={sanitizedSelectedCompanyIds.length > 0 ? sanitizedSelectedCompanyIds : undefined}
+                        onChange={(field, value) => {
+                            mobileFilterSetters[field](value);
+                            setCurrentPage(1);
+                        }}
+                        onClear={resetArchiveFilters}
+                        onClose={() => setShowFilters(false)}
+                    />
+                )}
+                {/* Legacy mobile layout outside the pilot. */}
+                {activeTab === 'list61' && showFilters && isMobile && !mobileFilterPilot && (
                     <div className="fixed inset-0 z-[60]">
                         <div
                             className="absolute inset-0 bg-black/40"
