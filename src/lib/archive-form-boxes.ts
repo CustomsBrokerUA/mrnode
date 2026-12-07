@@ -1,7 +1,7 @@
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { customsInspectionPlace } from './customs-inspection-place';
 import { regionalCustomsOfficeName } from './customs-regional-offices';
-import { boxBPayment, formatPaymentCode, graph31Lines, graph31Parts, preferenceParts, printablePaymentRate } from './customs-print-fields';
+import { boxBPayment, formatPaymentCode, graph31Lines, graph31Parts, compareDocumentCode, fixedCode, procedureParts, printAmount, preferenceParts, printablePaymentRate } from './customs-print-fields';
 
 export type ArchiveFormBoxes = Partial<Record<string, string | readonly string[]>>;
 const parser = new XMLParser({
@@ -67,6 +67,8 @@ export function createArchiveFormProjection(stored: string | null | undefined) {
             for (const [box, keys] of Object.entries(headFields)) add(box, join(...keys.map(k => val(c, k))));
             const borderCode=val(c,'ccd_29_01');
             if(borderCode) add('29',[borderCode,regionalCustomsOfficeName(borderCode)]);
+            if(val(c,'ccd_24_01')) boxes['24']=[join(fixedCode(val(c,'ccd_24_01'),3),val(c,'ccd_24_02'))];
+            if(val(c,'ccd_22_02')) boxes['22']=[join(val(c,'ccd_22_01'),printAmount(val(c,'ccd_22_02')))];
             add('30',customsInspectionPlace(val(c,'ccd_30_01'),val(c,'ccd_cust_dest')));
             add('A', val(c, 'MRN') || [val(c, 'ccd_07_01'), val(c, 'ccd_07_02'), val(c, 'ccd_07_03')].filter(Boolean).join('/'));
             const party = rows(c.ccd_clients ?? c.ccd_client);
@@ -78,7 +80,7 @@ export function createArchiveFormProjection(stored: string | null | undefined) {
                 add(box, transport.filter(x => val(x, 'ccd_trn_gr') === box).map(x => join(val(x,'ccd_trn_name'), val(x,'ccd_trn_cnt'))));
             }
             add('28', rows(c.ccd_banks ?? c.ccd_bank).filter(x => val(x,'ccd_bn_gr') === '28')
-                .map(x => join(val(x,'ccd_bn_name'), val(x,'ccd_bn_code'), val(x,'ccd_bn_mfo'))));
+                .map(x => join(val(x,'ccd_bn_name'), fixedCode(val(x,'ccd_bn_code'),8), val(x,'ccd_bn_mfo'))));
             const goodsFields: Record<string, string[]> = {
                 '32': ['ccd_32_01'], '33': ['ccd_33_01', 'ccd_33_02', 'ccd_33_03'],
                 '34': ['ccd_34_01'], '35': ['ccd_35_01'],
@@ -88,10 +90,16 @@ export function createArchiveFormProjection(stored: string | null | undefined) {
             if (g) for (const [box, keys] of Object.entries(goodsFields)) add(box, join(...keys.map(k => val(g, k))));
             if(g){
                 add('31',graph31Lines(graph31Parts(c,g,val)));
+                add('37',procedureParts(val(g,'ccd_37_01'),val(g,'ccd_37_02'),val(g,'ccd_37_03'),val(g,'ccd_37_04')).join('  ').trim());
+                for (const [box,scale] of [['42',4],['45',2],['46',5]] as const) {
+                    const raw=val(g,'ccd_'+box+'_01');
+                    if(raw) boxes[box]=[printAmount(raw,scale)];
+                }
                 add('36',preferenceParts(val(c,'ccd_01_01'),val(g,'ccd_36_02'),val(g,'ccd_36_03'),val(g,'ccd_36_04')).join(''));
             }
             add('40', rows(g?.ccd_goods_prv).map(x => join(val(x, 'ccd_doc_code'), val(x, 'ccd_doc_name'), val(x, 'ccd_doc_date_beg'))));
-            const documentLines = rows(c.ccd_docs ?? c.ccd_doc).concat(rows(g?.ccd_goods_docs)).map(x =>
+            const documentLines = rows(c.ccd_cmn_docs ?? c.ccd_docs ?? c.ccd_doc).concat(rows(g?.ccd_goods_docs))
+                .sort((a,b)=>compareDocumentCode(val(a,'ccd_doc_code'),val(b,'ccd_doc_code'))).map(x =>
                 join(val(x, 'ccd_doc_code'), val(x, 'ccd_doc_nom') || val(x, 'ccd_doc_name'), val(x, 'ccd_doc_dat') || val(x, 'ccd_doc_date_beg')));
             add('44', [...new Set(documentLines)]);
             add('47', rows(g?.ccd_goods_pay).filter(x => !['1','true'].includes(val(x,'ccd_47_hidden').toLowerCase())).map(x => {

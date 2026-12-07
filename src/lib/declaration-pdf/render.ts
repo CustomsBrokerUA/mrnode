@@ -11,7 +11,7 @@ const HEAD = '#000000', LABEL = '#808080', GRID = '#808080';
 const BODY = 'Body', SMALL = 'Label';
 const fonts = () => {
   const root = join(process.cwd(),'assets','declaration-pdf');
-  return { body:process.env.MRNODE_COURIER_NEW_FILE||join(root,'LiberationMono-Regular.ttf'), label:join(root,'LiberationSans-Regular.ttf') };
+  return { body:process.env.MRNODE_COURIER_NEW_FILE||join(root,'NimbusMonoPS-Regular.ttf'), label:join(root,'LiberationSans-Regular.ttf') };
 };
 type Doc = PDFKit.PDFDocument;
 type Region = readonly [x:number,y:number,w:number,h:number];
@@ -68,7 +68,7 @@ const GOOD_BOXES: readonly Box[] = [
   ['40','Загальна декларація / попередній документ',381.4,72.3,195.9,24.1],
   ['41','Додаткові одиниці',381.4,96.4,84.9,24.1],
   ['42','Ціна товару',466.3,96.4,79.5,24.1],
-  ['43','МВ: код',545.8,96.4,31.5,24.1],
+  ['43','МВ',545.8,96.4,31.5,24.1],
   ['44','',55.3,107.7,326.1,61.0],
   ['45','Коригування',494.8,120.5,82.5,24.1],
   ['46','Статистична вартість',466.3,144.6,111,24.1],
@@ -118,14 +118,14 @@ export function printableLines(raw:string[], max:number, measure:(text:string)=>
   return output;
 }
 
-function renderRegion(doc:Doc, region:Region, values:string[]|undefined, fontSize=7, atomicRows=false, centered=false): string[] {
+function renderRegion(doc:Doc, region:Region, values:string[]|undefined, fontSize=7, atomicRows=false, alignment:boolean|'right'=false): string[] {
   if (!values?.length) return [];
   const [x,y,w,h]=region, pitch=fontSize*1.2;
   doc.font(BODY).fontSize(fontSize);
   const fit=Math.max(1,Math.floor((h-2)/pitch));
   const {visible,remainder}=planBox(values,w-4,fit,t=>doc.widthOfString(t),atomicRows);
   const written=remainder.length?[...visible,doc.widthOfString(seeMore)<=w-4?seeMore:'*']:visible;
-  written.forEach((s,i)=>pen(doc,centered?x+(w-doc.widthOfString(s))/2:x+2,y+i*pitch,s,fontSize));
+  written.forEach((s,i)=>pen(doc,alignment==='right'?x+w-2-doc.widthOfString(s):alignment?x+(w-doc.widthOfString(s))/2:x+2,y+i*pitch,s,fontSize));
   return remainder;
 }
 function renderBoxes(doc:Doc, boxes:readonly Box[], rows:PrintBoxes, columns:PrintBoxes,
@@ -149,6 +149,10 @@ function renderBoxes(doc:Doc, boxes:readonly Box[], rows:PrintBoxes, columns:Pri
       }
       remaining=[...top,...body,...bottom,...additional.flatMap(p=>[p.top,...p.lines,p.bottom].filter(Boolean))];
     }
+    else if(id==='50') remaining=[
+      ...renderRegion(doc,[97.7,y-.2,176,14],columns['50-id'],11.5,true),
+      ...renderRegion(doc,[56.2,y+10,342,51],columns['50-body'],8.1),
+    ];
     else if(id==='12') remaining=renderRegion(doc,[x,y+y0+9.8,w,h-9.8],rows[id],11.5,true,true);
     else if(id==='52') remaining=[
       ...renderRegion(doc,[x,y+9,325,14],columns[id]?.[0]?[columns[id][0]]:[],8.2,true),
@@ -161,9 +165,14 @@ function renderBoxes(doc:Doc, boxes:readonly Box[], rows:PrintBoxes, columns:Pri
       label(doc,418.9,y+y0+18,'b');
       remaining=renderRegion(doc,[386.8,y+y0+10.9,28,13.2],rows[id],11.5,true);
     }
+    else if(id==='43') {
+      label(doc,547.5,y+y0+7.5,'Код');
+      label(doc,561,y+y0+1.55,'МВ');
+      remaining=renderRegion(doc,[x,y+y0+11,w,h-11],rows[id],8.2,true);
+    }
     else if(id==='36') remaining=renderRegion(doc,[533.8,y+y0+9.9,42.3,14.1],rows[id],7.05,true);
     else if(id==='31'&&graph31) {
-      const size=8.6, pitch=size*1.2, top=y+y0+9;
+      const size=9.4, pitch=size*1.14, top=y+y0+8;
       const maxLines=Math.floor((h-11)/pitch);
       const suffix=[graph31.notice,...graph31.numberedRows].filter(Boolean);
       doc.font(BODY).fontSize(size);
@@ -193,7 +202,9 @@ function renderBoxes(doc:Doc, boxes:readonly Box[], rows:PrintBoxes, columns:Pri
         label(doc,x+1.35,y+y0+16,'a');
         label(doc,x+39,y+y0+16,'b');
       }
-      remaining=renderRegion(doc,[x+(isCountry?7.5:0),y+y0+offset,w-(isCountry?12:0),h-offset],rows[id],size,id==='40'||id==='B');
+      const numeric=['35','38','42','45','46'].includes(id);
+      const inset=numeric?(id==='35'||id==='38'?15:6):isCountry?12:0;
+      remaining=renderRegion(doc,[x+(isCountry?7.5:0),y+y0+offset+(numeric?1.6:0),w-inset,h-offset-(numeric?1.6:0)],rows[id],size,id==='40'||id==='B',numeric?'right':false);
     }
     if (remaining.length) carry.push({box:id,item,lines:remaining});
   }
@@ -236,12 +247,12 @@ function renderDocumentRows(doc:Doc,good:PrintedGood,baseY:number,carry:Need[]) 
     return v.includes('\n')||doc.widthOfString(v)>slots[i][1];
   }));
   let count=Math.min(maxRows,wideAt<0?rows.length:wideAt);
-  if(count===maxRows&&count<rows.length) count--;
+
   rows.slice(0,count).forEach((row,i)=>row.forEach((v,j)=>{
     if(v) pen(doc,slots[j][0],baseY+108+8.8*i,v,documentSizes[j]);
   }));
   if(count<rows.length) {
-    pen(doc,182,baseY+108+8.8*count,seeMore,8.4);
+    pen(doc,182,Math.min(baseY+159,baseY+108+8.8*count),seeMore,7.8);
     const documentRows=rows.slice(count);
     carry.push({box:'44',item:good.number,lines:documentRows.map(r=>r.filter(Boolean).join('  ')),documentRows});
   }
@@ -342,7 +353,7 @@ function renderBoxB(doc:Doc,data:DeclarationPrintData,carry:Need[]) {
   const fits=rows.findIndex(row=>
     !!row[4]||row.slice(0,4).some((v,i)=>v.includes('\n')||doc.widthOfString(v)>widths[i]));
   let count=Math.min(rows.length,maxRows,fits<0?rows.length:fits);
-  if(count===maxRows&&count<rows.length) count--;
+
   rows.slice(0,count).forEach((row,i)=>row.slice(0,4).forEach((v,j)=>{
     if(v) pen(doc,x[j]+(j===1?widths[j]-doc.widthOfString(v):0),536.3+perRow*i,v,size,SMALL);
   }));
@@ -391,7 +402,11 @@ function goodsLabels(doc:Doc,y:number) {
   label(doc,22,y+7,'та опис товарів');
   label(doc,16,y+110,'44  Додаткова');
   label(doc,22,y+116,'інформація');
-  label(doc,22,y+122,'та документи');
+  label(doc,22,y+122,'/Оформлені');
+  label(doc,22,y+128,'документи');
+  label(doc,22,y+134,'/Сертифіка-');
+  label(doc,22,y+140,'ти та авто-');
+  label(doc,22,y+146,'ризації');
 }
 
 function blankGoods(doc:Doc,y:number) {
@@ -402,7 +417,7 @@ function blankGoods(doc:Doc,y:number) {
 
 function frontFooter(doc:Doc,data:DeclarationPrintData,carry:Need[]) {
   label(doc,159.6,609.1,'Усього:');
-  label(doc,166.7,619,'№');
+  label(doc,93.3,619.3,'№');
   label(doc,315.5,619,'Підпис:');
   label(doc,57.5,680,'представлений');
   label(doc,57.5,684.5,'Місце і дата:');
@@ -504,7 +519,7 @@ export function renderDeclarationPdf(data:DeclarationPrintData):Promise<Buffer> 
       renderBoxes(doc,GOOD_BOXES,mainGood.boxes,mainGood.columns,GOOD_COLS,carry,328.9,mainGood.number,mainGood.graph31);
       renderDocumentRows(doc,mainGood,328.9,carry);
       label(doc,16,498.8,'47  Розрахунок');
-      label(doc,21,504.6,'платежів');
+      label(doc,21,504.6,'податків');
       paymentTitles(doc,55.3,502.5); paintPayments(doc,mainGood,55.3,502.5,102,carry);
       renderBoxB(doc,data,carry);
       label(doc,403.3,619.3,'C  МИТНИЦЯ ВІДПРАВЛЕННЯ');
@@ -526,7 +541,7 @@ export function renderDeclarationPdf(data:DeclarationPrintData):Promise<Buffer> 
           else blankGoods(doc,y);
         }
         label(doc,16,595,'47  Розрахунок');
-        label(doc,21,601,'платежів');
+        label(doc,21,601,'податків');
         const positions=[[55.3,599.5],[315,599.5],[55.3,718.6]];
         const slots=['першому','другому','третьому'];
         positions.forEach(([x,y],i)=>{

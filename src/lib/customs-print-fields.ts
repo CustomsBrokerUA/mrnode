@@ -25,7 +25,10 @@ const integer=(s:string)=>/^\d+$/.test(s);
 export function graph31Parts(declaration:Row,good:Row,read:(row:Row,key:string)=>string=(row,key)=>text(row[key])):Box31 {
   const source=read(good,'ccd_31_01');
   const invoice=hasInvoiceNotice(source)||hasPrintableInvoice(declaration,good);
-  const body=source.replace(new RegExp(invoiceReference.source,'giu'),'').trim().replace(/^1\.(?:\s+|$)/u,'').trim();
+  const body=source.replace(new RegExp(invoiceReference.source,'giu'),'').trim().replace(/^1\.(?:\s+|$)/u,'').trim()
+    .split(/\r\n?|\n/u).map(line=>line
+      .replace(/(?<=[;:])[ \t]*(?=-[ \t]+)/gu,'\n')
+      .replace(/(?<=\S)[ \t]*(?=(?:Торговельна\s+марка|Виробник|Країна\s+виробництва)\s)/gu,'\n')).join('\n');
   const description=body?'1. '+body:invoice?'1.':'';
   const notice=invoice?invoiceNotice:'';
   const numberedRows:string[]=[];
@@ -84,6 +87,34 @@ export function stripFractionalZeros(value:string):string {
   return /^[-+]?\d+[.,]\d+$/.test(value)?value.replace(/0+$/,'').replace(/[.,]$/,''):value;
 }
 
+/** Align a numeric code to its declared width, without changing opaque or missing values. */
+export function fixedCode(value:string,width:number):string {
+  return /^\d+$/.test(value)?value.padStart(width,'0'):value;
+}
+
+export function procedureParts(current:string,previous:string,feature:string,additional:string):[string,string] {
+  return [
+    fixedCode(current,2)+fixedCode(previous||(/^\d{1,2}$/.test(current)?'0':''),2),
+    feature+fixedCode(additional,2),
+  ];
+}
+
+/** Add the printed decimal places without converting to Number or losing precision. */
+export function printAmount(value:string,places=2):string {
+  const m=/^([+-]?\d+)(?:[.,](\d+))?$/.exec(value);
+  if(!m) return value;
+  const fraction=(m[2]??'').replace(/0+$/,'').padEnd(places,'0');
+  return m[1]+(fraction?'.'+fraction:'');
+}
+
+/** Numeric code order; stars, leading zeroes and original strings stay in the output. */
+export function compareDocumentCode(a:string,b:string):number {
+  const normalized=(s:string)=>/^\d+$/.test(s.replace(/\*$/u,''))?s.replace(/\*$/u,'').replace(/^0+(?=\d)/u,''):null;
+  const x=normalized(a),y=normalized(b);
+  if(x===null||y===null) return x===y?a.localeCompare(b,'uk'):x===null?1:-1;
+  return x.length-y.length||(x<y?-1:x>y?1:0);
+}
+
 /** ccd_47_base_type may be a currency or a physical unit. Omit only currency labels. */
 const currencyNames=new Intl.DisplayNames(['uk'],{type:'currency',fallback:'none'});
 export function paymentBaseUnit(unit:string):string {
@@ -103,5 +134,5 @@ export function boxBPayment(row:Row):BoxBPayment {
   const payer=text(row.ccd_payer);
   const credit=text(row.ccd_vat_cred_code);
   const other=[text(row.ccd_ndoc),text(row.ccd_pay_bank)].filter(Boolean).join(' / ');
-  return [code,text(row.ccd_pay_sum),payer,code==='028'&&/^\d{8,12}$/.test(credit)&&!/^[0]+$/.test(credit)?'['+credit+']':'',other];
+  return [code,printAmount(text(row.ccd_pay_sum)),payer,code==='028'&&/^\d{8,12}$/.test(credit)&&!/^[0]+$/.test(credit)?'['+credit+']':'',other];
 }

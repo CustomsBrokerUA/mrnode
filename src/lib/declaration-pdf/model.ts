@@ -1,7 +1,7 @@
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { regionalCustomsOfficeName } from '../customs-regional-offices';
 import { customsInspectionPlace } from '../customs-inspection-place';
-import { boxBPayment, formatPaymentCode, graph31Lines, graph31Parts, preferenceParts, paymentBaseUnit, printablePaymentRate, stripFractionalZeros, type BoxBPayment } from '../customs-print-fields';
+import { boxBPayment, formatPaymentCode, graph31Lines, graph31Parts, preferenceParts, paymentBaseUnit, printablePaymentRate, stripFractionalZeros, fixedCode, procedureParts, printAmount, compareDocumentCode, type BoxBPayment } from '../customs-print-fields';
 
 type Row = Record<string, unknown>;
 export type PrintBoxes = Record<string, string[]>;
@@ -158,10 +158,12 @@ export function projectDeclarationPdf(stored: string | null, archiveMrn: string 
     }
     const reference=value(c,'ccd_07_04').replace(/^Вн\.?\s*№\s*/iu,'');
     if(reference) set(header,'7','Вн. № '+reference);
-    set(header,'12',shortDecimal(value(c,'ccd_12_01')));
+    set(header,'12',printAmount(value(c,'ccd_12_01')));
+    columns['24'][0]=fixedCode(columns['24'][0],3);
+    set(header,'24',join(columns['24']));
     columns['20']=[value(c,'ccd_20_01'),values(c,['ccd_20_cnt','ccd_20_02'],' '),value(c,'ccd_20_03')];
     set(header,'20',join(columns['20']));
-    columns['22']=[value(c,'ccd_22_01'),shortDecimal(value(c,'ccd_22_02'))];
+    columns['22']=[value(c,'ccd_22_01'),printAmount(value(c,'ccd_22_02'))];
     set(header,'22',join(columns['22']));
     const borderCode=value(c,'ccd_29_01');
     if(borderCode) set(header,'29',[borderCode,regionalCustomsOfficeName(borderCode)]);
@@ -177,7 +179,25 @@ export function projectDeclarationPdf(stored: string | null, archiveMrn: string 
         .map(r=>projectParty(r,box,brokerRecords));
       set(header,box,parties[box].flatMap(p=>[p.top,...p.lines,p.bottom]));
     }
-    columns['52']=[shortDecimal(value(c,'ccd_51_02')),value(c,'ccd_52_02')];
+    // ccd_int_obl subject 5 is the driver's record in the audited export.
+    const drivers=list(c.ccd_int_obl).filter(row=>value(row,'ccd_obl_subj')==='5').map(row=>{
+      const person=values(row,['ccd_obl_surname','ccd_obl_name','ccd_obl_patr'],' ');
+      const passport=values(row,['ccd_obl_pas_ser','ccd_obl_pas_num'],' ');
+      return join([person,passport?join(['Паспорт',value(row,'ccd_obl_cnt'),'№',passport],' '):''],' ');
+    }).filter(Boolean);
+    const principalClients=clients.filter(row=>value(row,'ccd_cl_gr')==='50')
+      .sort((a,b)=>Number(value(a,'ccd_cl_pos')||'0')-Number(value(b,'ccd_cl_pos')||'0'));
+    const oldPrimary=parties['50'][0];
+    const phones=[...new Set(principalClients.map(row=>value(row,'ccd_cl_tel')).filter(Boolean))];
+    if(oldPrimary||drivers.length||phones.length) {
+      columns['50-id']=[oldPrimary?.top??''].filter(Boolean);
+      columns['50-body']=[
+        ...parties['50'].flatMap((p,i)=>[i?p.top:'',...p.lines,p.bottom].filter(Boolean)),
+        ...phones,...drivers,
+      ];
+      set(header,'50',[...columns['50-id'],...columns['50-body']]);
+    }
+    columns['52']=[printAmount(value(c,'ccd_51_02')),value(c,'ccd_52_02')];
     set(header,'52',join(columns['52']));
     set(columns,'delivery-deadline',dateOnForm(value(c,'ccd_52_01'),true));
     const transports = list(c.ccd_transport);
@@ -187,7 +207,7 @@ export function projectDeclarationPdf(stored: string | null, archiveMrn: string 
       '21':projectTransport(byBox('21'),value(c,'ccd_25_01')),
     };
     set(header,'28',list(c.ccd_banks ?? c.ccd_bank).filter(r=>value(r,'ccd_bn_gr')==='28').flatMap(r=>[
-      pick(r,'ccd_bn_code','ccd_bnk_code') ? 'ЄДРПОУ: '+pick(r,'ccd_bn_code','ccd_bnk_code') : '',
+      pick(r,'ccd_bn_code','ccd_bnk_code') ? 'ЄДРПОУ: '+fixedCode(pick(r,'ccd_bn_code','ccd_bnk_code'),8) : '',
       pick(r,'ccd_bn_name','ccd_bnk_name'),
       pick(r,'ccd_bn_mfo','ccd_bnk_mfo') ? 'МФО: '+pick(r,'ccd_bn_mfo','ccd_bnk_mfo') : '',
     ]));
@@ -212,16 +232,17 @@ export function projectDeclarationPdf(stored: string | null, archiveMrn: string 
       for (const [box,keys] of Object.entries(ITEM)) {
         columns[box] = keys.map(k => {
           const v=value(g,k);
-          return ['35','38','42','45','46'].includes(box)||k==='ccd_31_04' ? shortDecimal(v) : v;
+          if (box==='42') return printAmount(v,4);
+          if (box==='45') return printAmount(v);
+          if (box==='46') return printAmount(v,5);
+          return ['35','38'].includes(box)||k==='ccd_31_04' ? shortDecimal(v) : v;
         });
         set(boxes,box,join(columns[box],box==='36'?'':box==='41'?'/':'  '));
       }
       columns['36']=preferenceParts(value(c,'ccd_01_01'),value(g,'ccd_36_02'),value(g,'ccd_36_03'),value(g,'ccd_36_04'));
       set(boxes,'36',join(columns['36'],''));
-      // Graph 37 comprises two subfields; concatenate the original components,
-      // without substituting unknown special or prior regimes.
-      const proc = columns['37'];
-      columns['37'] = [proc.slice(0,2).join(''),proc.slice(2).join('')];
+      const [current,previous,feature,additional]=columns['37'];
+      columns['37']=procedureParts(current,previous,feature,additional);
       set(boxes,'37',join(columns['37']));
       const hs = value(g,'ccd_33_01');
       columns['33'] = /^\d{10}$/.test(hs)
@@ -237,12 +258,13 @@ export function projectDeclarationPdf(stored: string | null, archiveMrn: string 
       const docKey=([code,...rest]:PrintedDocument)=>JSON.stringify([code.replace(/\*$/,''),...rest]);
       const commonKeys=new Set(commonDocs.map(r=>docKey(docColumns(r))));
       const candidates=[...printedCommonDocs,...itemDocs.filter(row=>!commonKeys.has(docKey(row)))];
-      const documents=[...new Map(candidates.filter(r=>r.some(Boolean)).map(r=>[docKey(r),r])).values()];
+      const documents=[...new Map(candidates.filter(r=>r.some(Boolean)).map(r=>[docKey(r),r])).values()]
+        .sort((a,b)=>compareDocumentCode(a[0],b[0])||a[1].localeCompare(b[1],'uk'));
       set(boxes,'44',documents.map(r=>join([...r])));
       const payments: Payment[] = list(g.ccd_goods_pay).filter(r=>!['1','true'].includes(value(r,'ccd_47_hidden').toLowerCase())).map(r=>[
         join([formatPaymentCode(value(r,'ccd_47_code')),value(r,'ccd_47_char')]),join([value(r,'ccd_47_base'),paymentBaseUnit(value(r,'ccd_47_base_type'))]),
         printablePaymentRate(value(r,'ccd_47_tax'),value(r,'ccd_47_tax_type')),
-        value(r,'ccd_47_sum'),value(r,'ccd_47_sp'),
+        printAmount(value(r,'ccd_47_sum')),value(r,'ccd_47_sp'),
       ]);
       originalBack(supplements,list(g.ccd_goods_back),number);
       return { number, boxes, columns, payments, documents,graph31 };
