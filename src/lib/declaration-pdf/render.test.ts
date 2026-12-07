@@ -209,4 +209,21 @@ describe('Declaration PDF projection', () => {
       await writeFile('/tmp/mrnode-pdf-synthetic-preview.pdf',doc,{mode:0o600});
     }
   });
+  it('renders separate graph 47 and B rows using the embedded narrow font',async()=>{
+    const m=projectDeclarationPdf(sampleXml,null)!;
+    m.goods[0].payments=[
+      ['020','12345.67','0 %','0.00','01'],
+      ['028','12345.67','20 %','2469.13','01'],
+    ];
+    m.goods[1].payments=[['028','1122.33','20 %','224.47','01']];
+    m.paymentSummary=[
+      ['020','123.45','00001111','',''],
+      ['028','4567.89','00002222','[00003333]',''],
+    ];
+    const pdf=await renderDeclarationPdf(m);
+    expect(pdf.toString('latin1')).toContain('LiberationSansNarrow');
+    if(process.env.MRNODE_WRITE_SYNTHETIC_DECLARATION_PDF==='1') {
+      await writeFile('/tmp/mrnode-payment-typesetting.pdf',pdf,{mode:0o600});
+    }
+  });
 });
