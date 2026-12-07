@@ -119,7 +119,7 @@ export default function CompanyMembersModal({ isOpen, onClose, companyId, curren
                     const link = `${window.location.origin}/invite/${result.token}`;
                     if (result.pilotLink) {
                         setInviteLink(link);
-                        setInviteFeedback("Пілотне запрошення створено. Передайте посилання учаснику.");
+                        setInviteFeedback("Запрошення створено. Передайте посилання учаснику.");
                     } else {
                         try { await navigator.clipboard.writeText(link); } catch { /* The legacy alert still shows the link. */ }
                         toast.success(`Запрошення створено! Посилання: ${link}`);

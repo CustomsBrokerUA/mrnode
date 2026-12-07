@@ -5,9 +5,10 @@ import { db } from "@/lib/db";
 import { revalidatePath } from "next/cache";
 import { randomBytes } from "crypto";
 import { readInviteToken } from "@/lib/invitation-token";
-import { matchesInvitationPilot } from "@/lib/invitation-pilot";
-import { getInvitationMailer, invitationCodeHash, isInvitationCodeValid, newInvitationCode,
+import { matchesInvitationPilot, usesInvitationEmailVerification } from "@/lib/invitation-pilot";
+import { getInvitationMailer, secureInvitationCodeHash, isInvitationCodeValid, newInvitationCode,
   INVITE_EMAIL_CODE_MS, INVITE_EMAIL_RESEND_MS } from "@/lib/invitation-email";
+import { EMAIL_CODE_MAX_ATTEMPTS, EMAIL_CODE_MAX_SENDS, hasEmailCodeSecret } from "@/lib/email-verification-code";
 
 /**
  * Отримати всі компанії користувача
@@ -630,7 +631,8 @@ export async function inviteUser(companyId: string, email: string, role: 'MEMBER
     const now = new Date();
     const pilot = matchesInvitationPilot(companyId, email, process.env, now);
     // A configured pilot cannot fall back to a no-code link when the mailer is unavailable.
-    if (pilot && !getInvitationMailer()) {
+    const secure = usesInvitationEmailVerification(companyId, email, process.env, now);
+    if (secure && (!getInvitationMailer() || !hasEmailCodeSecret())) {
       return { error: "Пілотне запрошення ще не налаштовано. Зверніться до адміністратора." };
     }
     const token = randomBytes(32).toString('hex');
@@ -645,7 +647,7 @@ export async function inviteUser(companyId: string, email: string, role: 'MEMBER
       invitedBy: userId,
       status: "PENDING",
       expiresAt: expiresAt,
-      requiresEmailConfirmation: !!pilot,
+      requiresEmailConfirmation: secure,
     };
     if (existingUser) invitationData.targetUserId = existingUser.id;
 
@@ -657,7 +659,7 @@ export async function inviteUser(companyId: string, email: string, role: 'MEMBER
         data: invitationData
       });
 
-      if (existingUser && !pilot) {
+      if (existingUser && !secure) {
         await tx.notification.create({
           data: {
             userId: existingUser.id,
@@ -685,7 +687,7 @@ export async function inviteUser(companyId: string, email: string, role: 'MEMBER
           action: "INVITE_USER",
           targetUserName: email,
           targetUserId: existingUser ? existingUser.id : null,
-          newValue: JSON.stringify({ email, role, method: existingUser && !pilot ? 'NOTIFICATION' : 'LINK' }),
+          newValue: JSON.stringify({ email, role, method: existingUser && !secure ? 'NOTIFICATION' : 'LINK' }),
           details: `Запрошення надіслано користувачу ${email} з роллю ${role}`,
         }
       });
@@ -698,7 +700,7 @@ export async function inviteUser(companyId: string, email: string, role: 'MEMBER
     if (notificationCreated) {
       return { success: true, method: 'NOTIFICATION', message: 'Користувача сповіщено про запрошення.' };
     } else {
-      return { success: true, method: 'LINK', invitationId: result.id, token, pilotLink: !!pilot };
+      return { success: true, method: 'LINK', invitationId: result.id, token, pilotLink: secure };
     }
   } catch (error: any) {
     console.error("Error inviting user:", error);
@@ -1122,7 +1124,9 @@ const pilotEnded = "Строк пілотного запрошення мину�
 
 function invitationPilotStatus(invitation: { requiresEmailConfirmation: boolean; companyId: string; email: string }, now: Date) {
   const scope = matchesInvitationPilot(invitation.companyId, invitation.email, process.env, now);
-  if (invitation.requiresEmailConfirmation) return scope ? "pilot" : "ended";
+  if (invitation.requiresEmailConfirmation) {
+    return usesInvitationEmailVerification(invitation.companyId, invitation.email, process.env, now) ? "pilot" : "ended";
+  }
   // Previously issued links to the same pilot recipient must be reissued.
   return scope ? "reissue" : "legacy";
 }
@@ -1172,6 +1176,11 @@ export async function getInvitationByToken(token: string) {
       companyName: invitation.company.name,
       role: invitation.role,
       needsEmailCode: status === "pilot",
+      verifiedDuringRegistration: !!session?.user?.id && matchesInvitationAccount(invitation, session.user) &&
+        invitation.registrationVerifiedUserId === session.user.id,
+      legacyCodeInFlight: !!session?.user?.id && matchesInvitationAccount(invitation, session.user) &&
+        !!invitation.emailCodeHash && !invitation.emailCodeHash.startsWith("v2:") &&
+        !!invitation.emailCodeExpiresAt && invitation.emailCodeExpiresAt > now,
       mode: !session?.user?.id ? "guest" : matchesInvitationAccount(invitation, session.user) ? "recipient" : "other",
     } as const };
   } catch {
@@ -1184,7 +1193,7 @@ export async function sendInvitationEmailCode(token: string) {
   const account = (await auth())?.user;
   if (!account?.id || !account.email) return { error: inviteSignInRequired };
   const mail = getInvitationMailer();
-  if (!mail) return { error: "Підтвердження пошти тимчасово недоступне. Спробуйте пізніше." };
+  if (!mail || !hasEmailCodeSecret()) return { error: "Підтвердження пошти тимчасово недоступне. Спробуйте пізніше." };
 
   try {
     const now = new Date();
@@ -1197,18 +1206,33 @@ export async function sendInvitationEmailCode(token: string) {
     }
     if (!matchesInvitationAccount(invitation, account)) return { error: wrongInviteAccount };
 
-    const code = newInvitationCode();
-    const emailCodeHash = invitationCodeHash(invitation.id, account.id, code);
+    if (invitation.registrationVerifiedUserId === account.id) return { error: "Пошту вже підтверджено." };
+    const activeWindow = !!invitation.emailCodeExpiresAt && invitation.emailCodeExpiresAt > now;
+    if (activeWindow && (invitation.emailCodeAttempts >= EMAIL_CODE_MAX_ATTEMPTS ||
+        invitation.emailCodeSends >= EMAIL_CODE_MAX_SENDS)) {
+      return { error: "Вичерпано ліміт. Спробуйте знову, коли код прострочиться." };
+    }
+    let code = newInvitationCode();
+    let emailCodeHash = secureInvitationCodeHash(invitation.id, account.id, code);
+    while (emailCodeHash === invitation.emailCodeHash) {
+      code = newInvitationCode();
+      emailCodeHash = secureInvitationCodeHash(invitation.id, account.id, code);
+    }
     const emailCodeExpiresAt = new Date(now.getTime() + INVITE_EMAIL_CODE_MS);
     const reserved = await db.companyInvitation.updateMany({
       where: {
         id: invitation.id, status: "PENDING", expiresAt: { gt: now },
+        emailCodeHash: invitation.emailCodeHash, emailCodeExpiresAt: invitation.emailCodeExpiresAt,
+        emailCodeAttempts: invitation.emailCodeAttempts, emailCodeSends: invitation.emailCodeSends,
+        registrationVerifiedUserId: invitation.registrationVerifiedUserId,
         OR: [
           { emailCodeExpiresAt: null },
           { emailCodeExpiresAt: { lte: new Date(emailCodeExpiresAt.getTime() - INVITE_EMAIL_RESEND_MS) } },
         ],
       },
-      data: { emailCodeHash, emailCodeExpiresAt },
+      data: { emailCodeHash, emailCodeExpiresAt,
+        emailCodeAttempts: activeWindow ? invitation.emailCodeAttempts : 0,
+        emailCodeSends: activeWindow ? invitation.emailCodeSends + 1 : 1 },
     });
     if (!reserved.count) return { error: "Зачекайте хвилину перед повторним надсиланням." };
 
@@ -1218,7 +1242,7 @@ export async function sendInvitationEmailCode(token: string) {
       // Only clear the same reservation; a newer code or acceptance must not be overwritten.
       await db.companyInvitation.updateMany({
         where: { id: invitation.id, emailCodeHash, status: "PENDING" },
-        data: { emailCodeHash: null, emailCodeExpiresAt: null },
+        data: { emailCodeHash: null },
       });
       return { error: "Не вдалося надіслати код. Спробуйте ще раз." };
     }
@@ -1245,11 +1269,30 @@ export async function acceptInvitation(token: string, code?: string, openCompany
       if (!matchesInvitationAccount(invitation, account)) return { error: wrongInviteAccount };
       const status = invitationPilotStatus(invitation, now);
       if (status === 'ended' || status === 'reissue') return { error: pilotEnded };
-      if (status === "pilot" && !isInvitationCodeValid(invitation, userId, code, now)) return { error: codeRequired };
+      const requiresCode = status === "pilot" && invitation.registrationVerifiedUserId !== userId;
+      if (requiresCode) {
+        if (invitation.emailCodeAttempts >= EMAIL_CODE_MAX_ATTEMPTS) {
+          return { error: "Забагато спроб. Запросіть новий код після завершення строку дії поточного." };
+        }
+        if (!isInvitationCodeValid(invitation, userId, code, now)) {
+          if (invitation.emailCodeHash && invitation.emailCodeExpiresAt && invitation.emailCodeExpiresAt > now &&
+            typeof code === "string" && code.trim()) {
+            await tx.companyInvitation.updateMany({
+              where: { id: invitation.id, status: "PENDING", emailCodeHash: invitation.emailCodeHash,
+                emailCodeExpiresAt: { gt: now }, emailCodeAttempts: { lt: EMAIL_CODE_MAX_ATTEMPTS } },
+              data: { emailCodeAttempts: { increment: 1 } },
+            });
+          }
+          return { error: codeRequired };
+        }
+      }
 
       const claimed = await tx.companyInvitation.updateMany({
         where: { id: invitation.id, status: "PENDING", expiresAt: { gt: now }, emailCodeHash: invitation.emailCodeHash,
-          company: { isActive: true, deletedAt: null } },
+          company: { isActive: true, deletedAt: null },
+          ...(requiresCode ? { emailCodeExpiresAt: { gt: now }, emailCodeAttempts: { lt: EMAIL_CODE_MAX_ATTEMPTS } } : {}),
+          ...(status === "pilot" && !requiresCode ? { registrationVerifiedUserId: userId } : {}),
+        },
         data: { status: "ACCEPTED", acceptedAt: now, emailCodeHash: null, emailCodeExpiresAt: null },
       });
       if (!claimed.count) return { error: invalidInvite };

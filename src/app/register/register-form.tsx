@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState, useTransition } from "react";
-import { register } from "@/actions/register";
+import { beginRegistration, confirmRegistration, resendRegistrationCode } from "@/actions/register";
 import { Button, Input, PasswordInput, Label } from "@/components/ui";
 import { ArrowLeft, Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -15,29 +15,54 @@ export default function RegisterForm({ invite }: { invite?: string }) {
     useEffect(() => setReady(true), []);
     const router = useRouter();
 
-    async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
+    const [challengeId, setChallengeId] = useState<string>();
+    const [email, setEmail] = useState("");
+    const [password, setPassword] = useState("");
+    const [code, setCode] = useState("");
+
+    function onSubmit(event: React.FormEvent<HTMLFormElement>) {
         event.preventDefault();
         setError("");
         setSuccess("");
-
-        const formData = new FormData(event.currentTarget);
-        const email = formData.get("email") as string;
-        const password = formData.get("password") as string;
-        // For now, full name is not in the form but schema supports it optionally
-
-        startTransition(() => {
-            register({ email, password })
-                .then((data) => {
-                    if (data.error) {
-                        setError(data.error);
+        startTransition(async () => {
+            try {
+                if (!challengeId) {
+                    if (new TextEncoder().encode(password).length > 72) {
+                        setError("Скоротіть пароль і спробуйте ще раз.");
+                        return;
                     }
-                    if (data.success) {
-                        setSuccess(data.success);
-                        setTimeout(() => {
-                            router.push(invite ? `/login?invite=${invite}` : '/login');
-                        }, 1500);
-                    }
-                })
+                    const result = await beginRegistration(email, invite);
+                    if (result.error) setError(result.error);
+                    else if (result.challengeId) setChallengeId(result.challengeId);
+                    return;
+                }
+                const result = await confirmRegistration(challengeId, code, password);
+                if (result.error) setError(result.error);
+                else if ("success" in result && result.success) {
+                    setPassword("");
+                    router.replace(result.invite ? `/login?invite=${result.invite}` : "/login");
+                }
+            } catch {
+                setError("Не вдалося виконати дію. Спробуйте ще раз.");
+            }
+        });
+    }
+
+    function resend() {
+        if (!challengeId) return;
+        setError("");
+        setSuccess("");
+        startTransition(async () => {
+            try {
+                const result = await resendRegistrationCode(challengeId);
+                if (result.error) setError(result.error);
+                else {
+                    setCode("");
+                    setSuccess("Новий код надіслано. Попередній більше не діє.");
+                }
+            } catch {
+                setError("Не вдалося надіслати код. Спробуйте ще раз.");
+            }
         });
     }
 
@@ -77,30 +102,45 @@ export default function RegisterForm({ invite }: { invite?: string }) {
 
                     <div className="flex flex-col space-y-2 text-center">
                         <h1 className="text-2xl font-bold tracking-tight text-brand-blue">
-                            Створити акаунт
+                            {challengeId ? "Підтвердьте пошту" : "Створити акаунт"}
                         </h1>
                         <p className="text-sm text-slate-500">
-                            Почніть роботу з MRNode вже сьогодні
+                            {challengeId ? `Введіть код, який ми надіслали на ${email.trim()}. Код діє 15 хвилин.` : "Почніть роботу з MRNode вже сьогодні"}
                         </p>
                     </div>
 
                     {invite && <p className="text-sm text-slate-600">Використайте пошту, на яку вас запросили. Після входу ви повернетеся до запрошення.</p>}
                     <form method="post" onSubmit={onSubmit} className="space-y-4">
-                        <div className="space-y-2">
-                            <Label htmlFor="email">Електронна пошта</Label>
-                            <Input name="email" id="email" placeholder="name@company.com" required type="email" disabled={!ready || isPending} />
-                        </div>
-                        <div className="space-y-2">
-                            <Label htmlFor="password">Пароль</Label>
-                            <PasswordInput name="password" id="password" required disabled={!ready || isPending} />
-                        </div>
+                        {challengeId ? (
+                            <div className="space-y-2">
+                                <Label htmlFor="registration-code">Код із листа</Label>
+                                <Input name="code" id="registration-code" type="text" inputMode="numeric"
+                                    autoComplete="one-time-code" spellCheck={false} maxLength={6} pattern="[0-9]{6}"
+                                    value={code} onChange={event => setCode(event.target.value.replace(/[^0-9]/g, ""))}
+                                    placeholder="6 цифр" required autoFocus disabled={isPending} />
+                                <Button type="button" variant="outline" onClick={resend} disabled={isPending}>Надіслати новий код</Button>
+                            </div>
+                        ) : <>
+                            <div className="space-y-2">
+                                <Label htmlFor="email">Електронна пошта</Label>
+                                <Input name="email" id="email" placeholder="name@company.com" required type="email"
+                                    autoComplete="email" maxLength={254} value={email} onChange={event => setEmail(event.target.value)}
+                                    disabled={!ready || isPending} />
+                            </div>
+                            <div className="space-y-2">
+                                <Label htmlFor="password">Пароль</Label>
+                                <PasswordInput name="password" id="password" required autoComplete="new-password" minLength={6}
+                                    maxLength={72} value={password} onChange={event => setPassword(event.target.value)}
+                                    disabled={!ready || isPending} />
+                            </div>
+                        </>}
                         {error && (
-                            <div className="p-3 rounded-md bg-red-50 text-red-500 text-sm font-medium">
+                            <div role="alert" className="p-3 rounded-md bg-red-50 text-red-500 text-sm font-medium">
                                 {error}
                             </div>
                         )}
                         {success && (
-                            <div className="p-3 rounded-md bg-emerald-50 text-emerald-500 text-sm font-medium">
+                            <div role="status" className="p-3 rounded-md bg-emerald-50 text-emerald-500 text-sm font-medium">
                                 {success}
                             </div>
                         )}
@@ -108,8 +148,10 @@ export default function RegisterForm({ invite }: { invite?: string }) {
                             {isPending && (
                                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                             )}
-                            Створити акаунт
+                            {challengeId ? "Підтвердити й створити акаунт" : "Отримати код"}
                         </Button>
+                        {challengeId && <Button type="button" variant="outline" className="w-full" disabled={isPending}
+                            onClick={() => { setChallengeId(undefined); setCode(""); setError(""); setSuccess(""); }}>Змінити пошту або почати знову</Button>}
                     </form>
 
                     <p className="px-8 text-center text-sm text-slate-500">

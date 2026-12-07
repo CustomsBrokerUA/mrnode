@@ -30,6 +30,27 @@ model User {
   notifications Notification[]
 }
 
+model RegistrationChallenge {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  invitationId String?
+  codeDigest   String
+  expiresAt    DateTime
+  lastSentAt   DateTime
+  attempts     Int      @default(0)
+  sends        Int      @default(1)
+
+  @@index([expiresAt])
+}
+
+model RegistrationMailBudget {
+  windowKey String @id
+  count     Int
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
+
 model Company {
   id           String   @id @default(uuid())
   name         String
@@ -268,6 +289,9 @@ model CompanyInvitation {
   requiresEmailConfirmation Boolean @default(false)
   emailCodeHash String?
   emailCodeExpiresAt DateTime?
+  emailCodeAttempts Int @default(0)
+  emailCodeSends Int @default(0)
+  registrationVerifiedUserId String?
   
   @@index([companyId])
   @@index([email])

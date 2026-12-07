@@ -101,7 +101,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
 
                 if (parsedCredentials.success) {
                     const { email, password } = parsedCredentials.data;
-                    const user = await db.user.findUnique({ where: { email } });
+                    const user = await db.user.findUnique({ where: { email } }) ??
+                        (email !== email.toLowerCase()
+                            ? await db.user.findUnique({ where: { email: email.toLowerCase() } })
+                            : null);
 
                     if (!user) return null;
 

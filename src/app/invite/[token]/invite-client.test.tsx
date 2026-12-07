@@ -1,0 +1,39 @@
+import React from 'react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { InviteClient } from './invite-client';
+
+const mocks = vi.hoisted(() => ({ accept: vi.fn(), reject: vi.fn(), send: vi.fn(), replace: vi.fn() }));
+vi.mock('@/actions/companies', () => ({
+    acceptInvitation: mocks.accept, rejectInvitation: mocks.reject, sendInvitationEmailCode: mocks.send,
+}));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: mocks.replace }) }));
+
+const recipient = { companyName: 'Тестовий ФОП', role: 'VIEWER', needsEmailCode: true, mode: 'recipient' as const,
+    verifiedDuringRegistration: false, legacyCodeInFlight: false };
+
+describe('company invitation screen', () => {
+    beforeEach(() => vi.resetAllMocks());
+
+    it('asks separately for acceptance but does not send a second code after invited registration', async () => {
+        mocks.accept.mockResolvedValue({ success: true });
+        render(<InviteClient token="test-invite" data={{ ...recipient, verifiedDuringRegistration: true }} />);
+        expect(screen.queryByLabelText('Код із листа')).not.toBeInTheDocument();
+        expect(screen.getByText(/Пошту вже підтверджено/)).toBeInTheDocument();
+        expect(mocks.accept).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole('button', { name: 'Прийняти запрошення' }));
+        await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith('/dashboard/archive'));
+        expect(mocks.send).not.toHaveBeenCalled();
+    });
+
+    it('uses a numeric, paste-friendly field for a standalone invitation', async () => {
+        mocks.accept.mockResolvedValue({ success: true });
+        render(<InviteClient token="test-invite" data={recipient} />);
+        const field = screen.getByLabelText('Код із листа');
+        expect(field).toHaveAttribute('inputmode', 'numeric');
+        expect(field).toHaveAttribute('autocomplete', 'one-time-code');
+        fireEvent.change(field, { target: { value: '012345' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Прийняти запрошення' }));
+        await waitFor(() => expect(mocks.accept).toHaveBeenCalledWith('test-invite', '012345', true));
+    });
+});

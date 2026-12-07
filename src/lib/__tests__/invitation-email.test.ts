@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
 vi.mock('server-only', () => ({}));
-import { getInvitationMailer, getMailProbePlan, runInvitationMailProbe, invitationCodeHash, isInvitationCodeValid, newInvitationCode } from '@/lib/invitation-email';
+import { getInvitationMailer, getMailProbePlan, runInvitationMailProbe, invitationCodeHash, secureInvitationCodeHash, isInvitationCodeValid, newInvitationCode } from '@/lib/invitation-email';
 import { readInviteToken } from '@/lib/invitation-token';
 
 afterEach(() => {
@@ -25,11 +25,23 @@ describe('first-login invitation', () => {
             id: 'invitation', emailCodeHash: invitationCodeHash('invitation', 'new-user', code),
             emailCodeExpiresAt: new Date(now.getTime() + 1000),
         };
-        expect(newInvitationCode()).toMatch(/^[A-F0-9]{16}$/);
+        expect(newInvitationCode()).toMatch(/^\d{6}$/);
         expect(isInvitationCodeValid(invitation, 'new-user', 'abcd ef01-2345 6789', now)).toBe(true);
         expect(isInvitationCodeValid(invitation, 'new-user', code, invitation.emailCodeExpiresAt)).toBe(false);
         expect(isInvitationCodeValid(invitation, 'other-user', code, now)).toBe(false);
         expect(isInvitationCodeValid({ ...invitation, id: 'another-invitation' }, 'new-user', code, now)).toBe(false);
+    });
+
+    it('binds six digits to the exact account and invite, preserving leading zero', () => {
+        vi.stubEnv('MRNODE_EMAIL_CODE_SECRET', 'test-only-signing-secret-with-at-least-32-bytes');
+        const now = new Date('2026-12-07T15:00:00Z');
+        const code = '012345';
+        const invite = { id: 'invite', emailCodeHash: secureInvitationCodeHash('invite', 'viewer', code),
+            emailCodeExpiresAt: new Date(+now + 1000) };
+        expect(isInvitationCodeValid(invite, 'viewer', code, now)).toBe(true);
+        expect(isInvitationCodeValid(invite, 'viewer', '12345', now)).toBe(false);
+        expect(isInvitationCodeValid(invite, 'other', code, now)).toBe(false);
+        expect(isInvitationCodeValid(invite, 'viewer', code, invite.emailCodeExpiresAt)).toBe(false);
     });
 
     it('does not attempt delivery without explicit mail configuration', () => {
@@ -44,10 +56,11 @@ describe('first-login invitation', () => {
         const fetch = vi.fn().mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce({ ok: false });
         vi.stubGlobal('fetch', fetch);
         const send = getInvitationMailer()!;
-        await send('recipient@example.invalid', 'ABCDEF0123456789');
+        await send('recipient@example.invalid', '012345');
         const body = JSON.parse(fetch.mock.calls[0][1].body);
         expect(body.to).toEqual(['recipient@example.invalid']);
-        expect(body.text).toContain('ABCD EF01 2345 6789');
+        expect(body.text).toContain('012345');
+        expect(body.text).not.toContain('012 345');
         await expect(send('recipient@example.invalid', 'ABCDEF0123456789')).rejects.toThrow();
     });
     it('uses the same transport and stable hourly identity without sending a login code', async () => {

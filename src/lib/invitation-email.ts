@@ -1,13 +1,17 @@
 import 'server-only';
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 
-export const INVITE_EMAIL_CODE_MS = 15 * 60_000;
-export const INVITE_EMAIL_RESEND_MS = 60_000;
+import { EMAIL_CODE_LIFETIME_MS, EMAIL_CODE_RESEND_MS, emailCodeDigest, newEmailCode, verifyEmailCode } from './email-verification-code';
 
-export function newInvitationCode() {
-    return randomBytes(8).toString('hex').toUpperCase();
+export const INVITE_EMAIL_CODE_MS = EMAIL_CODE_LIFETIME_MS;
+export const INVITE_EMAIL_RESEND_MS = EMAIL_CODE_RESEND_MS;
+export const newInvitationCode = newEmailCode;
+
+export function secureInvitationCodeHash(invitationId: string, userId: string, code: string) {
+    return emailCodeDigest('company-invitation', [invitationId, userId], code);
 }
 
+// Keep already issued long codes usable only until their existing expiration.
 export function invitationCodeHash(invitationId: string, userId: string, code: string) {
     return createHash('sha256').update(JSON.stringify([invitationId, userId, code])).digest('hex');
 }
@@ -17,6 +21,9 @@ export function isInvitationCodeValid(invitation: {
 }, userId: string, value: unknown, now: Date) {
     if (typeof value !== 'string' || !invitation.emailCodeHash || !invitation.emailCodeExpiresAt ||
         invitation.emailCodeExpiresAt <= now) return false;
+    if (invitation.emailCodeHash.startsWith('v2:')) {
+        return verifyEmailCode('company-invitation', [invitation.id, userId], value, invitation.emailCodeHash);
+    }
     const normalized = value.trim().replace(/[ -]/g, '').toUpperCase();
     if (!/^[A-F0-9]{16}$/.test(normalized) || !/^[a-f0-9]{64}$/.test(invitation.emailCodeHash)) return false;
     return timingSafeEqual(
@@ -56,10 +63,18 @@ export function getInvitationMailer() {
     const send = getMailTransport();
     if (!send) return null;
     return async (email: string, code: string) => {
-        const formatted = code.match(/.{4}/g)?.join(' ') ?? code;
+        const formatted = code;
         await send(email, 'Підтвердження пошти для запрошення до MRNode',
             `Ваш код підтвердження: ${formatted}\n\nКод дійсний 15 хвилин. Введіть його на сторінці запрошення в MRNode. Якщо ви не запитували код, проігноруйте цей лист.`);
     };
+}
+
+export function getRegistrationMailer() {
+    const send = getMailTransport();
+    if (!send) return null;
+    return (email: string, code: string) =>
+        send(email, 'Підтвердження реєстрації в MRNode',
+            `Ваш код підтвердження: ${code}\n\nКод дійсний 15 хвилин. Введіть його на сторінці реєстрації MRNode. Якщо ви не реєструвалися, проігноруйте цей лист.`);
 }
 
 export function getMailProbePlan(recipient: string | undefined, now = new Date()) {

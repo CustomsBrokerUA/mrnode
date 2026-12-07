@@ -10,6 +10,8 @@ type InviteData = {
     companyName: string;
     role: string;
     needsEmailCode: boolean;
+    verifiedDuringRegistration: boolean;
+    legacyCodeInFlight: boolean;
     mode: "guest" | "recipient" | "other";
 };
 
@@ -20,6 +22,8 @@ export function InviteClient({ data, token }: { data: InviteData; token: string 
     const [done, setDone] = useState(false);
     const [error, setError] = useState("");
     const [code, setCode] = useState("");
+    const mustEnterCode = data.needsEmailCode && !data.verifiedDuringRegistration;
+    const legacyCode = data.legacyCodeInFlight && !sent;
     const switchUrl = `/api/auth/signout?callbackUrl=${encodeURIComponent(`/login?invite=${token}`)}`;
 
     async function run(action: () => Promise<{ error?: string }>, next: () => void) {
@@ -70,24 +74,27 @@ export function InviteClient({ data, token }: { data: InviteData; token: string 
                         </>
                     ) : (
                         <form onSubmit={join} className="space-y-4">
-                            {data.needsEmailCode && (
+                            {data.verifiedDuringRegistration && <p role="status">Пошту вже підтверджено під час реєстрації. Підтвердьте, що хочете приєднатися до цієї компанії.</p>}
+                            {mustEnterCode && (
                                 <>
                                     <p>Підтвердьте адресу, на яку вас запросили. Надішлемо туди код, дійсний 15 хвилин.</p>
                                     <Button type="button" variant="outline" disabled={pending}
-                                        onClick={() => void run(() => sendInvitationEmailCode(token), () => setSent(true))}>
+                                        onClick={() => void run(() => sendInvitationEmailCode(token), () => { setSent(true); setCode(""); })}>
                                         {sent ? "Надіслати новий код" : "Надіслати код на пошту"}
                                     </Button>
                                     {sent && <p role="status">Код надіслано. Перевірте вхідні та спам.</p>}
                                     <div className="space-y-1">
                                         <Label htmlFor="code">Код із листа</Label>
-                                        <Input id="code" value={code} onChange={e => setCode(e.target.value)}
-                                            maxLength={24} autoComplete="one-time-code" spellCheck={false}
-                                            autoCapitalize="characters" required />
+                                        <Input id="code" type="text" value={code}
+                                            onChange={e => setCode(legacyCode ? e.target.value : e.target.value.replace(/[^0-9]/g, ""))}
+                                            inputMode={legacyCode ? "text" : "numeric"} maxLength={legacyCode ? 24 : 6}
+                                            pattern={legacyCode ? undefined : "[0-9]{6}"} autoComplete="one-time-code"
+                                            spellCheck={false} placeholder={legacyCode ? undefined : "6 цифр"} required />
                                     </div>
                                 </>
                             )}
                             <div className="flex flex-wrap gap-3">
-                                <Button type="submit" disabled={pending || (data.needsEmailCode && !code.trim())}>Прийняти запрошення</Button>
+                                <Button type="submit" disabled={pending || (mustEnterCode && !code.trim())}>Прийняти запрошення</Button>
                                 {!data.needsEmailCode && <Button type="button" variant="outline" disabled={pending}
                                     onClick={() => void run(() => rejectInvitation(token), () => router.replace("/dashboard/companies"))}>
                                     Відхилити
