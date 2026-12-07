@@ -6,7 +6,7 @@ import { printableLines, renderDeclarationPdf } from './render';
 import { sampleMrn, sampleXml } from './fixture.testdata';
 import { customsBarcode } from './barcode';
 import { planBox } from './print-overflow';
-import { graph31Lines, graph31Parts } from '../customs-print-fields';
+import { graph31Lines, graph31Parts, printAmount, compareDocumentCode, procedureParts } from '../customs-print-fields';
 import { createArchiveFormProjection } from '../archive-form-boxes';
 
 describe('Declaration PDF projection', () => {
@@ -22,7 +22,7 @@ describe('Declaration PDF projection', () => {
     expect(m.header['2']).toContain('ТЕСТОВИЙ ВІДПРАВНИК & Ко');
     expect(m.header['8']).toContain('UA/0000123456');
     expect(m.header['19']).toEqual(['0']);
-    expect(m.columns['22']).toEqual(['EUR','00450']);
+    expect(m.columns['22']).toEqual(['EUR','00450.00']);
     expect(m.goods.map(g=>g.number)).toEqual(['1','2','3','4','5']);
     expect(m.goods[0].boxes['33']).toEqual(['0101000001']);
     expect(m.goods[0].columns['37']).toEqual(['4000','AA00']);
@@ -48,10 +48,45 @@ describe('Declaration PDF projection', () => {
   it('keeps an archive delivery deadline out of the guarantee amount and code',()=>{
     const xml=sampleXml.replace('</ccd>','<ccd_17_01>RO</ccd_17_01><ccd_51_02>120.50</ccd_51_02><ccd_52_01>20261215</ccd_52_01><ccd_52_02>01</ccd_52_02></ccd>');
     const m=projectDeclarationPdf(xml,null)!;
-    expect(m.columns['52']).toEqual(['120.5','01']);
+    expect(m.columns['52']).toEqual(['120.50','01']);
     expect(m.columns['delivery-deadline']).toEqual(['15.12.2026']);
     expect(m.header['17']).toEqual(['Румунія']);
     expect(projectDeclarationPdf(xml.replace('<ccd_51_02>120.50</ccd_51_02>','').replace('<ccd_52_02>01</ccd_52_02>',''),null)!.header['52']).toBeUndefined();
+  });
+  it('preserves exact fixed widths for business, bank and procedure codes',()=>{
+    const source=sampleXml.replace('<ccd_05_01>','<ccd_24_01>11</ccd_24_01><ccd_24_02>EUR</ccd_24_02><ccd_bank><ccd_bn_gr>28</ccd_bn_gr><ccd_bn_code>9807750</ccd_bn_code></ccd_bank><ccd_05_01>')
+      .replace('<ccd_37_02>00</ccd_37_02>','<ccd_37_02>0</ccd_37_02>').replace('<ccd_37_01>40</ccd_37_01>','<ccd_37_01>10</ccd_37_01>');
+    const m=projectDeclarationPdf(source,null)!;
+    expect(m.columns['24']).toEqual(['011','EUR']);
+    expect(m.header['28']).toEqual(['ЄДРПОУ: 09807750']);
+    expect(m.goods[0].columns['37']).toEqual(['1000','AA00']);
+    expect(procedureParts('40','51','ZZ','3')).toEqual(['4051','ZZ03']);
+    expect(procedureParts('','','','')).toEqual(['','']);
+  });
+  it('uses each printed monetary scale and never rounds significant figures',()=>{
+    expect(['123','123.4','123.4000','0','9007199254740993.012300'].map(x=>printAmount(x))).toEqual(['123.00','123.40','123.40','0.00','9007199254740993.0123']);
+    expect(printAmount('15600',4)).toBe('15600.0000');
+    expect(printAmount('34.0657',5)).toBe('34.06570');
+  });
+  it('sorts document codes numerically across header and item rows, keeping leading zeros and stars',()=>{
+    const doc=(code:string,n:string)=>'<ccd_cmn_docs><ccd_doc_code>'+code+'</ccd_doc_code><ccd_doc_nom>'+n+'</ccd_doc_nom></ccd_cmn_docs>';
+    const xml=sampleXml.replace('<ccd_05_01>',doc('4103','Доп.12')+doc('1001','N')+doc('0862','N')+doc('4103','Доп.10')+doc('0730','N')+'<ccd_05_01>');
+    const rows=projectDeclarationPdf(xml,null)!.goods[0].documents;
+    expect(rows.map(r=>r[0])).toEqual(['0380','0730*','0862*','1001*','4103*','4103*']);
+    expect(rows.slice(-2).map(r=>r[1])).toEqual(['Доп.10','Доп.12']);
+    expect(['1001','0099*','28','0180'].sort(compareDocumentCode)).toEqual(['28','0099*','0180','1001']);
+  });
+  it('uses the archived principal phone and driver by subject in graph 50',()=>{
+    const src=sampleXml.replace('<ccd_05_01>','<ccd_clients><ccd_cl_gr>50</ccd_cl_gr><ccd_cl_cnt>UA</ccd_cl_cnt><ccd_cl_code>00002222</ccd_cl_code><ccd_cl_name>ТЕСТ ПЕРЕВІЗНИК</ccd_cl_name><ccd_cl_uori>UA10000002222</ccd_cl_uori><ccd_cl_tel>+380000000000</ccd_cl_tel></ccd_clients><ccd_int_obl><ccd_obl_subj>5</ccd_obl_subj><ccd_obl_cnt>UA</ccd_obl_cnt><ccd_obl_surname>Тестовий</ccd_obl_surname><ccd_obl_name>Водій</ccd_obl_name><ccd_obl_pas_num>TEST000</ccd_obl_pas_num></ccd_int_obl><ccd_int_obl><ccd_obl_subj>2</ccd_obl_subj><ccd_obl_pas_num>OTHER</ccd_obl_pas_num></ccd_int_obl><ccd_05_01>');
+    const m=projectDeclarationPdf(src,null)!;
+    expect(m.columns['50-id']).toEqual(['UA/0000002222']);
+    expect(m.columns['50-body']).toEqual(['ТЕСТ ПЕРЕВІЗНИК','UA10000002222','+380000000000','Тестовий Водій Паспорт UA № TEST000']);
+  });
+  it('recovers paragraph breaks from glued graph 31 metadata without modifying characters',()=>{
+    const raw='Обладнання:- Деталь А;- Деталь Б;Торговельна марка ТестВиробник ТОВ ТестКраїна виробництва UA';
+    const result=graph31Parts({}, {ccd_31_01:raw}).description;
+    expect(result).toContain(':\n- Деталь А;\n- Деталь Б;\nТорговельна марка Тест\nВиробник ТОВ Тест\nКраїна виробництва');
+    expect(result.slice(3).replace(/\s+/gu,'')).toBe(raw.replace(/\s+/gu,''));
   });
   it('wraps long unbroken identifiers without losing characters',()=>{
     expect(printableLines(['0000123456789'],4,s=>s.length).join('')).toBe('0000123456789');
@@ -86,7 +121,7 @@ describe('Declaration PDF projection', () => {
     expect(['0.000','2.500','270.012000','9007199254740993.04000','0006','0800000010','1,2500','1.000e4'].map(shortDecimal))
       .toEqual(['0','2.5','270.012','9007199254740993.04','0006','0800000010','1,25','1.000e4']);
     const xml=sampleXml.replace('<ccd_38_01>2.500</ccd_38_01>','<ccd_38_01>2.500</ccd_38_01><ccd_41_01>796</ccd_41_01><ccd_31_04>42.0000</ccd_31_04><ccd_42_01>50.1200</ccd_42_01>');
-    expect(projectDeclarationPdf(xml,null)!.goods[0].boxes).toMatchObject({'35':['0'],'38':['2.5'],'41':['796/42'],'42':['50.12']});
+    expect(projectDeclarationPdf(xml,null)!.goods[0].boxes).toMatchObject({'35':['0'],'38':['2.5'],'41':['796/42'],'42':['50.1200']});
   });
   it('marks shared graph 44 documents only on the main item, even if archive goods order is irregular',()=>{
     const shared='<ccd_cmn_docs><ccd_doc_code>0380</ccd_doc_code><ccd_doc_nom>TEST-SHARED</ccd_doc_nom></ccd_cmn_docs>';
