@@ -243,7 +243,11 @@ export function DeclarationPaper({ boxes, controls, mobileGraphSheet = false }: 
                                     <div className={styles.descriptionText}>{showItemPicker && <span className={styles.descriptionSpace} />}
                                         {controls.description ?? ''}
                                     </div>
-                                </foreignObject> : rows.map((row, line) => <text key={line} x={x + 5} y={y + (key === '47' ? 36 : 26) + line * 16} className={styles.paperValue}>{row}</text>)}
+                                </foreignObject> : rows.map((row, line) => <text key={line}
+                                    x={x+(key==='30'?15:5)}
+                                    y={y+(key==='47'?36:key==='29'?22:27)+line*(key==='29'?11:16)}
+                                    className={styles.paperValue}
+                                    style={key==='29'&&line===1?{fontSize:'9px'}:key==='30'?{fontSize:'13px'}:undefined}>{row}</text>)}
                             </g>
                         </g>
                     );

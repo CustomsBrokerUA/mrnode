@@ -1,4 +1,7 @@
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
+import { customsInspectionPlace } from './customs-inspection-place';
+import { regionalCustomsOfficeName } from './customs-regional-offices';
+import { boxBPayment, formatPaymentCode, graph31Lines, graph31Parts, preferenceParts, printablePaymentRate } from './customs-print-fields';
 
 export type ArchiveFormBoxes = Partial<Record<string, string | readonly string[]>>;
 const parser = new XMLParser({
@@ -59,9 +62,12 @@ export function createArchiveFormProjection(stored: string | null | undefined) {
                 '15а': ['ccd_15_01'], '17а': ['ccd_17_01'],
                 '19': ['ccd_19_01'], '20': ['ccd_20_01', 'ccd_20_cnt', 'ccd_20_02'], '22': ['ccd_22_01', 'ccd_22_02'],
                 '23': ['ccd_23_01'], '24': ['ccd_24_01', 'ccd_24_02'], '25': ['ccd_25_01'], '26': ['ccd_26_01'],
-                '27': ['ccd_27_01'], '29': ['ccd_29_01'], '30': ['ccd_30_01'], '48': ['ccd_48_01'], '53': ['ccd_53_01'],
+                '27': ['ccd_27_01'], '48': ['ccd_48_01'], '53': ['ccd_53_01'],
             };
             for (const [box, keys] of Object.entries(headFields)) add(box, join(...keys.map(k => val(c, k))));
+            const borderCode=val(c,'ccd_29_01');
+            if(borderCode) add('29',[borderCode,regionalCustomsOfficeName(borderCode)]);
+            add('30',customsInspectionPlace(val(c,'ccd_30_01'),val(c,'ccd_cust_dest')));
             add('A', val(c, 'MRN') || [val(c, 'ccd_07_01'), val(c, 'ccd_07_02'), val(c, 'ccd_07_03')].filter(Boolean).join('/'));
             const party = rows(c.ccd_clients ?? c.ccd_client);
             for (const box of ['2', '8', '9', '14', '50']) {
@@ -74,23 +80,27 @@ export function createArchiveFormProjection(stored: string | null | undefined) {
             add('28', rows(c.ccd_banks ?? c.ccd_bank).filter(x => val(x,'ccd_bn_gr') === '28')
                 .map(x => join(val(x,'ccd_bn_name'), val(x,'ccd_bn_code'), val(x,'ccd_bn_mfo'))));
             const goodsFields: Record<string, string[]> = {
-                '31': ['ccd_31_01'], '32': ['ccd_32_01'], '33': ['ccd_33_01', 'ccd_33_02', 'ccd_33_03'],
-                '34': ['ccd_34_01'], '35': ['ccd_35_01'], '36': ['ccd_36_02', 'ccd_36_03', 'ccd_36_04'],
+                '32': ['ccd_32_01'], '33': ['ccd_33_01', 'ccd_33_02', 'ccd_33_03'],
+                '34': ['ccd_34_01'], '35': ['ccd_35_01'],
                 '37': ['ccd_37_01', 'ccd_37_02', 'ccd_37_03', 'ccd_37_04'], '38': ['ccd_38_01'], '39': ['ccd_39_01'],
                 '41': ['ccd_41_01'], '42': ['ccd_42_01'], '43': ['ccd_43_01'], '45': ['ccd_45_01'], '46': ['ccd_46_01'],
             };
             if (g) for (const [box, keys] of Object.entries(goodsFields)) add(box, join(...keys.map(k => val(g, k))));
+            if(g){
+                add('31',graph31Lines(graph31Parts(c,g,val)));
+                add('36',preferenceParts(val(c,'ccd_01_01'),val(g,'ccd_36_02'),val(g,'ccd_36_03'),val(g,'ccd_36_04')).join(''));
+            }
             add('40', rows(g?.ccd_goods_prv).map(x => join(val(x, 'ccd_doc_code'), val(x, 'ccd_doc_name'), val(x, 'ccd_doc_date_beg'))));
             const documentLines = rows(c.ccd_docs ?? c.ccd_doc).concat(rows(g?.ccd_goods_docs)).map(x =>
                 join(val(x, 'ccd_doc_code'), val(x, 'ccd_doc_nom') || val(x, 'ccd_doc_name'), val(x, 'ccd_doc_dat') || val(x, 'ccd_doc_date_beg')));
             add('44', [...new Set(documentLines)]);
-            add('47', rows(g?.ccd_goods_pay).filter(x => val(x, 'ccd_47_hidden') !== '1').map(x => {
-                const code = val(x, 'ccd_47_code'), base = val(x, 'ccd_47_base'), rate = val(x, 'ccd_47_tax');
+            add('47', rows(g?.ccd_goods_pay).filter(x => !['1','true'].includes(val(x,'ccd_47_hidden').toLowerCase())).map(x => {
+                const code = formatPaymentCode(val(x, 'ccd_47_code')), base = val(x, 'ccd_47_base'), rate = printablePaymentRate(val(x,'ccd_47_tax'),val(x,'ccd_47_tax_type'));
                 const amount = val(x, 'ccd_47_sum'), method = val(x, 'ccd_47_sp');
                 return join(code, base && 'База: '+base, rate && 'Ставка: '+rate,
                     amount && 'Сума: '+[amount,val(x,'ccd_47_cur')].filter(Boolean).join(' '), method && 'СП: '+method);
             }));
-            add('B', rows(c.ccd_payments).map(x => join(val(x,'ccd_pay_code'), val(x,'ccd_pay_sum'), val(x,'ccd_pay_cur'), val(x,'ccd_pay_sp'))));
+            add('B', rows(c.ccd_payments??c.ccd_payment).map(x => join(...boxBPayment(x))));
             add('54', ['ccd_54_01','ccd_54_03','ccd_54_05','ccd_54_02'].map(k => val(c,k)));
             return Object.keys(boxes).length ? boxes : null;
         };
