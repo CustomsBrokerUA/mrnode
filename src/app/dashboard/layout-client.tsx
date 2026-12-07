@@ -516,6 +516,7 @@ export default function DashboardLayoutClient({
 
             {/* Exchange Rates Modal */}
             <ExchangeRatesModal
+                mobilePilot={pilotMobile}
                 isOpen={isExchangeRatesModalOpen}
                 onClose={() => setIsExchangeRatesModalOpen(false)}
             />

@@ -1,10 +1,12 @@
 import { getUserProfile } from "@/actions/user";
 import { getCompanyInfo } from "@/actions/company";
+import { getArchiveFormPilotContext } from "@/lib/archive-form-pilot-access";
 import SettingsPageClient from "./page-client";
 
 export default async function SettingsPage() {
-    const userProfile = await getUserProfile();
-    const companyInfo = await getCompanyInfo();
+    const [userProfile, companyInfo, pilot] = await Promise.all([
+        getUserProfile(), getCompanyInfo(), getArchiveFormPilotContext(),
+    ]);
 
     if (!userProfile) {
         return (
@@ -16,5 +18,6 @@ export default async function SettingsPage() {
         );
     }
 
-    return <SettingsPageClient userProfile={userProfile} companyInfo={companyInfo} />;
+    return <SettingsPageClient userProfile={userProfile} companyInfo={companyInfo}
+        settingsPilot={!!pilot && pilot.companyId === companyInfo?.id} />;
 }

@@ -28,10 +28,12 @@ interface Props {
     companyIds?: string[];
     onChange: (key: FilterKey, value: string) => void;
     onClear: () => void;
-    onClose: () => void;
+    onClose?: () => void;
+    desktopCurrency?: { value: string; onChange: (value: string) => void };
 }
 
-export default function MobileFilters({ values, companyIds, onChange, onClear, onClose }: Props) {
+export default function InteractiveFilters({ values, companyIds, onChange, onClear, onClose, desktopCurrency }: Props) {
+    const desktop = !!desktopCurrency;
     const [openField, setOpenField] = useState<Field | null>(null);
     const [query, setQuery] = useState('');
     const [result, setResult] = useState<{ field: Field; query: string; contextKey: string; options: string[]; failed?: boolean } | null>(null);
@@ -43,6 +45,7 @@ export default function MobileFilters({ values, companyIds, onChange, onClear, o
     const id = useId();
 
     useEffect(() => {
+        if (desktop) return;
         const opener = document.activeElement;
         const unlock = lockDialogBackground();
         closeButton.current?.focus({ preventScroll: true });
@@ -50,11 +53,15 @@ export default function MobileFilters({ values, companyIds, onChange, onClear, o
             unlock();
             if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
         };
-    }, []);
+    }, [desktop]);
+
+    useEffect(() => {
+        if (desktop && openField) document.getElementById(`${id}-${openField}-search`)?.focus({ preventScroll: true });
+    }, [desktop, openField, id]);
 
     const term = query.trim();
     // The open field doesn't constrain its own choices, even as multiple types are selected.
-    const contextKey = JSON.stringify({ values: openField ? { ...values, [openField]: '' } : values, companyIds });
+    const contextKey = JSON.stringify({ values: { ...values, ...(openField ? { [openField]: '' } : {}), ...(desktopCurrency ? { currency: desktopCurrency.value } : {}) }, companyIds });
     useEffect(() => {
         if (!openField) return;
         const context: { values: Values; companyIds?: string[] } = JSON.parse(contextKey);
@@ -107,7 +114,7 @@ export default function MobileFilters({ values, companyIds, onChange, onClear, o
                 </button>
                 {open && (
                     <div id={`${id}-${field}-options`} className="mt-1 rounded-lg border border-slate-200 bg-slate-50 p-2">
-                        <Input type="search" maxLength={120} aria-label={`Пошук: ${label}`} autoComplete="off"
+                        <Input id={`${id}-${field}-search`} type="search" maxLength={120} aria-label={`Пошук: ${label}`} autoComplete="off"
                             placeholder="Введіть частину назви або коду" value={query}
                             className="min-h-11 text-base"
                             onChange={event => setQuery(event.target.value)} />
@@ -119,7 +126,7 @@ export default function MobileFilters({ values, companyIds, onChange, onClear, o
                         {matching && !matching.failed && matching.options.length === 0 &&
                             <p role="status" className="p-2 text-sm text-slate-600">Немає збігів</p>}
                         {matching && matching.options.length > 0 && (
-                            <ul aria-label={`Варіанти: ${label}`} className="divide-y divide-slate-200 pt-1">
+                            <ul aria-label={`Варіанти: ${label}`} className={`divide-y divide-slate-200 pt-1 ${desktop ? "max-h-56 overflow-y-auto overscroll-contain" : ""}`}>
                                 {matching.options.map(option => (
                                     <li key={option}>
                                         <button type="button" aria-pressed={chosen.includes(option)} onClick={() => toggleOption(option)}
@@ -130,12 +137,51 @@ export default function MobileFilters({ values, companyIds, onChange, onClear, o
                                 ))}
                             </ul>
                         )}
+                        {desktop && !multi && term && !matching?.options.includes(term) && (
+                            <button type="button" className="min-h-10 w-full break-words rounded-md px-2 text-left text-sm text-brand-blue"
+                                onClick={() => toggleOption(term)}>Фільтрувати за «{term}»</button>
+                        )}
                         {matching?.options.length === PAGE_LIMIT && <p className="px-2 py-1 text-xs text-slate-600">Уточніть пошук, щоб побачити інші варіанти.</p>}
                     </div>
                 )}
             </div>
         );
     };
+
+    if (desktopCurrency) return (
+        <section aria-labelledby={titleId} className="rounded-lg border border-slate-200 bg-white p-4"
+            onKeyDown={event => {
+                if (event.key !== 'Escape' || !openField) return;
+                event.preventDefault();
+                document.getElementById(`${id}-${openField}`)?.focus({ preventScroll: true });
+                closeField();
+            }}>
+            <div className="mb-3 flex items-center justify-between">
+                <h3 id={titleId} className="text-sm font-semibold text-slate-900">Фільтри архіву</h3>
+                <Button type="button" size="sm" variant="ghost" onClick={() => { closeField(); onClear(); }}>
+                    <RotateCcw className="mr-1 size-4" /> Скинути всі
+                </Button>
+            </div>
+            <div className="grid grid-cols-2 items-start gap-3 lg:grid-cols-3">
+                <label className="min-w-0 text-sm text-slate-700">Дата від
+                    <Input className="mt-1 min-h-11 min-w-0" type="date" value={values.dateFrom}
+                        onChange={event => onChange('dateFrom', event.target.value)} />
+                </label>
+                <label className="min-w-0 text-sm text-slate-700">Дата до
+                    <Input className="mt-1 min-h-11 min-w-0" type="date" value={values.dateTo}
+                        onChange={event => onChange('dateTo', event.target.value)} />
+                </label>
+                <label className="min-w-0 text-sm text-slate-700">Валюта
+                    <select value={desktopCurrency.value} onChange={event => desktopCurrency.onChange(event.target.value)}
+                        className="mt-1 block min-h-11 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-900">
+                        <option value="all">Усі</option>
+                        {['USD', 'EUR', 'UAH', 'GBP', 'PLN'].map(value => <option key={value} value={value}>{value}</option>)}
+                    </select>
+                </label>
+                {fields.map(renderField)}
+            </div>
+        </section>
+    );
 
     return (
         <div className="fixed inset-0 z-[60]">
@@ -148,7 +194,7 @@ export default function MobileFilters({ values, companyIds, onChange, onClear, o
                         if (openField) {
                             document.getElementById(`${id}-${openField}`)?.focus({ preventScroll: true });
                             closeField();
-                        } else onClose();
+                        } else onClose?.();
                     }
                     if (event.key === 'Tab') {
                         const controls = Array.from(dialog.current?.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled])') ?? []);

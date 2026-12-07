@@ -53,10 +53,12 @@ type CompanyInfo = {
 
 export default function SettingsPageClient({
     userProfile,
-    companyInfo
+    companyInfo,
+    settingsPilot = false
 }: {
     userProfile: UserProfile;
     companyInfo: CompanyInfo;
+    settingsPilot?: boolean;
 }) {
     const router = useRouter();
     const [isMounted, setIsMounted] = useState(false);
@@ -676,7 +678,7 @@ export default function SettingsPageClient({
                 </CardHeader>
                 <CardContent>
                     <div className="space-y-4">
-                        <div className="flex items-center justify-between mb-2">
+                        <div className={settingsPilot ? "mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between" : "mb-2 flex items-center justify-between"}>
                             <h3 className="text-sm font-semibold text-slate-900">Колонки для експорту (перетягуйте для зміни порядку):</h3>
                             <div className="flex gap-2">
                                 <Button
@@ -1124,7 +1126,7 @@ export default function SettingsPageClient({
                         {/* View mode */}
                         <div className="space-y-2">
                             <Label>Режим відображення за замовчуванням</Label>
-                            <div className="grid grid-cols-3 gap-3">
+                            <div className={settingsPilot ? "grid grid-cols-2 gap-3 sm:grid-cols-3" : "grid grid-cols-3 gap-3"}>
                                 <button
                                     type="button"
                                     onClick={() => {
@@ -1199,7 +1201,7 @@ export default function SettingsPageClient({
                         {/* Theme */}
                         <div className="space-y-2 border-t border-slate-200 dark:border-slate-700 pt-4">
                             <Label>Тема оформлення</Label>
-                            <div className="grid grid-cols-3 gap-3">
+                            <div className={settingsPilot ? "grid grid-cols-2 gap-3 sm:grid-cols-3" : "grid grid-cols-3 gap-3"}>
                                 <button
                                     type="button"
                                     onClick={() => {

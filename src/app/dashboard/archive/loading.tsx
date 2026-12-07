@@ -5,11 +5,11 @@ export default function ArchiveLoading() {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                     <div className="h-8 w-64 bg-slate-200 rounded animate-pulse mb-2"></div>
-                    <div className="h-4 w-96 bg-slate-200 rounded animate-pulse"></div>
+                    <div className="h-4 w-full max-w-96 bg-slate-200 rounded animate-pulse"></div>
                 </div>
                 <div className="flex items-center gap-2">
-                    <div className="h-10 w-32 bg-slate-200 rounded animate-pulse"></div>
-                    <div className="h-10 w-36 bg-slate-200 rounded animate-pulse"></div>
+                    <div className="h-10 w-32 min-w-0 bg-slate-200 rounded animate-pulse"></div>
+                    <div className="h-10 w-36 min-w-0 bg-slate-200 rounded animate-pulse"></div>
                 </div>
             </div>
 

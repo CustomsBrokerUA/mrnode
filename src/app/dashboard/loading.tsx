@@ -5,7 +5,7 @@ export default function DashboardLoading() {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                     <div className="h-8 w-64 bg-slate-200 rounded animate-pulse mb-2"></div>
-                    <div className="h-4 w-96 bg-slate-200 rounded animate-pulse"></div>
+                    <div className="h-4 w-full max-w-96 bg-slate-200 rounded animate-pulse"></div>
                 </div>
             </div>
 

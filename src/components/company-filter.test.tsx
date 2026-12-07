@@ -1,0 +1,50 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import CompanyFilter from './company-filter';
+
+vi.mock('@/actions/companies', () => ({
+    getUserCompanies: async () => ({
+        success: true,
+        companies: [
+            { id: 'a', name: 'Довга назва активної компанії', edrpou: '00001111' },
+            { id: 'b', name: 'Друга компанія', edrpou: '00002222' },
+        ],
+    }),
+}));
+beforeEach(() => {
+    localStorage.clear();
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+it('opens a viewport dialog and keeps multi-company selection and shortcuts', async () => {
+    const change = vi.fn();
+    render(<main><CompanyFilter activeCompanyId="a" onFilterChange={change} enableMobileSheet /></main>);
+    const trigger = await screen.findByRole('button', { name: /Фільтр компаній:/ });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dlg = within(screen.getByRole('dialog', { name: 'Фільтр компаній' }));
+    expect(dlg.getByRole('button', { name: /Довга назва/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('main')).toHaveStyle({ overflow: 'hidden' });
+    fireEvent.click(dlg.getByRole('button', { name: /Друга компанія/ }));
+    expect(change).toHaveBeenLastCalledWith(['a', 'b']);
+    fireEvent.click(dlg.getByRole('button', { name: 'Тільки активна' }));
+    expect(change).toHaveBeenLastCalledWith(['a']);
+    fireEvent.click(dlg.getByRole('button', { name: 'Всі' }));
+    expect(change).toHaveBeenLastCalledWith(['a', 'b']);
+    fireEvent.click(dlg.getByRole('button', { name: 'Готово' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('main').style.overflow).toBe('');
+    expect(trigger).toHaveFocus();
+});
+
+it('does not emit an unavailable company from saved selections', async () => {
+    localStorage.setItem('companyFilter', JSON.stringify({ mode: 'selected', selectedCompanyIds: ['stale-id', 'b'] }));
+    const change = vi.fn();
+    render(<CompanyFilter activeCompanyId="a" onFilterChange={change} enableMobileSheet />);
+    await screen.findByRole('button', { name: /Вибрано: 1/ });
+    expect(change.mock.calls.flat(2)).not.toContain('stale-id');
+    expect(change).toHaveBeenLastCalledWith(['b']);
+});

@@ -18,7 +18,7 @@ import ArchiveStatistics from './components/archive-statistics';
 import { TabControl } from './components/archive-header';
 import { QuickPreviewModal, DeletePeriodModal, StatisticsSettingsModal } from './components/archive-modals';
 import { FiltersPanel } from './components/archive-filters';
-import MobileFilters from './components/archive-filters/mobile-filters';
+import InteractiveFilters from './components/archive-filters/mobile-filters';
 import { TableView, CardsView, CompactView } from './components/archive-views';
 import {
     useArchiveData,
@@ -1157,6 +1157,7 @@ export default function ArchivePageClient({
                 </div>
                 <div className="flex items-center gap-2">
                     <CompanyFilter
+                        enableMobileSheet={archiveFormPilot}
                         onFilterChange={(companyIds) => {
                             const key = companyIds.filter(Boolean).join(',');
                             const nextScope = key || activeCompanyId;
@@ -1193,6 +1194,32 @@ export default function ArchivePageClient({
                     </div>
                 </div>
             </div>
+
+            {archiveFormPilot && (
+                <details className="rounded-lg border border-slate-200 bg-white sm:hidden">
+                    <summary className="cursor-pointer px-3 py-3 text-sm font-medium">Дії архіву</summary>
+                    <div className="grid gap-2 px-3 pb-3">
+                        <Button type="button" variant="outline" className="min-h-11 justify-start gap-2 whitespace-normal"
+                            onClick={handleExtendedExport} disabled={isExtendedExporting}>
+                            <FileSpreadsheet className="size-4 shrink-0" /> Експорт в Excel
+                        </Button>
+                        <Button type="button" variant="outline" className="min-h-11 justify-start gap-2 whitespace-normal"
+                            onClick={() => setGroupByDate(previous => !previous)} aria-pressed={groupByDate}>
+                            <Calendar className="size-4 shrink-0" /> Групувати по датах
+                        </Button>
+                        <Button type="button" variant="outline" className="min-h-11 justify-start gap-2 whitespace-normal text-red-700"
+                            onClick={() => setShowDeletePeriodModal(true)}>
+                            <Trash2 className="size-4 shrink-0" /> Видалити за період
+                        </Button>
+                    </div>
+                </details>
+            )}
+            {archiveFormPilot && selectedIds.size > 0 && (
+                <Button type="button" variant="outline" className="min-h-11 gap-2 text-red-700 sm:hidden"
+                    onClick={() => handleDeleteSelected(selectedIds, clearSelection)} disabled={isDeleting}>
+                    <Trash2 className="size-4" /> Видалити вибрані ({selectedIds.size})
+                </Button>
+            )}
 
             {!pilotLayout && activeTab === 'list61' && statsContent}
 
@@ -1342,7 +1369,7 @@ export default function ArchivePageClient({
                 </div>
 
                 {showFilters && mobileFilterPilot && (
-                    <MobileFilters
+                    <InteractiveFilters
                         values={mobileFilterValues}
                         companyIds={sanitizedSelectedCompanyIds.length > 0 ? sanitizedSelectedCompanyIds : undefined}
                         onChange={(field, value) => {
@@ -1475,8 +1502,23 @@ export default function ArchivePageClient({
                     </div>
                 )}
 
-                {/* Filters Panel - Only show for list61 */}
-                {activeTab === 'list61' && showFilters && !isMobile && (
+                {showFilters && !isMobile && pilotLayout && (
+                    <InteractiveFilters
+                        values={mobileFilterValues}
+                        companyIds={sanitizedSelectedCompanyIds.length > 0 ? sanitizedSelectedCompanyIds : undefined}
+                        desktopCurrency={{
+                            value: filterCurrency,
+                            onChange: value => { setFilterCurrency(value); setCurrentPage(1); },
+                        }}
+                        onChange={(field, value) => {
+                            mobileFilterSetters[field](value);
+                            setCurrentPage(1);
+                        }}
+                        onClear={resetArchiveFilters}
+                    />
+                )}
+                {/* Preserve the existing panel outside the pilot. */}
+                {activeTab === 'list61' && showFilters && !isMobile && !pilotLayout && (
                     <FiltersPanel
                         filterDateFrom={filterDateFrom}
                         filterDateTo={filterDateTo}
@@ -1655,7 +1697,21 @@ export default function ArchivePageClient({
                         </span>
                     </div>
 
-                    <div className="flex items-center gap-1">
+                    {archiveFormPilot && isMobile ? (
+                        <nav aria-label="Сторінки архіву" className="flex w-full items-center justify-center gap-2">
+                            <Button type="button" variant="outline" className="h-11 w-11 shrink-0 p-0" aria-label="Попередня сторінка"
+                                disabled={currentPage <= 1}
+                                onClick={() => setCurrentPage(page => Math.max(1, page - 1))}>
+                                <ChevronLeft aria-hidden="true" className="size-5" />
+                            </Button>
+                            <span className="min-w-0 px-1 text-center text-sm text-slate-700">Сторінка {currentPage} із {totalPages}</span>
+                            <Button type="button" variant="outline" className="h-11 w-11 shrink-0 p-0" aria-label="Наступна сторінка"
+                                disabled={currentPage >= totalPages}
+                                onClick={() => setCurrentPage(page => Math.min(totalPages, page + 1))}>
+                                <ChevronRight aria-hidden="true" className="size-5" />
+                            </Button>
+                        </nav>
+                    ) : <div className="flex items-center gap-1">
                         <Button
                             variant="outline"
                             size="sm"
@@ -1707,7 +1763,7 @@ export default function ArchivePageClient({
                             Наступна
                             <ChevronRight className="w-4 h-4" />
                         </Button>
-                    </div>
+                    </div>}
                 </div>
             )}
 

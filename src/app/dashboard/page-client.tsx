@@ -35,10 +35,12 @@ import { getDashboardAnalytics } from "@/actions/analytics";
 
 export default function DashboardPageClient({
     analytics: initialAnalytics,
-    activeCompanyId = ''
+    activeCompanyId = '',
+    companyFilterPilot = false
 }: {
     analytics: Analytics,
-    activeCompanyId?: string
+    activeCompanyId?: string;
+    companyFilterPilot?: boolean;
 }) {
     const [analytics, setAnalytics] = useState<Analytics>(initialAnalytics);
     const [isRefreshing, setIsRefreshing] = useState(false);
@@ -216,7 +218,7 @@ export default function DashboardPageClient({
 
                 <div className="flex flex-col sm:flex-row items-center gap-3">
                     {/* Date Range Selector */}
-                    <div className="flex bg-white dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
+                    <div className={`flex bg-white dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm ${companyFilterPilot ? "min-w-0 max-w-full flex-wrap justify-center" : ""}`}>
                         {[
                             { id: '7d', label: '7 днів' },
                             { id: '30d', label: '30 днів' },
@@ -238,6 +240,7 @@ export default function DashboardPageClient({
                     </div>
 
                     <CompanyFilter
+                        enableMobileSheet={companyFilterPilot}
                         onFilterChange={handleFilterChange}
                         activeCompanyId={activeCompanyId}
                     />

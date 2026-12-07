@@ -636,6 +636,7 @@ export default function CompaniesPageClient({ pilotCompanyId }: { pilotCompanyId
 
       {selectedCompanyId && selectedCompanyRole && (
         <CompanyMembersModal
+          mobilePilot={mobilePilot && selectedCompanyId === pilotCompanyId}
           isOpen={membersModalOpen}
           onClose={() => setMembersModalOpen(false)}
           companyId={selectedCompanyId}

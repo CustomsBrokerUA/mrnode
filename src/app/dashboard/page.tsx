@@ -4,6 +4,7 @@ import { auth } from "@/auth";
 import DashboardPageClient from "./page-client";
 import DashboardLoading from "./loading";
 import { db } from "@/lib/db";
+import { getArchiveFormPilotContext } from "@/lib/archive-form-pilot-access";
 
 export const dynamic = 'force-dynamic';
 
@@ -30,8 +31,8 @@ async function DashboardContent() {
         }
     }
 
-    const analytics = await getDashboardAnalytics();
-    return <DashboardPageClient analytics={analytics} activeCompanyId={activeCompanyId} />;
+    const [analytics, pilot] = await Promise.all([getDashboardAnalytics(), getArchiveFormPilotContext()]);
+    return <DashboardPageClient analytics={analytics} activeCompanyId={activeCompanyId} companyFilterPilot={pilot?.companyId === activeCompanyId} />;
 }
 
 export default async function DashboardPage() {
