@@ -6,6 +6,7 @@ import { ArrowLeft, ArrowUpRight, ChevronLeft, ChevronRight, FileText, AlignLeft
 import Link from 'next/link';
 import { Button } from '@/components/ui';
 import { FORM_FIELDS } from './form-fields';
+import { lockDialogBackground } from '@/lib/dialog-scroll-lock';
 import styles from './pilot-declaration.module.css';
 
 type BoxValue = string | number | readonly (string | number)[] | null;
@@ -72,24 +73,19 @@ export function DeclarationPaper({ boxes, controls }: { boxes: PilotDeclarationB
     const dialogHeading = useRef<HTMLHeadingElement>(null);
     const selector = useRef<HTMLSelectElement>(null);
     const fullDescription = useRef<HTMLDialogElement>(null);
-    const previousBodyOverflow = useRef<string | null>(null);
+    const releaseDescriptionLock = useRef<(() => void) | null>(null);
     const showItemPicker = !!controls && controls.items.length > 1;
     const metric = controls?.usdPerKg != null ? usdFormat.format(controls.usdPerKg) : '—';
     const unlockDescription = () => {
-        if (previousBodyOverflow.current !== null) {
-            document.body.style.overflow = previousBodyOverflow.current;
-            previousBodyOverflow.current = null;
-        }
+        releaseDescriptionLock.current?.();
+        releaseDescriptionLock.current = null;
     };
-    useEffect(() => () => {
-        if (previousBodyOverflow.current !== null) document.body.style.overflow = previousBodyOverflow.current;
-    }, []);
+    useEffect(() => () => releaseDescriptionLock.current?.(), []);
     const openDescription = () => {
         const dialog = fullDescription.current;
         if (!dialog || dialog.open) return;
-        previousBodyOverflow.current = document.body.style.overflow;
-        document.body.style.overflow = 'hidden';
         dialog.showModal();
+        releaseDescriptionLock.current = lockDialogBackground();
     };
 
     function select(key: string, trigger: HTMLElement | SVGElement) {
@@ -211,6 +207,19 @@ export function DeclarationPaper({ boxes, controls }: { boxes: PilotDeclarationB
                 <button type="button" aria-label="Наступний товар" disabled={controls.activeItem >= controls.items.length - 1} onClick={() => controls.selectItem(controls.activeItem + 1)}><ChevronRight aria-hidden="true" /></button>
             </div>}
             </div>
+            {controls && controls.items.length > 0 && <div className={styles.mobileActions} aria-label="Швидкі дії з товаром">
+                {showItemPicker && <div className={styles.mobilePicker}>
+                    <button type="button" aria-label="Попередній товар (панель)" disabled={controls.activeItem === 0} onClick={() => controls.selectItem(controls.activeItem - 1)}><ChevronLeft aria-hidden="true" /></button>
+                    <select aria-label="Товар у швидкій панелі" value={controls.activeItem} onChange={e => controls.selectItem(Number(e.target.value))}>
+                        {controls.items.map((item, i) => <option value={i} key={i}>Товар {item.number} · {i + 1} із {controls.items.length}</option>)}
+                    </select>
+                    <button type="button" aria-label="Наступний товар (панель)" disabled={controls.activeItem >= controls.items.length - 1} onClick={() => controls.selectItem(controls.activeItem + 1)}><ChevronRight aria-hidden="true" /></button>
+                </div>}
+                <div className={styles.mobileDocuments}>
+                    <button type="button" disabled={!controls.openInvoice} onClick={controls.openInvoice} title={controls.openInvoice ? undefined : 'Інвойсу для цього товару немає'}>Інвойс</button>
+                    <button type="button" aria-label="Повний опис (панель)" disabled={!controls.description} onClick={openDescription}>Повний опис</button>
+                </div>
+            </div>}
             {controls && <dialog ref={fullDescription} className={styles.descriptionDialog} aria-labelledby={`${id}-description`} onClose={unlockDescription}>
                 <section>
                     <header>

@@ -47,6 +47,9 @@ import DeclarationComments from "@/components/declaration-comments";
 import { createArchiveFormProjection } from "@/lib/archive-form-boxes";
 import { getCustomsValueUsdPerKg } from "@/lib/customs-value-usd-kg";
 import { DeclarationPaper } from "../components/pilot-declaration";
+import { hasArchiveReturnOrigin } from "../archive-return-state";
+import { MobileInvoice } from "./mobile-invoice";
+import { lockDialogBackground } from "@/lib/dialog-scroll-lock";
 
 
 type Declaration = {
@@ -58,8 +61,23 @@ type Declaration = {
     date: Date;
 };
 
+const narrowMobile = '(max-width: 767px)';
+function subscribeNarrow(callback: () => void) {
+    if (typeof window.matchMedia !== 'function') return () => {};
+    const query = window.matchMedia(narrowMobile);
+    query.addEventListener('change', callback);
+    return () => query.removeEventListener('change', callback);
+}
+const isNarrow = () => typeof window.matchMedia === 'function' && window.matchMedia(narrowMobile).matches;
+const serverWide = () => false;
+
 export default function DeclarationDetailsClient({ declaration, formPilot = false }: { declaration: Declaration; formPilot?: boolean }) {
     const router = useRouter();
+    const returnToArchive = () => {
+        if (!formPilot || hasArchiveReturnOrigin(window)) router.back();
+        else router.push("/dashboard/archive");
+    };
+    const isMobilePilot = React.useSyncExternalStore(subscribeNarrow, isNarrow, serverWide) && formPilot;
     const [activeTab, setActiveTab] = React.useState<'form' | 'structured' | 'json' | 'raw' | 'protocol'>(formPilot ? 'form' : 'structured');
     const [classicPage, setClassicPage] = React.useState<'md2' | 'md3' | 'back'>('md2');
     const [selectedGoods, setSelectedGoods] = React.useState<MappedGoods | null>(null);
@@ -138,17 +156,16 @@ export default function DeclarationDetailsClient({ declaration, formPilot = fals
         return () => { cancelled = true; };
     }, [usdRateDateRaw, formPilot]);
 
-    // Handle body scroll locking
+    // The native mobile invoice owns its lock. Existing dialogs also lock the
+    // dashboard scroll surface in the mobile pilot instead of the body alone.
     React.useEffect(() => {
-        if (selectedGoods || showGoodsTable || showGraphCModal || showTotalPaymentsModal || showGoodSpecificationModal) {
-            document.body.style.overflow = 'hidden';
-        } else {
-            document.body.style.overflow = 'unset';
-        }
-        return () => {
-            document.body.style.overflow = 'unset';
-        };
-    }, [selectedGoods, showGoodsTable, showGraphCModal, showTotalPaymentsModal, showGoodSpecificationModal]);
+        if (!(selectedGoods || showGoodsTable || showGraphCModal || showTotalPaymentsModal ||
+            (showGoodSpecificationModal && !isMobilePilot))) return;
+        if (isMobilePilot) return lockDialogBackground();
+        const original = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        return () => { document.body.style.overflow = original; };
+    }, [selectedGoods, showGoodsTable, showGraphCModal, showTotalPaymentsModal, showGoodSpecificationModal, isMobilePilot]);
 
     // Reset prevDocIndex when switching goods
     React.useEffect(() => {
@@ -176,7 +193,7 @@ export default function DeclarationDetailsClient({ declaration, formPilot = fals
                     <h3 className="text-lg font-medium">Дані відсутні або завантажуються</h3>
                     <p className="text-slate-500">{formPilot ? "Повні дані ще не отримано." : "Виконайте синхронізацію"}</p>
                 </div>
-                <Button variant="outline" onClick={() => router.back()}>Назад</Button>
+                <Button variant="outline" onClick={returnToArchive}>Назад</Button>
             </div>
         );
     }
@@ -184,6 +201,10 @@ export default function DeclarationDetailsClient({ declaration, formPilot = fals
     const { header, goods, taxes, generalPayments, protocol, documents, banks, clients, paymentDocs, invoiceCosts, dccCosts, licenses, backContent, obligations, transports } = mappedData;
     const formBoxes = formPilot ? projectForm?.(goods.length ? currentGoodIndex : undefined) : null;
     const currentFormGood = goods[currentGoodIndex];
+    const closeInvoice = () => {
+        setShowGoodSpecificationModal(false);
+        setExpandedSpecIndex(null);
+    };
     const pilotUsdPerKg = getCustomsValueUsdPerKg(currentFormGood?.customsValue, usdRate, currentFormGood?.netWeight);
 
 
@@ -291,11 +312,11 @@ export default function DeclarationDetailsClient({ declaration, formPilot = fals
     };
 
     return (
-        <div className="min-w-0 space-y-6 max-w-5xl mx-auto pb-20 relative">
+        <div className={cn("min-w-0 space-y-6 max-w-5xl mx-auto pb-20 relative", isMobilePilot && activeTab === 'form' && "pb-36")}>
             {/* Header / Actions */}
             <div className={cn("bg-white p-4 rounded-lg border border-slate-200 z-10 shadow-sm", formPilot ? "flex flex-wrap items-center gap-x-4 gap-y-3 md:sticky md:top-0" : "flex items-center justify-between sticky top-0")}>
                 <div className="flex min-w-0 items-center gap-4">
-                    <Button variant="ghost" size="sm" aria-label="До архіву" onClick={() => router.back()} className="border border-slate-200 h-9 w-9 shrink-0 p-0">
+                    <Button variant="ghost" size="sm" aria-label="До архіву" onClick={returnToArchive} className="border border-slate-200 h-9 w-9 shrink-0 p-0">
                         <ArrowLeft className="w-4 h-4" />
                     </Button>
                     <div>
@@ -2417,7 +2438,10 @@ export default function DeclarationDetailsClient({ declaration, formPilot = fals
             )}
 
             {/* Good Specification Modal */}
-            {showGoodSpecificationModal && goods[currentGoodIndex] && (
+            {showGoodSpecificationModal && currentFormGood && isMobilePilot &&
+                <MobileInvoice number={currentFormGood.index || currentGoodIndex + 1}
+                    positions={currentFormGood.invoiceSpecification ?? []} onClose={closeInvoice} />}
+            {showGoodSpecificationModal && currentFormGood && !isMobilePilot && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 md:p-10 animate-in fade-in duration-200">
                     <div className="absolute inset-0 bg-slate-950/40 backdrop-blur-sm" onClick={() => {
                         setShowGoodSpecificationModal(false);

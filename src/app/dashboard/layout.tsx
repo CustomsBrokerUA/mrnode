@@ -1,5 +1,6 @@
 import { getUserProfile } from "@/actions/user";
 import DashboardLayoutClient from "./layout-client";
+import { getArchiveFormPilotContext } from "@/lib/archive-form-pilot-access";
 import { SyncStatusProvider } from "@/contexts/sync-status-context";
 
 let lastExchangeRatesSyncDayKey: string | null = null;
@@ -9,7 +10,13 @@ export default async function DashboardLayout({
 }: {
     children: React.ReactNode;
 }) {
-    const userProfile = await getUserProfile();
+    const [userProfile, mobilePilot] = await Promise.all([
+        getUserProfile(),
+        getArchiveFormPilotContext(),
+    ]);
+    const mobilePilotCompanyId = mobilePilot?.companyId === userProfile?.activeCompanyId
+        ? mobilePilot?.companyId
+        : undefined;
 
     if (userProfile) {
         const now = new Date();
@@ -29,7 +36,7 @@ export default async function DashboardLayout({
 
     return (
         <SyncStatusProvider>
-            <DashboardLayoutClient userProfile={userProfile}>{children}</DashboardLayoutClient>
+            <DashboardLayoutClient userProfile={userProfile} mobilePilotCompanyId={mobilePilotCompanyId}>{children}</DashboardLayoutClient>
         </SyncStatusProvider>
     );
 }

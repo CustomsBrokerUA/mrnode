@@ -132,3 +132,21 @@
     .descriptionSpace { width: 220px; height: 34px; }
 }
 @container paper (max-width: 360px) { .descriptionSpace { width: 290px; height: 53px; } }
+
+.mobileActions { display: none; }
+@media (max-width: 767px) {
+    .mobileActions { position: fixed; z-index: 20; inset: auto 0 0; display: grid; gap: 5px; padding: 7px 8px max(7px, env(safe-area-inset-bottom)); color: #153755; background: #f7fbff; border: 1px solid #c8daeb; border-radius: 10px 10px 0 0; box-shadow: 0 -4px 14px #123c6024; }
+    .mobilePicker, .mobileDocuments { display: grid; gap: 5px; min-width: 0; }
+    .mobilePicker { grid-template-columns: 44px minmax(0, 1fr) 44px; }
+    .mobileDocuments { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .mobileActions :is(button,select) { min-height: 44px; min-width: 0; padding: 0 .4rem; color: #154f94; background: white; border: 1px solid #bbcee1; border-radius: 7px; font-weight: 650; font-size: .88rem; }
+    .mobileActions select { font-size: 1rem; }
+    .mobileActions button:disabled { opacity: .48; cursor: default; }
+    .mobilePicker button { display: grid; place-items: center; }
+    .mobilePicker svg { width: 20px; height: 20px; }
+    .descriptionDialog { position: fixed; inset: auto 0 0; margin: 0 auto; width: 100%; max-width: 100%; max-height: 92dvh; border-radius: 16px 16px 0 0; }
+    .descriptionDialog header button { min-width: 44px; min-height: 44px; }
+    .descriptionBody { overscroll-behavior: contain; padding-bottom: max(1rem, env(safe-area-inset-bottom)); min-height: 0; }
+    :global(.dark) .mobileActions, :global(.dark) .descriptionDialog { background: #13263c; color: #e3efff; border-color: #405978; }
+    :global(.dark) .mobileActions :is(button,select) { background: #203953; color: #e3efff; border-color: #55728e; }
+}

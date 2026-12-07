@@ -25,6 +25,8 @@ import CompanySwitchingLoader from "@/components/company-switching-loader";
 import NotificationsPopover from "@/components/notifications-popover";
 import { syncFromLastSync, triggerAutoSyncOnLogin } from "@/actions/sync-incremental";
 import { getExchangeRatesForDate } from "@/actions/exchange-rates";
+import { MobileWorkspaceSheet } from "./mobile/workspace-sheet";
+import mobileStyles from "./mobile/workspace-mobile.module.css";
 
 const sidebarItems = [
     { icon: LayoutDashboard, label: "Дашборд", href: "/dashboard" },
@@ -36,6 +38,7 @@ const sidebarItems = [
 type UserProfile = {
     fullName: string | null;
     email: string;
+    activeCompanyId?: string | null;
     company: {
         name: string;
     } | null;
@@ -43,13 +46,24 @@ type UserProfile = {
 
 export default function DashboardLayoutClient({
     children,
-    userProfile
+    userProfile,
+    mobilePilotCompanyId,
 }: {
     children: React.ReactNode;
     userProfile: UserProfile;
+    mobilePilotCompanyId?: string;
 }) {
     const [isSidebarOpen, setIsSidebarOpen] = useState(true);
     const [isMobileNav, setIsMobileNav] = useState(false);
+    const [isPilotViewport, setIsPilotViewport] = useState(false);
+    const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+    const [resolvedCompany, setResolvedCompany] = useState<{ serverCompanyId: string | null; companyId: string | null } | null>(null);
+    const serverCompanyId = userProfile?.activeCompanyId ?? null;
+    const selectedCompanyId = resolvedCompany?.serverCompanyId === serverCompanyId ? resolvedCompany.companyId : serverCompanyId;
+    const pilotMobile = isPilotViewport && !!mobilePilotCompanyId && mobilePilotCompanyId === selectedCompanyId;
+    const observeCompany = useCallback((companyId: string | null) => {
+        setResolvedCompany({ serverCompanyId, companyId });
+    }, [serverCompanyId]);
     const [isExchangeRatesModalOpen, setIsExchangeRatesModalOpen] = useState(false);
     const [isSyncButtonLoading, setIsSyncButtonLoading] = useState(false);
     const [usdRateToday, setUsdRateToday] = useState<number | null>(null);
@@ -104,6 +118,19 @@ export default function DashboardLayoutClient({
         mq.addEventListener('change', update);
         return () => mq.removeEventListener('change', update);
     }, []);
+
+    useEffect(() => {
+        if (!mobilePilotCompanyId) return;
+        const mq = window.matchMedia('(max-width: 767px)');
+        const update = () => setIsPilotViewport(mq.matches);
+        update();
+        mq.addEventListener('change', update);
+        return () => mq.removeEventListener('change', update);
+    }, [mobilePilotCompanyId]);
+
+    useEffect(() => {
+        if (!pilotMobile) setMobileMenuOpen(false);
+    }, [pilotMobile]);
 
     useEffect(() => {
         if (isIdleLoggingOut) return;
@@ -237,9 +264,10 @@ export default function DashboardLayoutClient({
     };
 
     return (
-        <div className="h-screen overflow-hidden bg-slate-50 dark:bg-slate-950 flex" data-theme-test="container">
+        <div className={`${pilotMobile ? 'h-dvh' : 'h-screen'} overflow-hidden bg-slate-50 dark:bg-slate-950 flex`}
+            data-theme-test="container" data-mobile-workspace-pilot={pilotMobile || undefined}>
             {/* Mobile Overlay */}
-            {isMobileNav && isSidebarOpen && (
+            {!pilotMobile && isMobileNav && isSidebarOpen && (
                 <div
                     className="fixed inset-0 bg-black/20 z-40 lg:hidden"
                     onClick={() => setIsSidebarOpen(false)}
@@ -247,7 +275,7 @@ export default function DashboardLayoutClient({
             )}
 
             {/* Sidebar */}
-            <aside
+            {!pilotMobile && <aside
                 className={`fixed inset-y-0 left-0 z-50 w-64 bg-white dark:bg-slate-900 text-slate-800 dark:text-white border-r border-slate-200 dark:border-slate-800 transition-transform duration-300 ease-in-out ${isMobileNav
                     ? (isSidebarOpen ? 'translate-x-0' : '-translate-x-full')
                     : (!isSidebarOpen ? '-translate-x-full lg:translate-x-0 lg:w-20' : 'translate-x-0')
@@ -352,14 +380,14 @@ export default function DashboardLayoutClient({
                         )}
                     </div>
                 </div>
-            </aside>
+            </aside>}
 
             {/* Main Content Area */}
             <div
                 className={`flex-1 flex flex-col min-w-0 overflow-hidden ml-0 ${isSidebarOpen ? 'lg:ml-64' : 'lg:ml-20'}`}
             >
                 {/* Global Sync Progress Bar */}
-                <GlobalSyncProgress />
+                {!pilotMobile && <GlobalSyncProgress />}
                 {userProfile && userProfile.email !== 'test@gmail.com' && (
                     <BackgroundSyncIndicator
                         key={userProfile.email}
@@ -385,7 +413,41 @@ export default function DashboardLayoutClient({
                 )}
 
                 {/* Top Header */}
-                <header className="sticky top-0 z-30 h-16 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between px-4 lg:px-8 shadow-sm">
+                {pilotMobile ? <header className={mobileStyles.header} aria-label="Панель кабінету">
+                    <div className={mobileStyles.brand}><span className={mobileStyles.logo} aria-hidden="true">M</span> MRNode</div>
+                    <div className={mobileStyles.actions}>
+                        <button type="button" aria-label="Меню кабінету" aria-haspopup="dialog" aria-expanded={mobileMenuOpen}
+                            className={mobileStyles.control} onClick={() => setMobileMenuOpen(true)}>
+                            <Menu size={22} aria-hidden="true" />
+                        </button>
+                        <CompanySelector mobileSheet onActiveCompanyResolved={observeCompany} />
+                        <NotificationsPopover mobileSheet />
+                    </div>
+                    <MobileWorkspaceSheet open={mobileMenuOpen} onClose={() => setMobileMenuOpen(false)} title="Меню кабінету"
+                        footer={<button type="button" className={mobileStyles.sheetRow} onClick={() => { setMobileMenuOpen(false); void handleLogout(); }}>
+                            <LogOut size={18} aria-hidden="true" /> Вийти
+                        </button>}>
+                        <nav aria-label="Розділи кабінету">
+                            <ul className="space-y-2">
+                                {effectiveSidebarItems.map(item => <li key={item.href}>
+                                    <Link href={item.href} className={mobileStyles.sheetRow}
+                                        aria-current={pathname === item.href || pathname.startsWith(item.href + '/') && item.href !== '/dashboard' ? 'page' : undefined}
+                                        onClick={() => setMobileMenuOpen(false)}>
+                                        <item.icon size={19} aria-hidden="true" />
+                                        {item.href === '/dashboard/sync' ? 'Стан синхронізації' : item.label}
+                                    </Link>
+                                </li>)}
+                                <li><Link href="/dashboard/companies" className={mobileStyles.sheetRow}
+                                    aria-current={pathname.startsWith('/dashboard/companies') ? 'page' : undefined}
+                                    onClick={() => setMobileMenuOpen(false)}>Мої компанії</Link></li>
+                                <li><button type="button" className={mobileStyles.sheetRow}
+                                    onClick={() => { setMobileMenuOpen(false); setIsExchangeRatesModalOpen(true); }}>
+                                    <TrendingUp size={19} aria-hidden="true" /> Курси валют
+                                </button></li>
+                            </ul>
+                        </nav>
+                    </MobileWorkspaceSheet>
+                </header> : <header className="sticky top-0 z-30 h-16 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between px-4 lg:px-8 shadow-sm">
                     <div className="flex items-center gap-4">
                         <button
                             onClick={() => setIsSidebarOpen(!isSidebarOpen)}
@@ -399,7 +461,7 @@ export default function DashboardLayoutClient({
                     </div>
 
                     <div className="flex items-center gap-2">
-                        <CompanySelector />
+                        <CompanySelector onActiveCompanyResolved={mobilePilotCompanyId ? observeCompany : undefined} />
                         <button
                             onClick={() => setIsExchangeRatesModalOpen(true)}
                             className="px-3 py-2 text-slate-700 dark:text-slate-200 hover:text-brand-blue dark:hover:text-brand-teal hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"
@@ -431,10 +493,10 @@ export default function DashboardLayoutClient({
                         </button>
                         <NotificationsPopover />
                     </div>
-                </header>
+                </header>}
 
                 {/* Scrollable Page Content */}
-                <main className="flex-1 overflow-auto bg-slate-50 dark:bg-slate-950 p-4 lg:p-8">
+                <main className={`flex-1 overflow-auto bg-slate-50 dark:bg-slate-950 lg:p-8 ${pilotMobile ? 'min-h-0 min-w-0 p-3' : 'p-4'}`}>
                     {isCompanySwitching ? (
                         <div className="max-w-7xl mx-auto space-y-6">
                             <CompanySwitchingLoader />

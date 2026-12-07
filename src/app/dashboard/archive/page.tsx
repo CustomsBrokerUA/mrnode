@@ -8,13 +8,13 @@ import ArchiveLoading from "./loading";
 export const dynamic = 'force-dynamic';
 
 async function ArchiveContent() {
-    const pilot = await getArchiveFormPilotContext();
+    const [pilot, session] = await Promise.all([getArchiveFormPilotContext(), auth()]);
     if (pilot) {
         const firstPage = await getDeclarationsPaginated(1, 20, {}, null, 'desc', 'list61', [pilot.companyId]);
-        return <ArchivePageClient key={pilot.companyId} declarations={firstPage.declarations}
-            activeCompanyId={pilot.companyId} archiveFormPilot total={firstPage.total} totalPages={firstPage.totalPages} />;
+        const userId = session?.user?.id || '';
+        return <ArchivePageClient key={`${userId}:${pilot.companyId}`} declarations={firstPage.declarations}
+            activeCompanyId={pilot.companyId} archiveReturnUserId={userId} archiveFormPilot total={firstPage.total} totalPages={firstPage.totalPages} />;
     }
-    const session = await auth();
     const activeCompanyId = session?.user?.activeCompanyId || '';
     const declarations = await getDeclarations();
     return <ArchivePageClient key={activeCompanyId} declarations={declarations} activeCompanyId={activeCompanyId} />;

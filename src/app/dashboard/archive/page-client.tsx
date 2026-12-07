@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useState, useMemo, useRef, useEffect } from "react";
+import { isStoredCompanySelectionEligible, rememberArchiveReturn, takeArchiveReturn, type ArchiveReturnQuery, type ArchiveReturnState } from './archive-return-state';
 import ResponsivePilotView from './components/archive-views/responsive-pilot-view';
 import { Button, Input, cn } from "@/components/ui";
 import { Search, FileSpreadsheet, Eye, Trash2, Calendar, ChevronLeft, ChevronRight, ArrowUpDown, ArrowUp, ArrowDown, SlidersHorizontal, X, Download, RotateCcw, Table, LayoutGrid, List } from "lucide-react";
@@ -51,6 +52,7 @@ interface ArchivePageClientProps {
     statistics?: ArchiveStatistics | null;
     activeCompanyId?: string;
     archiveFormPilot?: boolean;
+    archiveReturnUserId?: string;
 }
 
 export default function ArchivePageClient({
@@ -58,6 +60,7 @@ export default function ArchivePageClient({
     total,
     totalPages: initialTotalPages,
     archiveFormPilot = false,
+    archiveReturnUserId = '',
     activeCompanyId = ''
 }: ArchivePageClientProps) {
     // Safety check: ensure declarations is always an array
@@ -118,6 +121,10 @@ export default function ArchivePageClient({
     const [filterDeclarationType, setFilterDeclarationType] = useState<string>('');
     const [showFilters, setShowFilters] = useState(false);
     const [selectedCompanyIds, setSelectedCompanyIds] = useState<string[]>([]);
+    const companySelectionRef = useRef(activeCompanyId);
+    const archiveRoot = useRef<HTMLDivElement>(null);
+    const pendingArchiveScroll = useRef<ArchiveReturnState | null>(null);
+    const [isRestoringArchive, setIsRestoringArchive] = useState(false);
 
     const searchPlaceholder = useMemo(() => {
         if (activeTab === 'list60') {
@@ -284,6 +291,67 @@ export default function ArchivePageClient({
         }
     }, [activeTab]);
 
+    // A normal link to Details snapshots the current archive history entry.
+    // On Back, requery the saved page before scrolling the dashboard's <main>.
+    useEffect(() => {
+        const restore = () => {
+            let selectionEligible = false;
+            try {
+                selectionEligible = pilotLayout &&
+                    isStoredCompanySelectionEligible(window.localStorage.getItem('companyFilter'), activeCompanyId);
+            } catch { /* no saved state in browsers that disallow preferences */ }
+            const scope = archiveFormPilot && archiveReturnUserId && activeCompanyId
+                ? { userId: archiveReturnUserId, companyId: activeCompanyId } : null;
+            const saved = takeArchiveReturn(window, scope, selectionEligible);
+            if (!saved) return;
+            pendingArchiveScroll.current = saved;
+            setIsRestoringArchive(true);
+            const { query: q } = saved;
+            setSearchTerm(q.search);
+            setFilterDateFrom(q.filters.dateFrom);
+            setFilterDateTo(q.filters.dateTo);
+            setFilterCustomsOffice(q.filters.customsOffice);
+            setFilterCurrency(q.filters.currency);
+            setFilterConsignor(q.filters.consignor);
+            setFilterConsignee(q.filters.consignee);
+            setFilterRepresentative(q.filters.representative);
+            setFilterCarrier(q.filters.carrier);
+            setFilterBank(q.filters.bank);
+            setFilterContractHolder(q.filters.contractHolder);
+            setFilterHSCode(q.filters.hsCode);
+            setFilterDeclarationType(q.filters.declarationType);
+            setCurrentPage(q.page);
+            setItemsPerPage(q.pageSize);
+            setSortColumn(q.sortColumn);
+            setSortDirection(q.sortDirection);
+            setViewMode(saved.viewMode);
+            setGroupByDate(saved.groupByDate);
+            setShowFilters(saved.showFilters);
+        };
+        restore();
+        window.addEventListener('popstate', restore);
+        return () => window.removeEventListener('popstate', restore);
+    }, [activeCompanyId, archiveFormPilot, archiveReturnUserId, pilotLayout]);
+
+    const readReturnQuery = (): ArchiveReturnQuery => ({
+        search: searchTerm,
+        filters: {
+            dateFrom: filterDateFrom, dateTo: filterDateTo, customsOffice: filterCustomsOffice,
+            currency: filterCurrency, consignor: filterConsignor, consignee: filterConsignee,
+            representative: filterRepresentative, carrier: filterCarrier, bank: filterBank,
+            contractHolder: filterContractHolder, hsCode: filterHSCode, declarationType: filterDeclarationType,
+        },
+        page: currentPage, pageSize: itemsPerPage, sortColumn, sortDirection,
+    });
+
+    const onOpenPilotDetails = (id: string) => {
+        if (!pilotLayout || !archiveReturnUserId || !activeCompanyId) return;
+        const top = archiveRoot.current?.closest('main')?.scrollTop ?? window.scrollY;
+        rememberArchiveReturn(window, { userId: archiveReturnUserId, companyId: activeCompanyId }, id, {
+            query: readReturnQuery(), viewMode, groupByDate, showFilters, top,
+        });
+    };
+
     // Loading state for tab switching
     const [isProcessing, setIsProcessing] = useState(false);
 
@@ -296,10 +364,13 @@ export default function ArchivePageClient({
         const emptyFilters = !searchTerm && !filterDateFrom && !filterDateTo && !filterCustomsOffice &&
             filterCurrency === 'all' && !filterConsignor && !filterConsignee && !filterRepresentative &&
             !filterCarrier && !filterBank && !filterContractHolder && !filterHSCode && !filterDeclarationType;
-        if (mayReuseSeed.current && pilotLayout && emptyFilters && backgroundSyncVersion === 0 &&
+        const requested = readReturnQuery();
+        if (mayReuseSeed.current && !pendingArchiveScroll.current && pilotLayout && emptyFilters && backgroundSyncVersion === 0 &&
             currentPage === 1 && itemsPerPage === 20 && sortColumn === null && sortDirection === 'desc') return;
         mayReuseSeed.current = false;
         let cancelled = false;
+        let firstFrame = 0;
+        let secondFrame = 0;
         const timer = setTimeout(() => {
             setIsListLoading(true);
             setArchiveLoadError(false);
@@ -335,6 +406,30 @@ export default function ArchivePageClient({
                         const total = Number((result as any)?.total);
                         const totalPages = Number((result as any)?.totalPages);
 
+                        const saved = pendingArchiveScroll.current;
+                        if (saved && pilotLayout && JSON.stringify(saved.query) === JSON.stringify(requested)) {
+                            const boundedPage = Number.isFinite(totalPages) && totalPages >= 0
+                                ? Math.min(requested.page, Math.max(totalPages, 1)) : requested.page;
+                            if (boundedPage !== requested.page) {
+                                pendingArchiveScroll.current = { ...saved, query: { ...saved.query, page: boundedPage } };
+                                setCurrentPage(boundedPage);
+                            } else {
+                                pendingArchiveScroll.current = null;
+                                setIsRestoringArchive(false);
+                                firstFrame = window.requestAnimationFrame(() => {
+                                    secondFrame = window.requestAnimationFrame(() => {
+                                        const main = archiveRoot.current?.closest('main');
+                                        if (main) main.scrollTo({ top: saved.top, behavior: 'instant' });
+                                        else window.scrollTo({ top: saved.top, behavior: 'instant' });
+                                    });
+                                });
+                            }
+                        } else if (saved) {
+                            // A new search/filter made the pending location obsolete.
+                            pendingArchiveScroll.current = null;
+                            setIsRestoringArchive(false);
+                        }
+
                         if (Array.isArray(decls)) {
                             setLoadedDeclarations(decls);
                         }
@@ -356,7 +451,11 @@ export default function ArchivePageClient({
                         }
                     }
                 } catch {
-                    if (!cancelled) setArchiveLoadError(true);
+                    if (!cancelled) {
+                        pendingArchiveScroll.current = null;
+                        setIsRestoringArchive(false);
+                        setArchiveLoadError(true);
+                    }
                 } finally {
                     if (!cancelled) {
                         setIsListLoading(false);
@@ -368,6 +467,8 @@ export default function ArchivePageClient({
         return () => {
             cancelled = true;
             clearTimeout(timer);
+            window.cancelAnimationFrame(firstFrame);
+            window.cancelAnimationFrame(secondFrame);
         };
     }, [
         pilotLayout,
@@ -938,7 +1039,7 @@ export default function ArchivePageClient({
     );
 
     return (
-        <div className="space-y-6 max-w-7xl mx-auto">
+        <div className="space-y-6 max-w-7xl mx-auto" ref={archiveRoot}>
             {isExtendedExporting && extendedExportProgress && (
                 <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 sm:p-6 md:p-10">
                     <div className="absolute inset-0 bg-slate-950/40 backdrop-blur-sm" />
@@ -1035,10 +1136,17 @@ export default function ArchivePageClient({
                 <div className="flex items-center gap-2">
                     <CompanyFilter
                         onFilterChange={(companyIds) => {
+                            const key = companyIds.filter(Boolean).join(',');
+                            const nextScope = key || activeCompanyId;
+                            if (companySelectionRef.current !== nextScope) {
+                                companySelectionRef.current = nextScope;
+                                pendingArchiveScroll.current = null;
+                                setIsRestoringArchive(false);
+                                setCurrentPage(1);
+                            }
                             setSelectedCompanyIds(previous =>
                                 previous.length === companyIds.length && previous.every((id, index) => id === companyIds[index])
                                     ? previous : companyIds);
-                            setCurrentPage(1);
                         }}
                         activeCompanyId={activeCompanyId}
                     />
@@ -1429,13 +1537,15 @@ export default function ArchivePageClient({
             </p>}
             {/* Main List View */}
             <div className="bg-white rounded-lg border border-slate-200">
-                {pilotLayout ? (
+                {pilotLayout && isRestoringArchive ? (
+                    <p role="status" className="p-4 text-sm text-slate-600 dark:text-slate-300">Відновлюємо сторінку архіву…</p>
+                ) : pilotLayout ? (
                     <ResponsivePilotView viewMode={viewMode} docs={paginatedDocs}
                         groups={groupByDate ? paginatedGroupedDocs : null}
                         selectedIds={selectedIds} selectAllRef={selectAllCheckboxRef}
                         allSelected={allSelected} selectAll={handleSelectAll} selectOne={handleSelectOne}
                         sortColumn={sortColumn} sortDirection={sortDirection} onSort={handleSort}
-                        onDelete={handleDeleteOne} isDeleting={isDeleting} />
+                        onDelete={handleDeleteOne} isDeleting={isDeleting} onOpenDetails={onOpenPilotDetails} />
                 ) : <>
                 {viewMode === 'table' && (
                     <TableView
@@ -1497,7 +1607,7 @@ export default function ArchivePageClient({
             </div>
 
             {/* Pagination */}
-            {totalItems > 0 && (
+            {totalItems > 0 && !isRestoringArchive && (
                 <div className="flex flex-col sm:flex-row items-center justify-between gap-4 bg-white rounded-lg border border-slate-200 p-4">
                     <div className="flex items-center gap-2">
                         <span className="text-sm text-slate-600">Показати:</span>

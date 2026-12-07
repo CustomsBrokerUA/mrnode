@@ -20,6 +20,7 @@ type Props = {
     sortDirection: SortDirection;
     onSort: (column: SortColumn) => void;
     onDelete: (id: string, number: string) => void;
+    onOpenDetails?: (id: string) => void;
     isDeleting: boolean;
 };
 
@@ -62,7 +63,7 @@ export default function ResponsivePilotView(props: Props) {
     );
     const actions = (doc: DeclarationWithRawData, md: string) => (
         <div className={styles.actions}>
-            <Link href={`/dashboard/archive/${encodeURIComponent(doc.id)}`} prefetch={false}>Деталі</Link>
+            <Link href={`/dashboard/archive/${encodeURIComponent(doc.id)}`} prefetch={false} onNavigate={() => props.onOpenDetails?.(doc.id)}>Деталі</Link>
             <button type="button" onClick={() => onDelete(doc.id, md)} disabled={isDeleting}
                 aria-label={`Видалити ${md}`} title="Видалити">
                 <Trash2 size={16} aria-hidden="true" />
@@ -109,7 +110,7 @@ export default function ResponsivePilotView(props: Props) {
                             return <tr key={doc.id}>
                                 <td>{selected(doc, row.md)}</td>
                                 <th scope="row">
-                                    <Link className={styles.md} href={`/dashboard/archive/${encodeURIComponent(doc.id)}`} prefetch={false}>{row.md}</Link>
+                                    <Link className={styles.md} href={`/dashboard/archive/${encodeURIComponent(doc.id)}`} prefetch={false} onNavigate={() => props.onOpenDetails?.(doc.id)}>{row.md}</Link>
                                     <div className={styles.narrow}>{labelled('Дата і тип', `${row.registered} · ${row.type}`)}</div>
                                 </th>
                                 <td className={styles.wide}>{row.registered}<br />{row.type}</td>
@@ -128,7 +129,7 @@ export default function ResponsivePilotView(props: Props) {
                             return <article key={doc.id} className={styles.card}>
                                 <div className={styles.cardHead}>
                                     {selected(doc, row.md)}
-                                    <Link className={styles.md} href={`/dashboard/archive/${encodeURIComponent(doc.id)}`} prefetch={false}>{row.md}</Link>
+                                    <Link className={styles.md} href={`/dashboard/archive/${encodeURIComponent(doc.id)}`} prefetch={false} onNavigate={() => props.onOpenDetails?.(doc.id)}>{row.md}</Link>
                                 </div>
                                 <div className={styles.metadata}>
                                     {labelled('Дата і тип', `${row.registered} · ${row.type}`)}
