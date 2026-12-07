@@ -37,6 +37,9 @@ function assess(probe) {
   return { observed, status: probe.mailbox === 'missing' ? 'not-delivered' : 'check-unavailable' };
 }
 
+/** @param {object} probe
+ * @param {{ observed?: number, status?: string, incident?: string | null }} prior
+ */
 export function decideInviteMailHealth(probe, prior = {}) {
   const result = assess(probe);
   if (result.observed <= (prior.observed ?? -1)) {
