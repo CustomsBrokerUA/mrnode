@@ -193,3 +193,7 @@
 .printPaperWrap .itemActions button { max-width: 100%; }
 .printPaperWrap .itemPicker button { width: clamp(12px, 2.7cqw, 26px); height: clamp(9px, 2.42cqw, 23px); }
 .printPaperWrap .itemSelect { min-width: 3.2cqw; font-size: clamp(6px, 1.3cqw, 11px); }
+/* The mobile dock already exposes the picker at a full-size touch target. */
+@media (max-width: 767px) {
+    .graphMobile .printPaperWrap .itemPicker { display: none; }
+}
