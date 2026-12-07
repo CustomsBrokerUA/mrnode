@@ -103,3 +103,32 @@
 .field[aria-pressed="true"] .fieldBorder { fill: #dbeafe; stroke: #1d4ed8; stroke-width: 2.5; }
 .taxGrid { font-size: 7px; fill: currentColor; }
 .taxGrid path { fill: none; stroke: #94a3b8; stroke-width: 1; }
+
+.paperWrap { position: relative; container: paper / inline-size; min-width: 0; }
+.itemPicker, .itemActions { position: absolute; z-index: 1; color: #154f94; }
+.itemPicker { inset: 39.3% 41.8% auto auto; display: flex; flex-wrap: nowrap; align-items: stretch; border: 1px solid #9ab4d0; border-radius: 5px; background: #f8fbff; font: 700 .75rem system-ui,sans-serif; }
+.itemPicker button, .itemActions button { display: grid; place-items: center; padding: 0; cursor: pointer; }
+.itemPicker button { width: 29px; height: 29px; border: 0; background: transparent; }
+.itemPicker button:hover, .itemActions button:hover { background: #dbeafe; }
+.itemPicker button:disabled, .itemActions button:disabled { opacity: .38; cursor: default; }
+.itemPicker svg, .itemActions svg { width: min(18px, 90%); height: 70%; }
+.itemSelect { position: relative; display: grid; place-items: center; min-width: 41px; padding: 0 3px; border-inline: 1px solid #d2e1ef; white-space: nowrap; }
+.itemSelect select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.itemSelect:focus-within, .itemPicker button:focus-visible, .itemActions button:focus-visible { outline: 2px solid #286cb9; outline-offset: 1px; }
+.itemActions { inset: 39.3% auto auto .75%; width: 7%; height: 12.9%; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 2px; }
+.itemActions button { width: min(39px, 100%); height: min(38px, 45%); border: 1px solid #9ab4d0; border-radius: 4px; background: #f2f8ff; }
+.descriptionText { height: 126px; overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; font: 600 14px/18px system-ui,sans-serif; color: #102235; }
+.descriptionSpace { float: right; width: 165px; height: 13px; }
+.metricBorder { stroke: #869ab4; stroke-width: .75; fill: #eef5fb; }
+.descriptionDialog { margin: auto; width: min(630px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); padding: 0; border: 1px solid #cbd5e1; border-radius: .75rem; background: white; color: #0f172a; overflow: hidden; }
+.descriptionDialog::backdrop { background: #0f172a88; }
+.descriptionDialog > section { display: flex; flex-direction: column; max-height: inherit; }
+.descriptionDialog header { display: flex; justify-content: space-between; align-items: start; gap: .75rem; padding: 1rem; border-bottom: 1px solid #cbd5e1; font-weight: 700; }
+.descriptionBody { padding: 1rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+@container paper (max-width: 600px) { .descriptionSpace { width: 193px; height: 24px; } }
+@container paper (max-width: 470px) {
+    .itemPicker button { width: 25px; height: 27px; }
+    .itemSelect { min-width: 37px; }
+    .descriptionSpace { width: 220px; height: 34px; }
+}
+@container paper (max-width: 360px) { .descriptionSpace { width: 290px; height: 53px; } }

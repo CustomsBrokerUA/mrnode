@@ -1,6 +1,6 @@
 'use server';
 
-import { formatDateToYYYYMMDD } from "@/lib/nbu-api";
+import { formatDateToYYYYMMDD, parseExactCalendarDate } from "@/lib/nbu-api";
 import { db } from "@/lib/db";
 import { acquireOperationLock } from "@/lib/operations";
 
@@ -157,13 +157,27 @@ export async function getExchangeRatesForDate(date: Date): Promise<ExchangeRateD
  * Отримати курс конкретної валюти на дату
  * Спочатку перевіряє БД, якщо немає - робить API запит і зберігає в БД
  */
+/**
+ * Accepts the literal calendar date so the browser and server cannot disagree
+ * about which day to look up after a serialized Date crosses time zones.
+ */
+export async function getUSDExchangeRateOnCalendarDate(dateStr: string): Promise<number | null> {
+    const date = parseExactCalendarDate(dateStr);
+    return date ? getExchangeRateForCurrency('USD', date, true) : null;
+}
+
 export async function getExchangeRateForCurrency(
     currencyCode: string,
-    date: Date
+    date: Date,
+    requireExactDate = false
 ): Promise<number | null> {
     try {
         const dateOnly = new Date(date);
         dateOnly.setHours(0, 0, 0, 0);
+        const dateStr = formatDateToYYYYMMDD(dateOnly);
+        const dbDate = requireExactDate
+            ? dateStr.slice(0, 4) + '-' + dateStr.slice(4, 6) + '-' + dateStr.slice(6, 8)
+            : dateOnly;
 
         // Спочатку перевіряємо БД
         let dbRate: any = null;
@@ -171,7 +185,7 @@ export async function getExchangeRateForCurrency(
             const result = await db.$queryRaw`
                 SELECT rate
                 FROM "ExchangeRate"
-                WHERE date = ${dateOnly}::date
+                WHERE date = ${dbDate}::date
                 AND "currencyCode" = ${currencyCode.toUpperCase()}
                 LIMIT 1
             `;
@@ -187,8 +201,6 @@ export async function getExchangeRateForCurrency(
         }
 
         // Якщо немає в БД, робимо API запит для всіх валют
-        const dateStr = formatDateToYYYYMMDD(dateOnly);
-
         // Dedupe concurrent fetches for the same date (we fetch all currencies for that date anyway).
         // Do not limit sequential requests to avoid breaking extended export.
         try {
@@ -209,7 +221,7 @@ export async function getExchangeRateForCurrency(
                         const refreshed = await db.$queryRaw`
                             SELECT rate
                             FROM "ExchangeRate"
-                            WHERE date = ${dateOnly}::date
+                            WHERE date = ${dbDate}::date
                             AND "currencyCode" = ${currencyCode.toUpperCase()}
                             LIMIT 1
                         `;
@@ -242,8 +254,12 @@ export async function getExchangeRateForCurrency(
                 return null;
             }
 
-            const apiRates: Array<{ r030: number; txt: string; rate: number; cc: string; exchangedate: string }> = await response.json();
-            
+            let apiRates: Array<{ r030: number; txt: string; rate: number; cc: string; exchangedate: string }> = await response.json();
+            if (requireExactDate && Array.isArray(apiRates)) {
+                const expectedDate = dateStr.slice(6, 8) + '.' + dateStr.slice(4, 6) + '.' + dateStr.slice(0, 4);
+                apiRates = apiRates.filter(rate => rate?.exchangedate === expectedDate && Number.isFinite(rate.rate) && rate.rate > 0);
+            }
+
             if (!apiRates || apiRates.length === 0) {
                 return null;
             }
@@ -258,7 +274,7 @@ export async function getExchangeRateForCurrency(
                         // Використовуємо $executeRaw для вставки/оновлення
                         await db.$executeRaw`
                             INSERT INTO "ExchangeRate" (id, date, "currencyCode", rate, "currencyName", "createdAt", "updatedAt")
-                            VALUES (gen_random_uuid(), ${dateOnlyForDB}::date, ${rate.cc}, ${rate.rate}, ${rate.txt}, NOW(), NOW())
+                            VALUES (gen_random_uuid(), ${requireExactDate ? dbDate : dateOnlyForDB}::date, ${rate.cc}, ${rate.rate}, ${rate.txt}, NOW(), NOW())
                             ON CONFLICT (date, "currencyCode")
                             DO UPDATE SET
                                 rate = EXCLUDED.rate,

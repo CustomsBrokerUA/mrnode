@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, ArrowUpRight, X } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, ChevronLeft, ChevronRight, FileText, AlignLeft, X } from 'lucide-react';
 import Link from 'next/link';
 import { Button } from '@/components/ui';
 import { FORM_FIELDS } from './form-fields';
@@ -49,7 +49,21 @@ function boxRows(boxes: PilotDeclarationBoxes | null | undefined, key: string): 
     });
 }
 
-function DeclarationPaper({ boxes }: { boxes: PilotDeclarationBoxes | null | undefined }) {
+type DetailControls = {
+    items: readonly { number: number; label: string }[];
+    activeItem: number;
+    selectItem: (index: number) => void;
+    description: string | null;
+    openInvoice?: () => void;
+    usdPerKg: number | null;
+    rateLoading: boolean;
+    openGoods: () => void;
+    openPayments: () => void;
+    openCustomsOffice: () => void;
+};
+const usdFormat = new Intl.NumberFormat('uk-UA', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+
+export function DeclarationPaper({ boxes, controls }: { boxes: PilotDeclarationBoxes | null | undefined; controls?: DetailControls }) {
     const id = useId();
     const [selected, setSelected] = useState<string | null>(null);
     const selectedField = FORM_FIELDS.find(([key]) => key === selected);
@@ -57,6 +71,26 @@ function DeclarationPaper({ boxes }: { boxes: PilotDeclarationBoxes | null | und
     const selectionOrigin = useRef<HTMLElement | SVGElement | null>(null);
     const dialogHeading = useRef<HTMLHeadingElement>(null);
     const selector = useRef<HTMLSelectElement>(null);
+    const fullDescription = useRef<HTMLDialogElement>(null);
+    const previousBodyOverflow = useRef<string | null>(null);
+    const showItemPicker = !!controls && controls.items.length > 1;
+    const metric = controls?.usdPerKg != null ? usdFormat.format(controls.usdPerKg) : '—';
+    const unlockDescription = () => {
+        if (previousBodyOverflow.current !== null) {
+            document.body.style.overflow = previousBodyOverflow.current;
+            previousBodyOverflow.current = null;
+        }
+    };
+    useEffect(() => () => {
+        if (previousBodyOverflow.current !== null) document.body.style.overflow = previousBodyOverflow.current;
+    }, []);
+    const openDescription = () => {
+        const dialog = fullDescription.current;
+        if (!dialog || dialog.open) return;
+        previousBodyOverflow.current = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        dialog.showModal();
+    };
 
     function select(key: string, trigger: HTMLElement | SVGElement) {
         selectionOrigin.current = trigger;
@@ -83,6 +117,10 @@ function DeclarationPaper({ boxes }: { boxes: PilotDeclarationBoxes | null | und
             <div className="flex flex-wrap items-center gap-2">
                 <Button type="button" variant="outline" size="sm" onClick={(event) => select('31', event.currentTarget)}>Графа 31 · Товари</Button>
                 <Button type="button" variant="outline" size="sm" onClick={(event) => select('47', event.currentTarget)}>Графа 47 · Платежі</Button>
+                {controls && <>
+                    <Button type="button" variant="outline" size="sm" disabled={!controls.items.length} onClick={controls.openGoods}>Усі товари</Button>
+                    <Button type="button" variant="outline" size="sm" onClick={controls.openPayments}>Платежі по МД</Button>
+                </>}
             </div>
             <label className="block text-sm font-medium" htmlFor={`${id}-choose`}>Вибрати графу</label>
             <select ref={selector} id={`${id}-choose`} value={selected ?? ''} onChange={(event) => {
@@ -101,12 +139,18 @@ function DeclarationPaper({ boxes }: { boxes: PilotDeclarationBoxes | null | und
                             {selectedRows.map((row, index) => <p key={index} className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{row}</p>)}
                         </div>
                     ) : <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">Для цієї графи немає доступних даних.</p>}
+                    {controls && selected === '31' && <div className="mt-3 flex flex-wrap gap-2">
+                        <Button type="button" size="sm" variant="outline" disabled={!controls.openInvoice} onClick={controls.openInvoice}>Електронний інвойс</Button>
+                        <Button type="button" size="sm" variant="outline" disabled={!controls.description} onClick={openDescription}>Повний опис</Button>
+                    </div>}
+                    {controls && selected === 'C' && <Button type="button" size="sm" variant="outline" className="mt-2" onClick={controls.openCustomsOffice}>Реквізити митниці</Button>}
                     <Button type="button" variant="ghost" size="sm" className="mt-2" onClick={() => {
                         if (selectionOrigin.current?.isConnected) selectionOrigin.current.focus();
                         else selector.current?.focus();
                     }}><ArrowLeft className="mr-1 h-4 w-4" aria-hidden="true" />До вибору графи</Button>
                 </div>
             )}
+            <div className={styles.paperWrap}>
             <svg className={styles.paper} viewBox="12 20 858 1200" role="group" aria-label="Бланк першої сторінки митної декларації">
                 <defs>
                     {FORM_FIELDS.map(([key, x, y, width, height], index) => (
@@ -134,16 +178,48 @@ function DeclarationPaper({ boxes }: { boxes: PilotDeclarationBoxes | null | und
                             <rect className={styles.fieldBorder} x={x} y={y} width={width} height={height} />
                             <g clipPath={`url(#${id}-field-${index})`} aria-hidden="true" pointerEvents="none">
                                 <text x={x + 4} y={y + 11} className={styles.paperLabel}>{key} {label}</text>
-                                {rows.map((row, line) => <text key={line} x={x + 5} y={y + (key === '47' ? 36 : 26) + line * 16} className={styles.paperValue}>{row}</text>)}
+                                {key === '31' && controls ? <foreignObject x={85} y={516} width={423} height={128}>
+                                    <div className={styles.descriptionText}>{showItemPicker && <span className={styles.descriptionSpace} />}
+                                        {controls.description ?? ''}
+                                    </div>
+                                </foreignObject> : rows.map((row, line) => <text key={line} x={x + 5} y={y + (key === '47' ? 36 : 26) + line * 16} className={styles.paperValue}>{row}</text>)}
                             </g>
                         </g>
                     );
                 })}
+                {controls && <g aria-label={`Митна вартість USD за кг нетто: ${metric}`}>
+                    <rect className={styles.metricBorder} x="518" y="675" width="174" height="29" rx="2" />
+                    <text x="523" y="685" className={styles.paperLabel}>Митна вартість · USD/кг нетто</text>
+                    <text x="523" y="699" className={styles.paperValue}>{controls.rateLoading ? 'Очікуємо курс…' : metric}</text>
+                </g>}
                 <g className={styles.taxGrid} aria-hidden="true" pointerEvents="none">
                     <path d="M80 763H469 M120 763V904 M233 763V904 M339 763V904 M452 763V904 M80 904H469" />
                     <text x="86" y="761">Вид</text><text x="127" y="761">Основа нарахування</text><text x="239" y="761">Ставка</text><text x="345" y="761">Сума</text>
                 </g>
             </svg>
+            {controls && controls.items.length > 0 && <div className={styles.itemActions}>
+                <button type="button" aria-label="Електронний інвойс" title={controls.openInvoice ? 'Електронний інвойс' : 'Інвойсу для цього товару немає'} disabled={!controls.openInvoice} onClick={controls.openInvoice}><FileText aria-hidden="true" /></button>
+                <button type="button" aria-label="Повний опис графи 31" title="Повний опис графи 31" disabled={!controls.description} onClick={openDescription}><AlignLeft aria-hidden="true" /></button>
+            </div>}
+            {showItemPicker && controls && <div className={styles.itemPicker} role="group" aria-label="Товари у графі 31">
+                <button type="button" aria-label="Попередній товар" disabled={controls.activeItem === 0} onClick={() => controls.selectItem(controls.activeItem - 1)}><ChevronLeft aria-hidden="true" /></button>
+                <label className={styles.itemSelect}><span aria-hidden="true">{controls.activeItem + 1}/{controls.items.length} ▾</span>
+                    <select aria-label="Вибрати товар" value={controls.activeItem} onChange={e => controls.selectItem(Number(e.target.value))}>
+                        {controls.items.map((item, i) => <option key={i} value={i}>{item.number}. {item.label}</option>)}
+                    </select>
+                </label>
+                <button type="button" aria-label="Наступний товар" disabled={controls.activeItem >= controls.items.length - 1} onClick={() => controls.selectItem(controls.activeItem + 1)}><ChevronRight aria-hidden="true" /></button>
+            </div>}
+            </div>
+            {controls && <dialog ref={fullDescription} className={styles.descriptionDialog} aria-labelledby={`${id}-description`} onClose={unlockDescription}>
+                <section>
+                    <header>
+                        <h4 id={`${id}-description`}>Повний опис графи 31 · товар {controls.items[controls.activeItem]?.number}</h4>
+                        <Button type="button" size="sm" variant="outline" aria-label="Закрити опис" onClick={() => fullDescription.current?.close()}><X aria-hidden="true" className="h-4 w-4" /></Button>
+                    </header>
+                    <div className={styles.descriptionBody}>{controls.description}</div>
+                </section>
+            </dialog>}
             <p className="text-xs text-slate-500 dark:text-slate-300">Візуальний перегляд даних. Не замінює оригінал митної декларації.</p>
         </section>
     );

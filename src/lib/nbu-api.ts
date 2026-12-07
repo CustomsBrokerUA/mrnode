@@ -16,7 +16,7 @@ export interface NBUExchangeRate {
  * @param date - Дата у форматі YYYYMMDD або Date об'єкт
  * @returns Курс долара або null якщо не вдалося отримати
  */
-export async function getUSDExchangeRate(date: string | Date): Promise<number | null> {
+export async function getUSDExchangeRate(date: string | Date, requireExactDate = false): Promise<number | null> {
     try {
         // Форматуємо дату у формат YYYYMMDD
         let dateStr: string;
@@ -48,6 +48,11 @@ export async function getUSDExchangeRate(date: string | Date): Promise<number | 
         const data: NBUExchangeRate[] = await response.json();
         
         if (data && data.length > 0 && data[0].cc === 'USD') {
+            if (requireExactDate && (
+                typeof data[0].exchangedate !== 'string' ||
+                parseDateToYYYYMMDD(data[0].exchangedate) !== dateStr ||
+                !isPositiveRate(data[0].rate)
+            )) return null;
             return data[0].rate;
         }
 
@@ -94,11 +99,50 @@ function parseDateToYYYYMMDD(dateStr: string): string | null {
 }
 
 /**
+ * Interpret a normalized date in the current runtime without modifying its calendar day.
+ * Reject invalid dates rather than letting JavaScript roll them into the next month.
+ */
+export function parseExactCalendarDate(dateStr: string): Date | null {
+    if (!/^\d{8}$/.test(dateStr)) return null;
+    const date = new Date(0);
+    date.setFullYear(Number(dateStr.slice(0, 4)), Number(dateStr.slice(4, 6)) - 1, Number(dateStr.slice(6, 8)));
+    date.setHours(0, 0, 0, 0);
+    return formatDateToYYYYMMDD(date) === dateStr ? date : null;
+}
+
+function isPositiveRate(value: unknown): value is number {
+    return typeof value === 'number' && Number.isFinite(value) && value > 0;
+}
+
+async function getStrictUSDExchangeRate(declarationDate: string | Date | null): Promise<number | null> {
+    const dateStr = declarationDate instanceof Date
+        ? formatDateToYYYYMMDD(declarationDate)
+        : declarationDate ? parseDateToYYYYMMDD(declarationDate) : null;
+    if (!dateStr || !parseExactCalendarDate(dateStr)) return null;
+
+    try {
+        // Pass a calendar date rather than an instant. An instant for midnight in
+        // Europe/Kyiv can be the previous calendar day in the server runtime.
+        const { getUSDExchangeRateOnCalendarDate } = await import('@/actions/exchange-rates');
+        const rate = await getUSDExchangeRateOnCalendarDate(dateStr);
+        if (isPositiveRate(rate)) return rate;
+    } catch {
+        // Verify the exact day again with the direct NBU response if the action is unavailable.
+    }
+
+    return getUSDExchangeRate(dateStr, true);
+}
+
+/**
  * Отримати курс долара на дату декларації (спочатку з БД, потім з API + збереження в БД)
  * @param declarationDate - Дата декларації (може бути у форматі DD.MM.YYYY, YYYY-MM-DD, YYYYMMDD, або Date)
  * @returns Курс долара
  */
-export async function getUSDExchangeRateForDate(declarationDate: string | Date | null): Promise<number | null> {
+export async function getUSDExchangeRateForDate(
+    declarationDate: string | Date | null,
+    { fallbackToCurrent = true }: { fallbackToCurrent?: boolean } = {},
+): Promise<number | null> {
+    if (!fallbackToCurrent) return getStrictUSDExchangeRate(declarationDate);
     if (!declarationDate) {
         // Якщо дати немає, намагаємося отримати поточний курс
         return await getUSDExchangeRate(new Date());

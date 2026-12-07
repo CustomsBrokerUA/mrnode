@@ -1,13 +1,7 @@
 'use client';
 
 import React, { useCallback, useState, useMemo, useRef, useEffect } from "react";
-import dynamic from "next/dynamic";
-import type { PilotDeclarationBoxes } from './components/pilot-declaration';
-
-const PilotDeclarationDrawer = dynamic(
-    () => import('./components/pilot-declaration').then(module => module.PilotDeclarationDrawer),
-    { ssr: false }
-);
+import ResponsivePilotView from './components/archive-views/responsive-pilot-view';
 import { Button, Input, cn } from "@/components/ui";
 import { Search, FileSpreadsheet, Eye, Trash2, Calendar, ChevronLeft, ChevronRight, ArrowUpDown, ArrowUp, ArrowDown, SlidersHorizontal, X, Download, RotateCcw, Table, LayoutGrid, List } from "lucide-react";
 // No router needed - all state is client-side
@@ -16,11 +10,10 @@ import { getArchiveStatistics } from "@/actions/declarations";
 import { getDeclarationsPaginated } from "@/actions/declarations";
 import { getArchiveStatsSettings, updateArchiveStatsSettings } from "@/actions/company-settings";
 import { Declaration, DeclarationWithRawData, SortColumn } from './types';
-import { statusStyles, statusLabels, DEFAULT_STATS_SETTINGS, DEFAULT_EXPORT_COLUMNS } from './constants';
-import { getRawData, formatRegisteredDate, decodeWindows1251, getMDNumber } from './utils';
+import { DEFAULT_STATS_SETTINGS, DEFAULT_EXPORT_COLUMNS } from './constants';
+import { getRawData, decodeWindows1251 } from './utils';
 import { exportExtendedGoodsToExcel } from './export-utils';
 import ArchiveStatistics from './components/archive-statistics';
-import VirtualizedTableView from './components/virtualized-table-view';
 import { TabControl } from './components/archive-header';
 import { QuickPreviewModal, DeletePeriodModal, StatisticsSettingsModal } from './components/archive-modals';
 import { FiltersPanel } from './components/archive-filters';
@@ -179,41 +172,7 @@ export default function ArchivePageClient({
         (sanitizedSelectedCompanyIds.length === 0 ||
             (sanitizedSelectedCompanyIds.length === 1 && sanitizedSelectedCompanyIds[0] === activeCompanyId));
     const [previewDoc, setPreviewDoc] = useState<DeclarationWithRawData | null>(null);
-    const [formDoc, setFormDoc] = useState<DeclarationWithRawData | null>(null);
-    const [formResult, setFormResult] = useState<{
-        id: string; state: 'ready' | 'unavailable'; boxes?: PilotDeclarationBoxes | null;
-    } | null>(null);
-
-    const openPreview = useCallback((doc: DeclarationWithRawData) => {
-        if (pilotLayout && doc.companyId === activeCompanyId) {
-            setFormResult(null);
-            setFormDoc(doc);
-        } else {
-            setPreviewDoc(doc);
-        }
-    }, [pilotLayout, activeCompanyId]);
-
-    useEffect(() => {
-        if (!pilotLayout || !formDoc) return;
-        const id = formDoc.id;
-        const controller = new AbortController();
-        void fetch(`/api/archive/form/${encodeURIComponent(id)}`, { signal: controller.signal, cache: 'no-store' })
-            .then(async response => {
-                if (!response.ok) throw new Error('Archive form unavailable');
-                const payload: { boxes: PilotDeclarationBoxes | null } = await response.json();
-                if (!controller.signal.aborted) setFormResult({
-                    id, state: payload.boxes ? 'ready' : 'unavailable', boxes: payload.boxes,
-                });
-            })
-            .catch(() => {
-                if (!controller.signal.aborted) setFormResult({ id, state: 'unavailable' });
-            });
-        return () => controller.abort();
-    }, [formDoc, pilotLayout]);
-
-    useEffect(() => {
-        if (!pilotLayout) setFormDoc(null);
-    }, [pilotLayout]);
+    const openPreview = setPreviewDoc;
 
     // Grouping state
     const [groupByDate, setGroupByDate] = useState(false);
@@ -235,10 +194,10 @@ export default function ArchivePageClient({
     }, []);
 
     useEffect(() => {
-        if (isMobile && viewMode !== 'compact') {
+        if (!pilotLayout && isMobile && viewMode !== 'compact') {
             setViewMode('compact');
         }
-    }, [isMobile, viewMode]);
+    }, [isMobile, pilotLayout, viewMode]);
 
     // Load settings from localStorage after mount to avoid hydration issues
     useEffect(() => {
@@ -1470,6 +1429,14 @@ export default function ArchivePageClient({
             </p>}
             {/* Main List View */}
             <div className="bg-white rounded-lg border border-slate-200">
+                {pilotLayout ? (
+                    <ResponsivePilotView viewMode={viewMode} docs={paginatedDocs}
+                        groups={groupByDate ? paginatedGroupedDocs : null}
+                        selectedIds={selectedIds} selectAllRef={selectAllCheckboxRef}
+                        allSelected={allSelected} selectAll={handleSelectAll} selectOne={handleSelectOne}
+                        sortColumn={sortColumn} sortDirection={sortDirection} onSort={handleSort}
+                        onDelete={handleDeleteOne} isDeleting={isDeleting} />
+                ) : <>
                 {viewMode === 'table' && (
                     <TableView
                         activeTab={activeTab}
@@ -1526,6 +1493,7 @@ export default function ArchivePageClient({
                         declarations={declarations}
                     />
                 )}
+                </>}
             </div>
 
             {/* Pagination */}
@@ -1622,24 +1590,6 @@ export default function ArchivePageClient({
                     </div>}
                 </details>
             )}
-
-            {pilotLayout && formDoc && <PilotDeclarationDrawer
-                open
-                onClose={() => { setFormDoc(null); setFormResult(null); }}
-                record={{
-                    mrn: getMDNumber(formDoc.rawData, formDoc.mrn) || formDoc.mrn || formDoc.customsId,
-                    date: new Intl.DateTimeFormat('uk-UA', { timeZone: 'Europe/Kyiv' }).format(
-                        new Date(formDoc.summary?.registeredDate ?? formDoc.date)
-                    ),
-                    type: formDoc.summary?.declarationType,
-                    status: formDoc.status === 'R' ? 'Оформлено' : formDoc.status === 'N' ? 'Анульована' :
-                        formDoc.status === 'F' ? 'Відкликана / відмовлена' :
-                        statusLabels[formDoc.status as keyof typeof statusLabels] ?? formDoc.status,
-                    fullDetailsHref: `/dashboard/archive/${encodeURIComponent(formDoc.id)}`,
-                }}
-                boxes={formResult?.id === formDoc.id ? formResult.boxes : null}
-                state={formResult?.id === formDoc.id ? formResult.state : 'loading'}
-            />}
 
             {/* Quick Preview Modal */}
             <QuickPreviewModal

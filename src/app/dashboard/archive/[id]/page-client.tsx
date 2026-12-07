@@ -44,6 +44,10 @@ import { useRouter } from "next/navigation";
 import { mapXmlToDeclaration, parseRawOnly, MappedClient, MappedGoods } from "@/lib/xml-mapper";
 import { getUSDExchangeRateForDate } from "@/lib/nbu-api";
 import DeclarationComments from "@/components/declaration-comments";
+import { createArchiveFormProjection } from "@/lib/archive-form-boxes";
+import { getCustomsValueUsdPerKg } from "@/lib/customs-value-usd-kg";
+import { DeclarationPaper } from "../components/pilot-declaration";
+
 
 type Declaration = {
     id: string;
@@ -54,9 +58,9 @@ type Declaration = {
     date: Date;
 };
 
-export default function DeclarationDetailsClient({ declaration }: { declaration: Declaration }) {
+export default function DeclarationDetailsClient({ declaration, formPilot = false }: { declaration: Declaration; formPilot?: boolean }) {
     const router = useRouter();
-    const [activeTab, setActiveTab] = React.useState<'structured' | 'json' | 'raw' | 'protocol'>('structured');
+    const [activeTab, setActiveTab] = React.useState<'form' | 'structured' | 'json' | 'raw' | 'protocol'>(formPilot ? 'form' : 'structured');
     const [classicPage, setClassicPage] = React.useState<'md2' | 'md3' | 'back'>('md2');
     const [selectedGoods, setSelectedGoods] = React.useState<MappedGoods | null>(null);
     const [showDiagnostic, setShowDiagnostic] = React.useState(false);
@@ -98,6 +102,9 @@ export default function DeclarationDetailsClient({ declaration }: { declaration:
     }, [declaration.xmlData]);
     
     const mappedData = React.useMemo(() => mapXmlToDeclaration(xmlDataForMapping), [xmlDataForMapping]);
+    const projectForm = React.useMemo(() => formPilot
+        ? createArchiveFormProjection(xmlDataForMapping)
+        : null, [formPilot, xmlDataForMapping]);
 
     const usdRateDateRaw = React.useMemo(() => {
         try {
@@ -117,21 +124,19 @@ export default function DeclarationDetailsClient({ declaration }: { declaration:
         return typeof v === 'string' && v.trim() ? v.trim() : v;
     }, [declaration.xmlData, mappedData?.header?.currencyRateDateRaw, mappedData?.header?.rawDate]);
 
-    // Load USD exchange rate
+    // Do not let a response for an earlier selected date overwrite current data.
     React.useEffect(() => {
+        let cancelled = false;
+        setUsdRate(null);
+        setUsdRateLoading(!!usdRateDateRaw);
         if (usdRateDateRaw) {
-            setUsdRateLoading(true);
-            getUSDExchangeRateForDate(usdRateDateRaw)
-                .then(rate => {
-                    setUsdRate(rate);
-                    setUsdRateLoading(false);
-                })
-                .catch(() => {
-                    setUsdRate(null);
-                    setUsdRateLoading(false);
-                });
+            getUSDExchangeRateForDate(usdRateDateRaw, formPilot ? { fallbackToCurrent: false } : undefined)
+                .then(rate => { if (!cancelled) setUsdRate(rate); })
+                .catch(() => { if (!cancelled) setUsdRate(null); })
+                .finally(() => { if (!cancelled) setUsdRateLoading(false); });
         }
-    }, [usdRateDateRaw]);
+        return () => { cancelled = true; };
+    }, [usdRateDateRaw, formPilot]);
 
     // Handle body scroll locking
     React.useEffect(() => {
@@ -151,13 +156,25 @@ export default function DeclarationDetailsClient({ declaration }: { declaration:
         setExpandedSpecIndex(null);
     }, [currentGoodIndex]);
 
+    const generalPaymentsForSummary = mappedData?.generalPayments;
+
+    // Calculate total payments sum
+    const totalPaymentsSum = React.useMemo(() => {
+        const sumByCurrency: Record<string, number> = {};
+        generalPaymentsForSummary?.forEach(payment => {
+            const currency = payment.currency || 'UAH';
+            sumByCurrency[currency] = (sumByCurrency[currency] || 0) + payment.amount;
+        });
+        return sumByCurrency;
+    }, [generalPaymentsForSummary]);
+
     if (!mappedData) {
         return (
             <div className="flex flex-col items-center justify-center min-h-[400px] space-y-4">
                 <FileText className="w-12 h-12 text-slate-300" />
                 <div className="text-center">
                     <h3 className="text-lg font-medium">Дані відсутні або завантажуються</h3>
-                    <p className="text-slate-500">Виконайте синхронізацію</p>
+                    <p className="text-slate-500">{formPilot ? "Повні дані ще не отримано." : "Виконайте синхронізацію"}</p>
                 </div>
                 <Button variant="outline" onClick={() => router.back()}>Назад</Button>
             </div>
@@ -165,16 +182,10 @@ export default function DeclarationDetailsClient({ declaration }: { declaration:
     }
 
     const { header, goods, taxes, generalPayments, protocol, documents, banks, clients, paymentDocs, invoiceCosts, dccCosts, licenses, backContent, obligations, transports } = mappedData;
+    const formBoxes = formPilot ? projectForm?.(goods.length ? currentGoodIndex : undefined) : null;
+    const currentFormGood = goods[currentGoodIndex];
+    const pilotUsdPerKg = getCustomsValueUsdPerKg(currentFormGood?.customsValue, usdRate, currentFormGood?.netWeight);
 
-    // Calculate total payments sum
-    const totalPaymentsSum = React.useMemo(() => {
-        const sumByCurrency: Record<string, number> = {};
-        generalPayments.forEach(payment => {
-            const currency = payment.currency || 'UAH';
-            sumByCurrency[currency] = (sumByCurrency[currency] || 0) + payment.amount;
-        });
-        return sumByCurrency;
-    }, [generalPayments]);
 
     // Parse MD number from ccd_07_01, ccd_07_02, ccd_07_03
     const getMDNumber = () => {
@@ -280,21 +291,22 @@ export default function DeclarationDetailsClient({ declaration }: { declaration:
     };
 
     return (
-        <div className="space-y-6 max-w-5xl mx-auto pb-20 relative">
+        <div className="min-w-0 space-y-6 max-w-5xl mx-auto pb-20 relative">
             {/* Header / Actions */}
-            <div className="flex items-center justify-between bg-white p-4 rounded-lg border border-slate-200 sticky top-0 z-10 shadow-sm">
-                <div className="flex items-center gap-4">
-                    <Button variant="ghost" size="sm" onClick={() => router.back()} className="border border-slate-200 h-9 w-9 p-0">
+            <div className={cn("bg-white p-4 rounded-lg border border-slate-200 z-10 shadow-sm", formPilot ? "flex flex-wrap items-center gap-x-4 gap-y-3 md:sticky md:top-0" : "flex items-center justify-between sticky top-0")}>
+                <div className="flex min-w-0 items-center gap-4">
+                    <Button variant="ghost" size="sm" aria-label="До архіву" onClick={() => router.back()} className="border border-slate-200 h-9 w-9 shrink-0 p-0">
                         <ArrowLeft className="w-4 h-4" />
                     </Button>
                     <div>
                         <div className="flex items-center gap-2">
-                            <h1 className="text-lg font-bold">МД: {header.mrn}</h1>
-                            <Badge variant="success">{header.displayStatus}</Badge>
+                            <h1 className="min-w-0 break-all text-lg font-bold">МД: {header.mrn}</h1>
+                            {!formPilot && <Badge variant="success">{header.displayStatus}</Badge>}
                         </div>
                     </div>
                 </div>
-                <div className="flex gap-2 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg">
+                <div className={cn("flex gap-2 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg", formPilot && "min-w-0 flex-wrap")}>
+                    {formPilot && <TabControl active={activeTab === 'form'} onClick={() => setActiveTab('form')} label="Бланк МД" />}
                     <TabControl active={activeTab === 'structured'} onClick={() => setActiveTab('structured')} label="ТАБЛИЦЯ ГРАФ" />
                     <TabControl active={activeTab === 'protocol'} onClick={() => setActiveTab('protocol')} label="ІСТОРІЯ СТАТУСІВ" />
                     <TabControl active={activeTab === 'json'} onClick={() => setActiveTab('json')} label="JSON (DEBUG)" />
@@ -302,7 +314,36 @@ export default function DeclarationDetailsClient({ declaration }: { declaration:
                 </div>
             </div>
 
-            {activeTab === 'structured' ? (
+            {formPilot && activeTab === 'form' ? (
+                <Card className="min-w-0 p-3 sm:p-5">
+                    {!formBoxes && <p className="mb-3 text-sm text-slate-600" role="status">
+                        Бланк не вдалося заповнити. Повні дані доступні у вкладці «Таблиця граф».
+                    </p>}
+                    <DeclarationPaper
+                        boxes={{ ...formBoxes, ...(!formBoxes?.A && header.mrn ? { A: header.mrn } : {}) }}
+                        controls={{
+                            items: goods.map(item => ({
+                                number: item.index,
+                                label: item.hsCode && item.hsCode !== '---' ? item.hsCode : 'Товар',
+                            })),
+                            activeItem: currentGoodIndex,
+                            selectItem: setCurrentGoodIndex,
+                            description: typeof formBoxes?.['31'] === 'string'
+                                ? formBoxes['31']
+                                : formBoxes?.['31']?.join('\n') || (
+                                    currentFormGood?.description && !['---', 'Опис відсутній'].includes(currentFormGood.description)
+                                        ? currentFormGood.description : null
+                                ),
+                            openInvoice: currentFormGood?.invoiceSpecification?.length ? () => setShowGoodSpecificationModal(true) : undefined,
+                            usdPerKg: pilotUsdPerKg,
+                            rateLoading: usdRateLoading,
+                            openGoods: () => setShowGoodsTable(true),
+                            openPayments: () => setShowTotalPaymentsModal(true),
+                            openCustomsOffice: () => setShowGraphCModal(true),
+                        }}
+                    />
+                </Card>
+            ) : activeTab === 'structured' ? (
                 <div className="space-y-4">
                     {/* General Section - First Row */}
                     <SectionTitle title="Загальна інформація (Заголовки)" />
@@ -1200,9 +1241,11 @@ export default function DeclarationDetailsClient({ declaration }: { declaration:
                                                 
                                                 // Convert customs value from UAH to USD
                                                 const customsValueUSD = currentGood.customsValue / usdRate;
-                                                const perKg = currentGood.netWeight && currentGood.netWeight > 0 
-                                                    ? (customsValueUSD / currentGood.netWeight).toFixed(4) 
-                                                    : '0.0000';
+                                                const perKg = formPilot
+                                                    ? (pilotUsdPerKg == null ? null : pilotUsdPerKg.toFixed(4))
+                                                    : currentGood.netWeight && currentGood.netWeight > 0
+                                                        ? (customsValueUSD / currentGood.netWeight).toFixed(4)
+                                                        : '0.0000';
                                                 const perUnit = currentGood.additionalUnits && parseFloat(currentGood.additionalUnits) > 0
                                                     ? (customsValueUSD / parseFloat(currentGood.additionalUnits)).toFixed(4)
                                                     : null;
@@ -1211,7 +1254,7 @@ export default function DeclarationDetailsClient({ declaration }: { declaration:
                                                     <div className="space-y-2 text-[10px]">
                                                         <div>
                                                             <span className="text-slate-500">За 1 кг:</span>
-                                                            <p className="font-bold text-slate-800">${perKg}</p>
+                                                            <p className="font-bold text-slate-800">{perKg == null ? "—" : `$${perKg}`}</p>
                                                 </div>
                                                         {perUnit && (
                                                             <div>
@@ -2656,7 +2699,9 @@ function SimpleRow({ label, value, vertical = false, highlight = false }: { labe
 function TabControl({ active, onClick, label }: { active: boolean, onClick: () => void, label: string }) {
     return (
         <button
+            type="button"
             onClick={onClick}
+            aria-pressed={active}
             className={cn(
                 "px-4 py-1.5 text-[10px] font-black rounded-md transition-all uppercase tracking-wider",
                 active 
