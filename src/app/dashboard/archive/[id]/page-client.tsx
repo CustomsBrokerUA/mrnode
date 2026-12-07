@@ -49,6 +49,7 @@ import { getCustomsValueUsdPerKg } from "@/lib/customs-value-usd-kg";
 import { DeclarationPaper } from "../components/pilot-declaration";
 import { hasArchiveReturnOrigin } from "../archive-return-state";
 import { MobileInvoice } from "./mobile-invoice";
+import { DownloadDeclarationPdf } from "./download-pdf";
 import { lockDialogBackground } from "@/lib/dialog-scroll-lock";
 
 
@@ -314,7 +315,7 @@ export default function DeclarationDetailsClient({ declaration, formPilot = fals
     return (
         <div className={cn("min-w-0 space-y-6 max-w-5xl mx-auto pb-20 relative", isMobilePilot && activeTab === 'form' && "pb-36")}>
             {/* Header / Actions */}
-            <div className={cn("bg-white p-4 rounded-lg border border-slate-200 z-10 shadow-sm", formPilot ? "flex flex-wrap items-center gap-x-4 gap-y-3 md:sticky md:top-0" : "flex items-center justify-between sticky top-0")}>
+            <div className={cn("bg-white p-4 rounded-lg border border-slate-200 z-10 shadow-sm", formPilot ? "flex flex-wrap items-center gap-x-4 gap-y-3 md:sticky md:top-0" : "flex flex-wrap items-center justify-between gap-3 sticky top-0")}>
                 <div className="flex min-w-0 items-center gap-4">
                     <Button variant="ghost" size="sm" aria-label="До архіву" onClick={returnToArchive} className="border border-slate-200 h-9 w-9 shrink-0 p-0">
                         <ArrowLeft className="w-4 h-4" />
@@ -326,7 +327,8 @@ export default function DeclarationDetailsClient({ declaration, formPilot = fals
                         </div>
                     </div>
                 </div>
-                <div className={cn("flex gap-2 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg", formPilot && "min-w-0 flex-wrap")}>
+                <DownloadDeclarationPdf id={declaration.id} />
+                <div className="flex min-w-0 flex-wrap gap-2 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg">
                     {formPilot && <TabControl active={activeTab === 'form'} onClick={() => setActiveTab('form')} label="Бланк МД" />}
                     <TabControl active={activeTab === 'structured'} onClick={() => setActiveTab('structured')} label="ТАБЛИЦЯ ГРАФ" />
                     <TabControl active={activeTab === 'protocol'} onClick={() => setActiveTab('protocol')} label="ІСТОРІЯ СТАТУСІВ" />
