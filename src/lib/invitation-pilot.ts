@@ -26,3 +26,10 @@ export function isInvitationPilotRecipient(email: string | null | undefined, env
 export function usesInvitationEmailVerification(companyId: string, email: string, env: PilotEnv = process.env, now = new Date()) {
     return env.MRNODE_INVITE_EMAIL_VERIFICATION_ENABLED === '1' || !!matchesInvitationPilot(companyId, email, env, now);
 }
+
+// Unlike the company flow, ordinary registration has no company ID yet.
+export function usesRegistrationEmailVerification(email: string, fromSecureInvite: boolean, env: PilotEnv = process.env, now = new Date()) {
+    return env.MRNODE_REGISTRATION_EMAIL_VERIFICATION_ENABLED === '1' ||
+        isInvitationPilotRecipient(email, env, now) ||
+        (fromSecureInvite && env.MRNODE_INVITE_EMAIL_VERIFICATION_ENABLED === '1');
+}

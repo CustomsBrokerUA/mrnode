@@ -32,6 +32,7 @@ describe.skipIf(!configured)('email confirmation using the registration and invi
 
     beforeAll(async () => {
         vi.stubEnv('MRNODE_INVITE_EMAIL_VERIFICATION_ENABLED', '1');
+        vi.stubEnv('MRNODE_REGISTRATION_EMAIL_VERIFICATION_ENABLED', '1');
         vi.stubEnv('MRNODE_EMAIL_CODE_SECRET', 'test-only-signing-secret-with-at-least-32-bytes');
         vi.stubEnv('MRNODE_INVITE_MAIL_KEY', 'isolated-stub-only');
         vi.stubEnv('MRNODE_INVITE_MAIL_FROM', 'noreply@example.invalid');
@@ -65,12 +66,12 @@ describe.skipIf(!configured)('email confirmation using the registration and invi
 
     it('normalizes the address, creates nothing before verification, and consumes the code once', async () => {
         const email = address('new');
-        const started = await reg.beginRegistration(email.toUpperCase());
+        const started = await reg.beginRegistration(email.toUpperCase(), undefined, password);
         const id = started.challengeId!;
         expect(id).toBeTruthy();
         expect(await db.user.findUnique({ where: { email } })).toBeNull();
         const code = take(email);
-        expect((await reg.beginRegistration(email)).error).toBeTruthy();
+        expect((await reg.beginRegistration(email, undefined, password)).error).toBeTruthy();
         expect((await reg.resendRegistrationCode(id)).error).toBeTruthy();
         expect((await reg.confirmRegistration(id, wrong(code), password)).error).toBeTruthy();
         const results = await Promise.all(Array.from({ length: 2 }, () => reg.confirmRegistration(id, code, password)));
@@ -84,8 +85,8 @@ describe.skipIf(!configured)('email confirmation using the registration and invi
         const email = address('invited');
         const link = await invitation(email);
         const differentLink = await invitation(email);
-        expect((await reg.beginRegistration(address('wrong'), link.token)).error).toBeTruthy();
-        const start = await reg.beginRegistration(email, link.token);
+        expect((await reg.beginRegistration(address('wrong'), link.token, password)).error).toBeTruthy();
+        const start = await reg.beginRegistration(email, link.token, password);
         expect(await reg.confirmRegistration(start.challengeId!, take(email), password))
             .toMatchObject({ success: true, invite: link.token });
         const user = await db.user.findUniqueOrThrow({ where: { email } });
@@ -122,7 +123,7 @@ describe.skipIf(!configured)('email confirmation using the registration and invi
 
     it('preserves attempt limits through resends and blocks expired codes in both flows', async () => {
         const email = address('limited');
-        const start = await reg.beginRegistration(email);
+        const start = await reg.beginRegistration(email, undefined, password);
         const id = start.challengeId!;
         const firstCode = take(email);
         await reg.confirmRegistration(id, wrong(firstCode), password);
@@ -150,4 +151,37 @@ describe.skipIf(!configured)('email confirmation using the registration and invi
         expect((await inv.sendInvitationEmailCode(link.token)).error).toMatch(/Вичерпано/);
         expect(await db.userCompany.count({ where: { userId: user.id } })).toBe(0);
     });
+
+    it('limits the pilot to the configured address and company and stops it at expiry', async () => {
+        const email = address('pilot');
+        vi.stubEnv('MRNODE_INVITE_EMAIL_VERIFICATION_ENABLED', '');
+        vi.stubEnv('MRNODE_REGISTRATION_EMAIL_VERIFICATION_ENABLED', '');
+        vi.stubEnv('MRNODE_INVITE_PILOT_ENABLED', '1');
+        vi.stubEnv('MRNODE_INVITE_PILOT_COMPANY_ID', companyId);
+        vi.stubEnv('MRNODE_INVITE_PILOT_EMAIL', email);
+        vi.stubEnv('MRNODE_INVITE_PILOT_UNTIL', new Date(Date.now() + 600_000).toISOString());
+        const ordinary = address('outside');
+        expect(await reg.beginRegistration(ordinary, undefined, password)).toEqual({ registered: true });
+        expect(await db.user.count({ where: { email: ordinary } })).toBe(1);
+        expect(mailbox).toHaveLength(0);
+        const otherCompany = await db.company.create({ data: { name: 'Outside scope', edrpou: randomBytes(4).toString('hex') } });
+        const wrongCompany = await db.companyInvitation.create({ data: {
+            email, companyId: otherCompany.id, invitedBy: operator, token: randomBytes(32).toString('hex'),
+            role: 'VIEWER', requiresEmailConfirmation: true, expiresAt: new Date(Date.now() + 3_600_000),
+        } });
+        expect((await reg.beginRegistration(email, wrongCompany.token, password)).error).toBeTruthy();
+        expect(mailbox).toHaveLength(0);
+
+        const start = await reg.beginRegistration(email, undefined, password);
+        expect(start.challengeId).toBeTruthy();
+        const code = take(email);
+        expect(await db.user.count({ where: { email } })).toBe(0);
+
+        vi.stubEnv('MRNODE_INVITE_PILOT_UNTIL', new Date(Date.now() - 1000).toISOString());
+        expect((await reg.confirmRegistration(start.challengeId!, code, password)).error).toBeTruthy();
+        expect((await reg.resendRegistrationCode(start.challengeId!)).error).toBeTruthy();
+        expect(await db.user.count({ where: { email } })).toBe(0);
+        expect(mailbox).toHaveLength(1);
+    });
+
 });

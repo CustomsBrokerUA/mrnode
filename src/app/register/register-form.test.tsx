@@ -18,15 +18,26 @@ describe('registration screen', () => {
         render(<RegisterForm invite="test-invite" />);
         fireEvent.change(screen.getByLabelText('Електронна пошта'), { target: { value: 'new@example.invalid' } });
         fireEvent.change(screen.getByLabelText('Пароль'), { target: { value: 'temporary-pass' } });
-        fireEvent.click(screen.getByRole('button', { name: 'Отримати код' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Створити акаунт' }));
         const code = await screen.findByLabelText('Код із листа');
         expect(code).toHaveAttribute('inputmode', 'numeric');
         expect(code).toHaveAttribute('autocomplete', 'one-time-code');
         expect(code).toHaveAttribute('maxlength', '6');
-        expect(mocks.begin).toHaveBeenCalledWith('new@example.invalid', 'test-invite');
+        expect(mocks.begin).toHaveBeenCalledWith('new@example.invalid', 'test-invite', 'temporary-pass');
         fireEvent.change(code, { target: { value: '012345' } });
         fireEvent.click(screen.getByRole('button', { name: 'Підтвердити й створити акаунт' }));
         await waitFor(() => expect(mocks.confirm).toHaveBeenCalledWith('test-challenge', '012345', 'temporary-pass'));
         await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith('/login?invite=test-invite'));
     });
+
+    it('goes directly to login for an ordinary account outside the pilot', async () => {
+        mocks.begin.mockResolvedValue({ registered: true });
+        render(<RegisterForm />);
+        fireEvent.change(screen.getByLabelText('Електронна пошта'), { target: { value: 'outside@example.invalid' } });
+        fireEvent.change(screen.getByLabelText('Пароль'), { target: { value: 'temporary-pass' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Створити акаунт' }));
+        await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith('/login'));
+        expect(screen.queryByLabelText('Код із листа')).not.toBeInTheDocument();
+    });
+
 });

@@ -31,9 +31,13 @@ export default function RegisterForm({ invite }: { invite?: string }) {
                         setError("Скоротіть пароль і спробуйте ще раз.");
                         return;
                     }
-                    const result = await beginRegistration(email, invite);
+                    const result = await beginRegistration(email, invite, password);
                     if (result.error) setError(result.error);
-                    else if (result.challengeId) setChallengeId(result.challengeId);
+                    else if ("challengeId" in result && result.challengeId) setChallengeId(result.challengeId);
+                    else if ("registered" in result && result.registered) {
+                        setPassword("");
+                        router.replace("/login");
+                    }
                     return;
                 }
                 const result = await confirmRegistration(challengeId, code, password);
@@ -148,7 +152,7 @@ export default function RegisterForm({ invite }: { invite?: string }) {
                             {isPending && (
                                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                             )}
-                            {challengeId ? "Підтвердити й створити акаунт" : "Отримати код"}
+                            {challengeId ? "Підтвердити й створити акаунт" : "Створити акаунт"}
                         </Button>
                         {challengeId && <Button type="button" variant="outline" className="w-full" disabled={isPending}
                             onClick={() => { setChallengeId(undefined); setCode(""); setError(""); setSuccess(""); }}>Змінити пошту або почати знову</Button>}

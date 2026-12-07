@@ -7,7 +7,7 @@ import { Prisma } from '@prisma/client';
 import { RegisterSchema } from '@/schemas';
 import { getRegistrationMailer } from '@/lib/invitation-email';
 import { readInviteToken } from '@/lib/invitation-token';
-import { usesInvitationEmailVerification } from '@/lib/invitation-pilot';
+import { usesInvitationEmailVerification, usesRegistrationEmailVerification } from '@/lib/invitation-pilot';
 import { emailCodeDigest, EMAIL_CODE_LIFETIME_MS, EMAIL_CODE_MAX_ATTEMPTS, EMAIL_CODE_MAX_SENDS,
     EMAIL_CODE_RESEND_MS, hasEmailCodeSecret, newEmailCode, verifyEmailCode } from '@/lib/email-verification-code';
 import { z } from 'zod';
@@ -40,12 +40,17 @@ async function reserveRegistrationMail(tx: Prisma.TransactionClient, now: Date) 
     }
 }
 
-export async function beginRegistration(value: unknown, rawInvite?: string) {
+function readNewPassword(value: unknown) {
+    const password = RegisterSchema.shape.password.max(72).safeParse(value);
+    return password.success && Buffer.byteLength(password.data, 'utf8') <= 72 ? password.data : null;
+}
+
+export async function beginRegistration(value: unknown, rawInvite?: string, rawPassword?: string) {
     const emailResult = emailSchema.safeParse(value);
     if (!emailResult.success) return { error: 'Вкажіть дійсну електронну пошту.' };
     const email = emailResult.data;
-    const mail = getRegistrationMailer();
-    if (!mail || !hasEmailCodeSecret()) return { error: unavailable };
+    const password = readNewPassword(rawPassword);
+    if (!password) return { error: 'Вкажіть пароль від 6 символів. Якщо пароль дуже довгий, скоротіть його.' };
 
     try {
         const now = new Date();
@@ -63,6 +68,21 @@ export async function beginRegistration(value: unknown, rawInvite?: string) {
             return { error: 'Використайте пошту із чинного запрошення.' };
         }
 
+        if (!usesRegistrationEmailVerification(email, !!invitation, process.env, now)) {
+            const passwordHash = await bcrypt.hash(password, 10);
+            // Don't create a legacy account if the pilot was switched on while preparing the hash.
+            if (usesRegistrationEmailVerification(email, !!invitation)) return { error: 'Налаштування змінилися. Спробуйте ще раз.' };
+            try {
+                await db.user.create({ data: { email, passwordHash } });
+                return { registered: true as const };
+            } catch (error) {
+                if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') return { error: present };
+                return { error: 'Не вдалося створити акаунт. Спробуйте пізніше.' };
+            }
+        }
+
+        const mail = getRegistrationMailer();
+        if (!mail || !hasEmailCodeSecret()) return { error: unavailable };
         const id = randomUUID();
         const code = newEmailCode();
         // Reserve before sending. The continuation ID stays in the registration browser, not in email.
@@ -97,7 +117,8 @@ export async function resendRegistrationCode(id: string) {
     try {
         const now = new Date();
         const row = await db.registrationChallenge.findUnique({ where: { id } });
-        if (!row || row.expiresAt <= now) return { error: expired };
+        if (!row || row.expiresAt <= now ||
+            !usesRegistrationEmailVerification(row.email, !!row.invitationId, process.env, now)) return { error: expired };
         if (row.attempts >= EMAIL_CODE_MAX_ATTEMPTS || row.sends >= EMAIL_CODE_MAX_SENDS) {
             return { error: 'Вичерпано ліміт. Спробуйте знову після завершення строку дії коду.' };
         }
@@ -133,15 +154,16 @@ export async function confirmRegistration(id: string, code: string, password: st
     if (!challengeIdSchema.safeParse(id).success || typeof code !== 'string' || !/^\d{6}$/.test(code.trim())) {
         return { error: 'Введіть 6 цифр із листа.' };
     }
-    const validatedPassword = RegisterSchema.shape.password.max(72).safeParse(password);
-    if (!validatedPassword.success || Buffer.byteLength(validatedPassword.data, 'utf8') > 72) {
+    const newPassword = readNewPassword(password);
+    if (!newPassword) {
         return { error: 'Вкажіть пароль від 6 символів. Якщо пароль дуже довгий, скоротіть його.' };
     }
     try {
         // The password never gets stored until the code is verified. Unknown/invalid codes avoid bcrypt work.
         const startedAt = new Date();
         const row = await db.registrationChallenge.findUnique({ where: { id } });
-        if (!row || row.expiresAt <= startedAt) return { error: expired };
+        if (!row || row.expiresAt <= startedAt ||
+            !usesRegistrationEmailVerification(row.email, !!row.invitationId, process.env, startedAt)) return { error: expired };
         if (row.attempts >= EMAIL_CODE_MAX_ATTEMPTS) return { error: 'Забагато спроб. Зачекайте, доки код прострочиться.' };
         if (!verifyEmailCode('registration', [id, row.email], code, row.codeDigest)) {
             await db.registrationChallenge.updateMany({
@@ -150,10 +172,11 @@ export async function confirmRegistration(id: string, code: string, password: st
             });
             return { error: 'Код не підходить. Перевірте цифри або надішліть новий код.' };
         }
-        const passwordHash = await bcrypt.hash(validatedPassword.data, 10);
+        const passwordHash = await bcrypt.hash(newPassword, 10);
 
         return await db.$transaction(async tx => {
             const now = new Date();
+            if (!usesRegistrationEmailVerification(row.email, !!row.invitationId, process.env, now)) return { error: expired };
             const claimed = await tx.registrationChallenge.deleteMany({
                 where: { id, codeDigest: row.codeDigest, expiresAt: { gt: now }, attempts: { lt: EMAIL_CODE_MAX_ATTEMPTS } },
             });
