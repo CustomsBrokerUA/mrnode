@@ -1,4 +1,5 @@
 import { auth } from "@/auth";
+import { getArchiveFormPilotContext } from "@/lib/archive-form-pilot-access";
 import { redirect } from "next/navigation";
 import CompaniesPageClient from "./page-client";
 
@@ -9,5 +10,6 @@ export default async function CompaniesPage() {
     redirect("/login");
   }
 
-  return <CompaniesPageClient />;
+  const pilot = await getArchiveFormPilotContext();
+  return <CompaniesPageClient pilotCompanyId={pilot?.companyId} />;
 }

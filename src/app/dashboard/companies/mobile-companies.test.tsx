@@ -1,0 +1,116 @@
+import React from 'react';
+import { render, fireEvent, screen, within, waitFor } from '@testing-library/react';
+import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
+import CompaniesPageClient from './page-client';
+
+const { companyMocks } = vi.hoisted(() => ({ companyMocks: {
+  fetch: vi.fn(),
+  activate: vi.fn(),
+  delete: vi.fn(),
+  restore: vi.fn(),
+  leave: vi.fn(),
+  logs: vi.fn(),
+  path: { refresh: vi.fn() },
+} }));
+vi.mock('next/navigation', () => ({ usePathname: () => '/dashboard/companies', useRouter: () => companyMocks.path }));
+vi.mock('@/actions/companies', () => ({
+  getUserCompanies: companyMocks.fetch, setActiveCompany: companyMocks.activate, deleteCompany: companyMocks.delete,
+  restoreCompany: companyMocks.restore, leaveCompany: companyMocks.leave, getCompanyOperationLogs: companyMocks.logs,
+}));
+vi.mock('@/components/company-members-modal', () => ({
+  default: ({ isOpen, companyId, currentUserRole }: { isOpen: boolean; companyId: string; currentUserRole: string }) =>
+    isOpen ? <p>Тест учасників: {companyId} / {currentUserRole}</p> : null,
+}));
+vi.mock('@/components/company-audit-log-modal', () => ({
+  default: ({ isOpen, companyId }: { isOpen: boolean; companyId: string }) => isOpen ? <p>Тест історії: {companyId}</p> : null,
+}));
+
+const name = 'Демо об’єднання з міжнародної торгівлі та митного оформлення з представництвом в Україні';
+const items = [
+  { id: 'fop', name, edrpou: '00000001', role: 'OWNER', isActiveCompany: true, declarationsCount: 28, syncHistoryCount: 6 },
+  { id: 'other', name: 'Інша тестова компанія', edrpou: '00000002', role: 'VIEWER', isActiveCompany: false, declarationsCount: 14, syncHistoryCount: 3 },
+  { id: 'gone', name: 'Видалена тестова компанія', edrpou: '00000003', role: 'OWNER', isActiveCompany: false, declarationsCount: 0, syncHistoryCount: 0, deletedAt: new Date() },
+];
+let phone = true;
+beforeEach(() => {
+  vi.clearAllMocks();
+  phone = true;
+  vi.stubGlobal('matchMedia', (media: string) => ({ matches: phone, media, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  vi.stubGlobal('confirm', vi.fn(() => false));
+  companyMocks.fetch.mockImplementation(async (deleted: boolean) => ({
+    success: true,
+    companies: items.filter(company => deleted || !company.deletedAt),
+  }));
+  companyMocks.activate.mockResolvedValue({ success: true, companyId: 'other' });
+});
+afterEach(() => vi.unstubAllGlobals());
+const openMore = (companyName: string) => fireEvent.click(screen.getByRole('button', { name: 'Інші дії: ' + companyName }));
+
+describe('FOP-only mobile companies', () => {
+  it('keeps full names and roles, exposes a separate add link and keeps all counts with the active-company settings', async () => {
+    render(<CompaniesPageClient pilotCompanyId="fop" />);
+    const heading = await screen.findByRole('heading', { name });
+    expect(heading).not.toHaveClass('truncate');
+    expect(screen.getByText('Переглядач без права редагування')).toBeVisible();
+    expect(screen.getByRole('link', { name: /Додати компанію/ })).toHaveAttribute('href', '/dashboard/companies/new');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Відкрити компанію' }));
+    const sheet = screen.getByRole('dialog', { name: 'Дані компанії' });
+    expect(within(sheet).getByText('28')).toBeVisible();
+    expect(within(sheet).getByText('6')).toBeVisible();
+    expect(within(sheet).getByRole('link', { name: /Налаштування активної/ })).toHaveAttribute('href', '/dashboard/settings#companyName');
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Закрити панель' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('passes company IDs and role to real modal handlers, and preserves mutation confirmation', async () => {
+    render(<CompaniesPageClient pilotCompanyId="fop" />);
+    await screen.findByText('Власник компанії');
+    openMore(name);
+    let sheet = screen.getByRole('dialog', { name: 'Дії з компанією' });
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Учасники' }));
+    expect(screen.getByText('Тест учасників: fop / OWNER')).toBeVisible();
+    openMore(name);
+    sheet = screen.getByRole('dialog', { name: 'Дії з компанією' });
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Історія змін' }));
+    expect(screen.getByText('Тест історії: fop')).toBeVisible();
+    openMore(name);
+    fireEvent.click(screen.getByRole('button', { name: 'Видалити компанію' }));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('90 днів'));
+    expect(companyMocks.delete).not.toHaveBeenCalled();
+
+    openMore(items[1].name);
+    sheet = screen.getByRole('dialog', { name: 'Дії з компанією' });
+    expect(within(sheet).queryByRole('button', { name: 'Видалити компанію' })).not.toBeInTheDocument();
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Вийти з компанії' }));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('хочете вийти'));
+    expect(companyMocks.leave).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Показати видалені' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Відновити компанію' }));
+    expect(confirm).toHaveBeenCalledWith('Відновити цю компанію?');
+    expect(companyMocks.restore).not.toHaveBeenCalled();
+  });
+
+  it('returns to the legacy layout immediately after switching to a different company', async () => {
+    render(<CompaniesPageClient pilotCompanyId="fop" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Зробити активною' }));
+    await waitFor(() => expect(companyMocks.activate).toHaveBeenCalledWith('other'));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Інші дії:/ })).not.toBeInTheDocument());
+    expect(screen.getByRole('heading', { name })).toHaveClass('truncate');
+    expect(companyMocks.path.refresh).toHaveBeenCalled();
+  });
+
+  it('does not expose mobile pilot controls on desktop or for an unverified active company', async () => {
+    phone = false;
+    const desktop = render(<CompaniesPageClient pilotCompanyId="fop" />);
+    expect(await screen.findByRole('heading', { name })).toHaveClass('truncate');
+    expect(screen.queryByRole('button', { name: /^Інші дії:/ })).not.toBeInTheDocument();
+    desktop.unmount();
+
+    phone = true;
+    render(<CompaniesPageClient pilotCompanyId="other" />);
+    expect(await screen.findByRole('heading', { name })).toHaveClass('truncate');
+    expect(screen.queryByRole('button', { name: /^Інші дії:/ })).not.toBeInTheDocument();
+  });
+});

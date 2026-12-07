@@ -150,3 +150,10 @@
     :global(.dark) .mobileActions, :global(.dark) .descriptionDialog { background: #13263c; color: #e3efff; border-color: #405978; }
     :global(.dark) .mobileActions :is(button,select) { background: #203953; color: #e3efff; border-color: #55728e; }
 }
+
+/* A selected graph remains exactly where it was when the dashboard main locks. */
+:global(main):has(.graphMobile) { scrollbar-gutter: stable; }
+/* The in-form picker remains as a visual shortcut; the separate dock has 44px controls. */
+.graphMobile .paperWrap .itemPicker button { width: 22px; height: 18px; }
+.graphMobile .paperWrap .itemPicker svg { width: 14px; height: 14px; }
+.graphMobile .paperWrap .itemSelect { min-width: 29px; font-size: .63rem; }

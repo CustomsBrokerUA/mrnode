@@ -340,7 +340,7 @@ export default function DeclarationDetailsClient({ declaration, formPilot = fals
                     {!formBoxes && <p className="mb-3 text-sm text-slate-600" role="status">
                         Бланк не вдалося заповнити. Повні дані доступні у вкладці «Таблиця граф».
                     </p>}
-                    <DeclarationPaper
+                    <DeclarationPaper mobileGraphSheet={isMobilePilot}
                         boxes={{ ...formBoxes, ...(!formBoxes?.A && header.mrn ? { A: header.mrn } : {}) }}
                         controls={{
                             items: goods.map(item => ({

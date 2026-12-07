@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { Button } from '@/components/ui';
 import { FORM_FIELDS } from './form-fields';
 import { lockDialogBackground } from '@/lib/dialog-scroll-lock';
+import { MobileWorkspaceSheet } from '../../../mobile/workspace-sheet';
 import styles from './pilot-declaration.module.css';
 
 type BoxValue = string | number | readonly (string | number)[] | null;
@@ -64,11 +65,21 @@ type DetailControls = {
 };
 const usdFormat = new Intl.NumberFormat('uk-UA', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
 
-export function DeclarationPaper({ boxes, controls }: { boxes: PilotDeclarationBoxes | null | undefined; controls?: DetailControls }) {
+const goodsGraph = new Set(['31', '32', '33', '34', '35', '36', '37', '38', '39', '40', '41', '42', '43', '44', '45', '46', '47']);
+type PaperPosition = { target: HTMLElement | SVGElement; main: HTMLElement | null; top: number; left: number; x: number; y: number };
+
+export function DeclarationPaper({ boxes, controls, mobileGraphSheet = false }: {
+    boxes: PilotDeclarationBoxes | null | undefined; controls?: DetailControls; mobileGraphSheet?: boolean;
+}) {
     const id = useId();
     const [selected, setSelected] = useState<string | null>(null);
+    const [graphOpen, setGraphOpen] = useState(false);
+    const paperPosition = useRef<PaperPosition | null>(null);
+    const closeFrame = useRef<number | null>(null);
     const selectedField = FORM_FIELDS.find(([key]) => key === selected);
-    const selectedRows = selected ? boxRows(boxes, selected) : [];
+    const selectedRows = selected === '31' && mobileGraphSheet && controls?.description
+        ? [controls.description] : selected ? boxRows(boxes, selected) : [];
+    const selectedItem = selected && goodsGraph.has(selected) ? controls?.items[controls.activeItem]?.number : undefined;
     const selectionOrigin = useRef<HTMLElement | SVGElement | null>(null);
     const dialogHeading = useRef<HTMLHeadingElement>(null);
     const selector = useRef<HTMLSelectElement>(null);
@@ -88,15 +99,48 @@ export function DeclarationPaper({ boxes, controls }: { boxes: PilotDeclarationB
         releaseDescriptionLock.current = lockDialogBackground();
     };
 
+    useEffect(() => () => {
+        if (closeFrame.current !== null) cancelAnimationFrame(closeFrame.current);
+    }, []);
+
     function select(key: string, trigger: HTMLElement | SVGElement) {
         selectionOrigin.current = trigger;
-        if (selected === key) dialogHeading.current?.focus();
+        if (mobileGraphSheet) {
+            const main = trigger.closest('main');
+            paperPosition.current = {
+                target: trigger, main, top: main?.scrollTop ?? 0, left: main?.scrollLeft ?? 0,
+                x: window.scrollX, y: window.scrollY,
+            };
+            setSelected(key);
+            setGraphOpen(true);
+        } else if (selected === key) dialogHeading.current?.focus();
         else setSelected(key);
     }
 
+    function closeGraph(afterClose?: () => void) {
+        const before = paperPosition.current;
+        paperPosition.current = null;
+        setGraphOpen(false);
+        if (closeFrame.current !== null) cancelAnimationFrame(closeFrame.current);
+        // Native dialog cleanup returns focus; restore the correct inner scroller
+        // after that cleanup, without moving a focused SVG box into a new position.
+        closeFrame.current = requestAnimationFrame(() => {
+            closeFrame.current = null;
+            if (before?.target.isConnected) {
+                before.target.focus({ preventScroll: true });
+                if (before.main?.isConnected) {
+                    before.main.scrollTop = before.top;
+                    before.main.scrollLeft = before.left;
+                }
+                if (window.scrollX !== before.x || window.scrollY !== before.y) window.scrollTo(before.x, before.y);
+            }
+            afterClose?.();
+        });
+    }
+
     useEffect(() => {
-        if (selected) dialogHeading.current?.focus();
-    }, [selected]);
+        if (selected && !mobileGraphSheet) dialogHeading.current?.focus();
+    }, [selected, mobileGraphSheet]);
 
     function openByKeyboard(event: KeyboardEvent<SVGGElement>, key: string) {
         if (event.key !== 'Enter' && event.key !== ' ') return;
@@ -105,7 +149,7 @@ export function DeclarationPaper({ boxes, controls }: { boxes: PilotDeclarationB
     }
 
     return (
-        <section className="space-y-4" aria-label="Графи першої сторінки">
+        <section className={mobileGraphSheet ? `space-y-4 ${styles.graphMobile}` : "space-y-4"} aria-label="Графи першої сторінки">
             <div>
                 <h3 className="text-lg font-semibold">Перша сторінка митної декларації</h3>
                 <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Виберіть графу на бланку або у списку, щоб прочитати її значення.</p>
@@ -125,7 +169,7 @@ export function DeclarationPaper({ boxes, controls }: { boxes: PilotDeclarationB
                 <option value="" disabled>Номер і назва графи</option>
                 {FORM_FIELDS.map(([key, , , , , label]) => <option value={key} key={key}>{key} · {label}</option>)}
             </select>
-            {selectedField && (
+            {selectedField && !mobileGraphSheet && (
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-800" aria-labelledby={`${id}-selected`}>
                     <h4 ref={dialogHeading} tabIndex={-1} id={`${id}-selected`} className="font-semibold">
                         Графа {selectedField[0]} · {selectedField[5]}
@@ -145,6 +189,27 @@ export function DeclarationPaper({ boxes, controls }: { boxes: PilotDeclarationB
                         else selector.current?.focus();
                     }}><ArrowLeft className="mr-1 h-4 w-4" aria-hidden="true" />До вибору графи</Button>
                 </div>
+            )}
+            {mobileGraphSheet && selectedField && (
+                <MobileWorkspaceSheet
+                    open={graphOpen}
+                    onClose={() => closeGraph()}
+                    title={`Графа ${selectedField[0]} · ${selectedField[5]}`}
+                    footer={<Button type="button" variant="outline" className="min-h-11" onClick={() => closeGraph()}>До бланка</Button>}
+                >
+                    {selectedItem !== undefined && <p className="mb-2 text-sm font-semibold text-slate-600 dark:text-slate-300">Товар №{selectedItem}</p>}
+                    {selectedRows.length ? (
+                        <div className="space-y-2">
+                            {selectedRows.map((row, index) => <p key={index} className="whitespace-pre-wrap [overflow-wrap:anywhere]">{row}</p>)}
+                        </div>
+                    ) : <p className="text-sm text-slate-600 dark:text-slate-300">Для цієї графи немає доступних даних.</p>}
+                    {controls?.openInvoice && selected === '31' && <Button type="button" variant="outline" className="mt-3 min-h-11" onClick={() => closeGraph(controls.openInvoice)}>
+                        Електронний інвойс
+                    </Button>}
+                    {controls && selected === 'C' && <Button type="button" variant="outline" className="mt-3 min-h-11" onClick={() => closeGraph(controls.openCustomsOffice)}>
+                        Реквізити митниці
+                    </Button>}
+                </MobileWorkspaceSheet>
             )}
             <div className={styles.paperWrap}>
             <svg className={styles.paper} viewBox="12 20 858 1200" role="group" aria-label="Бланк першої сторінки митної декларації">
