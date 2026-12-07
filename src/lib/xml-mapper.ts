@@ -176,6 +176,7 @@ export interface MappedGeneralPayment {
     promissoryNoteDate: string; // ccd_48_02
     docNumber: string;      // ccd_ndoc
     payer: string;          // ccd_payer
+    vatCreditCode?: string; // ccd_vat_cred_code
     penaltyCode: string;    // ccd_pay_code_sub (AK only)
     direction: string;      // ccd_pay_dir (AK only)
     correctionBasis: string; // ccd_pay_src (AK only)
@@ -751,6 +752,7 @@ export function mapXmlToDeclaration(xmlString: string | null): MappedDeclaration
                 promissoryNoteDate: formatDate(t.ccd_48_02),
                 docNumber: safeStringify(t.ccd_ndoc),
                 payer: safeStringify(t.ccd_payer),
+                vatCreditCode: safeStringify(t.ccd_vat_cred_code),
                 penaltyCode: safeStringify(t.ccd_pay_code_sub),
                 direction: safeStringify(t.ccd_pay_dir),
                 correctionBasis: safeStringify(t.ccd_pay_src),

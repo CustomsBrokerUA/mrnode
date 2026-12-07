@@ -1,4 +1,5 @@
 import { getArchiveFormPilotContext } from "@/lib/archive-form-pilot-access";
+import { canDownloadDeclarationPdf } from "@/lib/declaration-pdf/archive-source";
 import { getDeclarationById } from "@/actions/analytics";
 import { notFound } from "next/navigation";
 import DeclarationDetailsClient from "./page-client";
@@ -13,12 +14,12 @@ export default async function DeclarationDetailsPage({ params }: { params: Promi
         notFound();
     }
 
-    const pilot = await getArchiveFormPilotContext();
+    const [pilot, pdfPilot] = await Promise.all([getArchiveFormPilotContext(), canDownloadDeclarationPdf(id)]);
 
     return (
         <>
             <div className="hidden">{new Date().toISOString()}</div>
-            <DeclarationDetailsClient key={id} declaration={declaration} formPilot={pilot?.companyId === declaration.companyId} />
+            <DeclarationDetailsClient key={id} declaration={declaration} formPilot={pilot?.companyId === declaration.companyId} pdfPilot={pdfPilot} />
         </>
     );
 }
