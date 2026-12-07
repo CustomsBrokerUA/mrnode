@@ -37,6 +37,8 @@ export default function CompanyMembersModal({ isOpen, onClose, companyId, curren
     const [members, setMembers] = useState<Member[]>([]);
     const [isLoading, setIsLoading] = useState(true);
     const [emailInvite, setEmailInvite] = useState('');
+    const [inviteLink, setInviteLink] = useState("");
+    const [inviteFeedback, setInviteFeedback] = useState("");
     const [roleInvite, setRoleInvite] = useState<'MEMBER' | 'VIEWER'>('MEMBER');
     const [isInviting, setIsInviting] = useState(false);
 
@@ -104,18 +106,18 @@ export default function CompanyMembersModal({ isOpen, onClose, companyId, curren
         if (!emailInvite) return;
 
         setIsInviting(true);
+        setInviteLink("");
+        setInviteFeedback("");
         try {
             const result = await inviteUser(companyId, emailInvite, roleInvite);
 
             if (result.success) {
                 if (result.method === 'NOTIFICATION') {
-                    toast.success(result.message || 'Користувача сповіщено!');
+                    setInviteFeedback(result.message || 'Користувача сповіщено!');
                     setEmailInvite('');
                 } else if (result.token) {
-                    // For development/demo purposes
-                    const inviteLink = `${window.location.origin}/invite/${result.token}`;
-                    navigator.clipboard.writeText(inviteLink);
-                    toast.success(`Запрошення створено! Посилання скопійовано: ${inviteLink}`);
+                    setInviteLink(`${window.location.origin}/invite/${result.token}`);
+                    setInviteFeedback("Запрошення створено. Передайте посилання учаснику; воно діє 7 днів.");
                     setEmailInvite('');
                 } else {
                     toast.success('Запрошення надіслано');
@@ -134,6 +136,12 @@ export default function CompanyMembersModal({ isOpen, onClose, companyId, curren
     useEffect(() => {
         if (isOpen && mobilePilot) return lockDialogBackground();
     }, [isOpen, mobilePilot]);
+    useEffect(() => {
+        if (!isOpen) {
+            setInviteLink("");
+            setInviteFeedback("");
+        }
+    }, [isOpen, companyId]);
     const canManage = currentUserRole === 'OWNER';
     const nativeRoleClass = 'min-h-11 min-w-0 w-full rounded-lg border border-slate-300 bg-white px-2 text-base text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
 
@@ -184,10 +192,23 @@ export default function CompanyMembersModal({ isOpen, onClose, companyId, curren
                                         </SelectContent>
                                     </Select>}
                                     <Button type="submit" size="lg" className="h-11 px-6 text-base whitespace-nowrap" disabled={isInviting || !emailInvite}>
-                                        {isInviting ? '...' : 'Надіслати'}
+                                        {isInviting ? '…' : 'Створити запрошення'}
                                     </Button>
                                 </div>
                             </form>
+                            {inviteFeedback && <p className="mt-3 text-sm" role="status">{inviteFeedback}</p>}
+                            {inviteLink && <div className="mt-2 flex flex-wrap items-center gap-2">
+                                <input aria-label="Посилання на запрошення" className="min-w-0 flex-1 rounded-lg border p-2 text-sm"
+                                    readOnly value={inviteLink} onFocus={e => e.currentTarget.select()} />
+                                <Button type="button" variant="outline" onClick={async () => {
+                                    try {
+                                        await navigator.clipboard.writeText(inviteLink);
+                                        setInviteFeedback("Посилання скопійовано. Передайте його учаснику.");
+                                    } catch {
+                                        setInviteFeedback("Не вдалося скопіювати автоматично. Виділіть посилання й скопіюйте вручну.");
+                                    }
+                                }}>Скопіювати</Button>
+                            </div>}
                         </div>
                     )}
 

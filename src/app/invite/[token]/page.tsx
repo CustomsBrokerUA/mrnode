@@ -1,32 +1,21 @@
+import Link from "next/link";
 import { getInvitationByToken } from "@/actions/companies";
 import { InviteClient } from "./invite-client";
-import { notFound } from "next/navigation";
 
-type PageProps = {
-    params: Promise<{ token: string }>;
-};
+export const metadata = { title: "Запрошення до компанії | MRNode", robots: { index: false, follow: false }, referrer: "no-referrer" as const };
 
-export default async function InvitePage({ params }: PageProps) {
+export default async function InvitePage({ params }: { params: Promise<{ token: string }> }) {
     const { token } = await params;
-
-    const result = await getInvitationByToken(token);
-
-    if (result.error && result.error === "Запрошення не знайдено") {
-        notFound();
-    }
-
-    // Cast invitation to the expected type if needed or rely on implicit compat
-    const invitationData = result.success ? result.invitation : null;
-
+    const { invitation, error } = await getInvitationByToken(token);
     return (
-        <div className="flex min-h-screen items-center justify-center bg-gray-50 dark:bg-slate-950 py-12 px-4 sm:px-6 lg:px-8">
-            <div className="w-full max-w-md space-y-8">
-                <InviteClient
-                    initialData={invitationData}
-                    error={result.error}
-                    token={token}
-                />
-            </div>
-        </div>
+        <main className="flex min-h-dvh items-center justify-center bg-slate-50 p-4 dark:bg-slate-950">
+            {invitation ? <InviteClient data={invitation} token={token} /> : (
+                <section className="w-full max-w-md space-y-4 rounded-xl bg-white p-6 shadow dark:bg-slate-900">
+                    <h1 className="text-xl font-semibold">{error ?? "Запрошення недійсне"}</h1>
+                    {!error?.includes("вже прийнято") && <p>Попросіть власника компанії створити нове запрошення.</p>}
+                    <Link href="/dashboard/companies" className="underline underline-offset-4">Перейти до своїх компаній</Link>
+                </section>
+            )}
+        </main>
     );
 }

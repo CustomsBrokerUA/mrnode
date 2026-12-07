@@ -265,6 +265,8 @@ model CompanyInvitation {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   acceptedAt DateTime?
+  emailCodeHash String?
+  emailCodeExpiresAt DateTime?
   
   @@index([companyId])
   @@index([email])

@@ -9,7 +9,7 @@ export const register = async (values: z.infer<typeof RegisterSchema>) => {
     const validatedFields = RegisterSchema.safeParse(values);
 
     if (!validatedFields.success) {
-        return { error: "Invalid fields!" };
+        return { error: "Вкажіть дійсну пошту та пароль щонайменше з 6 символів." };
     }
 
     const { email, password, name } = validatedFields.data;
@@ -20,7 +20,7 @@ export const register = async (values: z.infer<typeof RegisterSchema>) => {
     });
 
     if (existingUser) {
-        return { error: "Email already in use!" };
+        return { error: "Ця пошта вже зареєстрована. Увійдіть в акаунт." };
     }
 
     await db.user.create({
@@ -31,5 +31,5 @@ export const register = async (values: z.infer<typeof RegisterSchema>) => {
         },
     });
 
-    return { success: "User created!" };
+    return { success: "Акаунт створено. Переходимо до входу…" };
 };
