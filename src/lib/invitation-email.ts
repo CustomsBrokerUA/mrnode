@@ -25,22 +25,63 @@ export function isInvitationCodeValid(invitation: {
     );
 }
 
-export function getInvitationMailer() {
+function getMailTransport() {
     const key = process.env.MRNODE_INVITE_MAIL_KEY?.trim();
     const from = process.env.MRNODE_INVITE_MAIL_FROM?.trim();
     if (!key || !from) return null;
+    return async (email: string, subject: string, text: string, idempotencyKey?: string) => {
+        const headers: Record<string, string> = {
+            Authorization: `Bearer ${key}`, 'Content-Type': 'application/json',
+        };
+        if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
+        let response: Response;
+        try {
+            response = await fetch('https://api.resend.com/emails', {
+                method: 'POST', headers,
+                body: JSON.stringify({ from, to: [email], subject, text }),
+                cache: 'no-store', signal: AbortSignal.timeout(8_000),
+            });
+        } catch {
+            console.warn('[invite-mail] provider connection failed');
+            throw new Error('Confirmation delivery failed');
+        }
+        if (!response.ok) {
+            console.warn('[invite-mail] provider rejected request', { status: response.status });
+            throw new Error('Confirmation delivery failed');
+        }
+    };
+}
+
+export function getInvitationMailer() {
+    const send = getMailTransport();
+    if (!send) return null;
     return async (email: string, code: string) => {
         const formatted = code.match(/.{4}/g)?.join(' ') ?? code;
-        const response = await fetch('https://api.resend.com/emails', {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                from, to: [email], subject: 'Підтвердження пошти для запрошення до MRNode',
-                text: `Ваш код підтвердження: ${formatted}\n\nКод дійсний 15 хвилин. Введіть його на сторінці запрошення в MRNode. Якщо ви не запитували код, проігноруйте цей лист.`,
-            }),
-            cache: 'no-store',
-            signal: AbortSignal.timeout(8_000),
-        });
-        if (!response.ok) throw new Error('Confirmation delivery failed');
+        await send(email, 'Підтвердження пошти для запрошення до MRNode',
+            `Ваш код підтвердження: ${formatted}\n\nКод дійсний 15 хвилин. Введіть його на сторінці запрошення в MRNode. Якщо ви не запитували код, проігноруйте цей лист.`);
     };
+}
+
+export function getMailProbePlan(recipient: string | undefined, now = new Date()) {
+    const email = recipient?.trim();
+    // Exactly one fixed mailbox, never a recipient supplied in a browser request.
+    if (!email || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email)) return null;
+    const hour = now.toISOString().slice(0, 13);
+    return {
+        email, subject: `[MRNode delivery check] ${hour}Z`,
+        idempotencyKey: `mrnode-invite-probe/${hour}`,
+    };
+}
+
+export async function runInvitationMailProbe(now = new Date()) {
+    const send = getMailTransport();
+    const plan = getMailProbePlan(process.env.MRNODE_INVITE_MONITOR_TO, now);
+    if (!send || !plan) return { error: "Перевірку доставки ще не налаштовано." };
+    try {
+        await send(plan.email, plan.subject, 'Автоматична перевірка доставки MRNode. Це не код входу.',
+            plan.idempotencyKey);
+        return { accepted: true, subject: plan.subject };
+    } catch {
+        return { error: "MRNode не отримав підтвердження надсилання від поштового сервісу." };
+    }
 }
