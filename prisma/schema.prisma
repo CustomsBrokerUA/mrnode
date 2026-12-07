@@ -468,3 +468,16 @@ model DeclarationRestoreJob {
   @@index([status, leaseUntil])
   @@index([companyId, updatedAt, id])
 }
+
+
+// Only synthetic mail checks. No mailbox data, user codes or provider payloads.
+model InviteMailHealth {
+  id              String   @id
+  subject         String?
+  probeStartedAt  DateTime?
+  probeAcceptedAt DateTime?
+  observedAt      DateTime
+  status          String
+  incident        String?
+  lastDeliveredAt DateTime?
+}

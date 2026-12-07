@@ -76,12 +76,12 @@ export function getMailProbePlan(recipient: string | undefined, now = new Date()
 export async function runInvitationMailProbe(now = new Date()) {
     const send = getMailTransport();
     const plan = getMailProbePlan(process.env.MRNODE_INVITE_MONITOR_TO, now);
-    if (!send || !plan) return { error: "Перевірку доставки ще не налаштовано." };
+    if (!send || !plan) return { kind: "unavailable" as const, error: "Перевірку доставки ще не налаштовано." };
     try {
         await send(plan.email, plan.subject, 'Автоматична перевірка доставки MRNode. Це не код входу.',
             plan.idempotencyKey);
-        return { accepted: true, subject: plan.subject };
+        return { accepted: true as const, subject: plan.subject };
     } catch {
-        return { error: "MRNode не отримав підтвердження надсилання від поштового сервісу." };
+        return { kind: "provider-failure" as const, error: "MRNode не отримав підтвердження надсилання від поштового сервісу." };
     }
 }
