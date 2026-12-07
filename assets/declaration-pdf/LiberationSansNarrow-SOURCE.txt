@@ -1,0 +1,8 @@
+Liberation Sans Narrow Regular, unmodified release 1.07.6.
+Corresponding source (including build scripts):
+https://github.com/liberationfonts/liberation-sans-narrow/tree/5462920fee502b688604472e65af49af951bdd56
+https://github.com/liberationfonts/liberation-sans-narrow/archive/5462920fee502b688604472e65af49af951bdd56.tar.gz
+Binary release used by LibreOffice:
+https://dev-www.libreoffice.org/src/liberation-narrow-fonts-ttf-1.07.6.tar.gz
+SHA256 of release tarball: 8879d89b5ff7b506c9fc28efc31a5c0b954bbe9333e66e5283d27d20a8519ea3
+See the accompanying license, GPL v2 and PDF embedding exception.

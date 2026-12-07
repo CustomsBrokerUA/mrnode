@@ -8,10 +8,12 @@ import { planBox } from './print-overflow';
 
 const WIDTH = 595.32, HEIGHT = 841.92;
 const HEAD = '#000000', LABEL = '#808080', GRID = '#808080';
-const BODY = 'Body', SMALL = 'Label';
+const BODY = 'Body', SMALL = 'Label', NARROW = 'Narrow';
+const MONO_SIZE = 11.52, NARROW_SIZE = 9;
+type Align = false | true | 'right';
 const fonts = () => {
   const root = join(process.cwd(),'assets','declaration-pdf');
-  return { body:process.env.MRNODE_COURIER_NEW_FILE||join(root,'NimbusMonoPS-Regular.ttf'), label:join(root,'LiberationSans-Regular.ttf') };
+  return { body:process.env.MRNODE_COURIER_NEW_FILE||join(root,'NimbusMonoPS-Regular.ttf'), label:join(root,'LiberationSans-Regular.ttf'), narrow:join(root,'LiberationSansNarrow-Regular.ttf') };
 };
 type Doc = PDFKit.PDFDocument;
 type Region = readonly [x:number,y:number,w:number,h:number];
@@ -86,6 +88,11 @@ const GOOD_COLS: Record<string,readonly Region[]> = {
 function pen(doc:Doc,x:number,y:number,str:string,size=7,font=BODY,color=HEAD) {
   doc.font(font).fontSize(size).fillColor(color).text(str,x,y,{lineBreak:false});
 }
+function baseline(doc:Doc,x:number,y:number,str:string,size=MONO_SIZE,font=BODY,align:Align=false) {
+  doc.font(font).fontSize(size).fillColor(HEAD);
+  const w=doc.widthOfString(str);
+  doc.text(str,x-(align==='right'?w:align?w/2:0),y,{lineBreak:false,baseline:'alphabetic'});
+}
 function label(doc:Doc,x:number,y:number,str:string,maxWidth?:number) {
   doc.font(SMALL).fontSize(5);
   const width=doc.widthOfString(str);
@@ -118,14 +125,14 @@ export function printableLines(raw:string[], max:number, measure:(text:string)=>
   return output;
 }
 
-function renderRegion(doc:Doc, region:Region, values:string[]|undefined, fontSize=7, atomicRows=false, alignment:boolean|'right'=false): string[] {
+function renderRegion(doc:Doc, region:Region, values:string[]|undefined, fontSize=7, atomicRows=false, alignment:Align=false, font=BODY, leading=fontSize*1.2): string[] {
   if (!values?.length) return [];
-  const [x,y,w,h]=region, pitch=fontSize*1.2;
-  doc.font(BODY).fontSize(fontSize);
+  const [x,y,w,h]=region, pitch=leading;
+  doc.font(font).fontSize(fontSize);
   const fit=Math.max(1,Math.floor((h-2)/pitch));
   const {visible,remainder}=planBox(values,w-4,fit,t=>doc.widthOfString(t),atomicRows);
   const written=remainder.length?[...visible,doc.widthOfString(seeMore)<=w-4?seeMore:'*']:visible;
-  written.forEach((s,i)=>pen(doc,alignment==='right'?x+w-2-doc.widthOfString(s):alignment?x+(w-doc.widthOfString(s))/2:x+2,y+i*pitch,s,fontSize));
+  written.forEach((s,i)=>pen(doc,alignment==='right'?x+w-2-doc.widthOfString(s):alignment?x+(w-doc.widthOfString(s))/2:x+2,y+i*pitch,s,fontSize,font));
   return remainder;
 }
 function renderBoxes(doc:Doc, boxes:readonly Box[], rows:PrintBoxes, columns:PrintBoxes,
@@ -140,71 +147,81 @@ function renderBoxes(doc:Doc, boxes:readonly Box[], rows:PrintBoxes, columns:Pri
       if (!first) continue;
       label(doc,x+111.4,y+1.55,'№');
       const top=renderRegion(doc,[x+147.3,y-.1,w-149,13.3],[first.top].filter(Boolean),11.5,true);
-      const size=id==='9'?8.7:id==='14'?9:9.3;
+      const size=id==='9'?NARROW_SIZE:MONO_SIZE;
       const reservedBottom=first.bottom?12:0;
-      let body=renderRegion(doc,[x+.8,y+12,w-2,h-12-reservedBottom],first.lines,size);
-      const bottom=renderRegion(doc,[x+.8,y+h-12,w-2,12],[first.bottom].filter(Boolean),9.3,true);
+      let body=renderRegion(doc,[x+.8,y+12,w-2,h-12-reservedBottom],first.lines,size,false,false,id==='9'?NARROW:BODY,id==='9'?11.4:11.3);
+      const bottom=renderRegion(doc,[x+1.3,y+h-12,w-2,12],[first.bottom].filter(Boolean),MONO_SIZE,true);
       if (additional.length&&!body.length&&!top.length&&!bottom.length) {
         body=renderRegion(doc,[x+.8,y+12,w-2,h-12-reservedBottom],[...first.lines,seeMore],size).filter(s=>s!==seeMore);
       }
       remaining=[...top,...body,...bottom,...additional.flatMap(p=>[p.top,...p.lines,p.bottom].filter(Boolean))];
     }
     else if(id==='50') remaining=[
-      ...renderRegion(doc,[97.7,y-.2,176,14],columns['50-id'],11.5,true),
-      ...renderRegion(doc,[56.2,y+10,342,51],columns['50-body'],8.1),
+      ...renderRegion(doc,[97.7,y+0.3,176,14],columns['50-id'],11.5,true),
+      ...renderRegion(doc,[56.2,y+10,342,51],columns['50-body'],NARROW_SIZE,false,false,NARROW,10.5),
     ];
     else if(id==='12') remaining=renderRegion(doc,[x,y+y0+9.8,w,h-9.8],rows[id],11.5,true,true);
     else if(id==='52') remaining=[
       ...renderRegion(doc,[x,y+9,325,14],columns[id]?.[0]?[columns[id][0]]:[],8.2,true),
       ...renderRegion(doc,[381.36,y+10.5,19.8,12],columns[id]?.[1]?[columns[id][1]]:[],8.2,true),
     ];
-    else if(id==='30') remaining=renderRegion(doc,[194.08,314.4,120.7,14.4],rows[id],11.5,true);
+    else if(id==='30') remaining=renderRegion(doc,[194.08,316.3,120.7,12.5],rows[id],11.5,true);
     else if(id==='34') {
       label(doc,389.7,y+y0+7.5,'походж.');
       label(doc,383.5,y+y0+18,'a');
       label(doc,418.9,y+y0+18,'b');
-      remaining=renderRegion(doc,[386.8,y+y0+10.9,28,13.2],rows[id],11.5,true);
+      remaining=renderRegion(doc,[393.8,y+y0+11.5,25,12.6],rows[id],11.5,true);
     }
     else if(id==='43') {
       label(doc,547.5,y+y0+7.5,'Код');
       label(doc,561,y+y0+1.55,'МВ');
-      remaining=renderRegion(doc,[x,y+y0+11,w,h-11],rows[id],8.2,true);
+      remaining=renderRegion(doc,[x-1.7,y+y0+11,w,h-11],rows[id],MONO_SIZE,true);
     }
-    else if(id==='36') remaining=renderRegion(doc,[533.8,y+y0+9.9,42.3,14.1],rows[id],7.05,true);
-    else if(id==='31'&&graph31) {
-      const size=9.4, pitch=size*1.14, top=y+y0+8;
-      const maxLines=Math.floor((h-11)/pitch);
-      const suffix=[graph31.notice,...graph31.numberedRows].filter(Boolean);
-      doc.font(BODY).fontSize(size);
-      const width=w-4, measure=(line:string)=>doc.widthOfString(line);
-      const suffixLines=printableLines(suffix,width,measure);
-      if(suffixLines.length>=maxLines-1) {
-        // Several packaging/container lines: the ordered whole can continue
-        // on the addendum rather than hiding or reordering any data.
-        remaining=renderRegion(doc,[x,top,w,h-9],rows[id],size);
-      } else {
-        // Keep the invoice reference (end of point 1) before points 2 and 3.
-        const startLines=maxLines-suffixLines.length;
-        const desc=planBox(graph31.description?[graph31.description]:[],width,startLines,measure);
-        const visible=[...desc.visible,...(desc.remainder.length?[seeMore]:[]),...suffixLines];
-        visible.forEach((line,i)=>pen(doc,x+2,top+i*pitch,line,size));
-        remaining=desc.remainder;
-      }
+    else if(id==='36') remaining=renderRegion(doc,[533.8,y+y0+9.9,42.3,14.1],rows[id],NARROW_SIZE,true,false,NARROW);
+    else if (id==='31'&&graph31) {
+      // The invoice reference closes point 1. When any of this ordered text
+      // overflows, the addendum continues it and the form ends at the marker.
+      const pitch=9.06;
+      doc.font(BODY).fontSize(MONO_SIZE);
+      const values=[graph31.description,graph31.notice,...graph31.numberedRows].filter(Boolean);
+      const desc=planBox(values,w-5,11,t=>doc.widthOfString(t));
+      [...desc.visible,...(desc.remainder.length?[seeMore]:[])].forEach((line,i)=>
+        baseline(doc,x+3.3,y+y0+(y0>100&&item==='1'?13:14.2)+i*pitch,line));
+      remaining=desc.remainder;
     }
     else if (regions[id] && columns[id]) {
       const rs=regions[id];
-      const size=id==='22'||id==='33'||id==='20' ? 11.5 : id==='24'?9.5:id==='37'?9:8.2;
-      remaining=rs.flatMap(([cx,cy,cw,ch],i)=>renderRegion(doc,[cx,cy+y0,cw,ch],columns[id][i]?[columns[id][i]]:[],id==='20'&&i===2?8.2:size,true));
+      remaining=rs.flatMap(([cx,cy,cw,ch],i)=>{
+        const narrow=id==='37'&&i===1;
+        const dx=id==='24'?(i===0?4.5:12.5):id==='37'?(i===0?1.2:3.6):id==='33'?1.2:0;
+        const dy=id==='37'?(narrow?5.9:2.0):id==='24'||id==='22'?1.2:0;
+        return renderRegion(doc,[cx+dx,cy+y0+dy,cw-dx,ch-dy],columns[id][i]?[columns[id][i]]:[],
+          id==='20'&&i===2?8.2:narrow?NARROW_SIZE:MONO_SIZE,true,false,narrow?NARROW:BODY);
+      });
     } else {
-      const size=id==='31' ? 8.6 : id==='40' ? 7.8 : id==='23' ? 8.8 : ['2','8','9','14','7','35','38','41','42','45','46'].includes(id) ? 9.3 : 8.2;
+      const narrow=['7','23','35','38','42','45'].includes(id);
+      const mono=['5','6','17','15а','17а','19','25','26','32','34','46'].includes(id);
+      const size=narrow?NARROW_SIZE:mono?MONO_SIZE:id==='40'?7.8:8.2;
       const isCountry=id==='15а'||id==='17а',offset=isCountry?11.6:9;
       if(isCountry) {
         label(doc,x+1.35,y+y0+16,'a');
         label(doc,x+39,y+y0+16,'b');
       }
-      const numeric=['35','38','42','45','46'].includes(id);
-      const inset=numeric?(id==='35'||id==='38'?15:6):isCountry?12:0;
-      remaining=renderRegion(doc,[x+(isCountry?7.5:0),y+y0+offset+(numeric?1.6:0),w-inset,h-offset-(numeric?1.6:0)],rows[id],size,id==='40'||id==='B',numeric?'right':false);
+      // Offsets are derived from text baselines in the two customs samples.
+      const style:Record<string,[number,number,number,Align]>={
+        '5':[2,11.5,3,'right'], '6':[2,11.5,0,'right'],
+        '7':[-.5,11.7,0,false], '17':[0,11.9,0,false],
+        '15а':[15.4,11.5,8,false], '17а':[15.4,11.5,8,false],
+        '19':[0,10.3,0,true], '23':[5,13.4,2,'right'],
+        '25':[1,12.4,0,false], '26':[2.8,12.4,0,false],
+        '32':[4,10.2,0,false],
+        '35':[18,11.7,2,true], '38':[18,11.7,2,true],
+        '42':[0,12.2,3,'right'], '45':[0,11.3,4,'right'],
+        '46':[0,8.7,4,'right'],
+      };
+      const [dx,dy,right,align]=style[id]??[isCountry?7.5:0,offset,isCountry?12:0,false];
+      remaining=renderRegion(doc,[x+dx,y+y0+dy,w-dx-right,h-dy],rows[id],size,
+        id==='40'||id==='B'||!!style[id],align,narrow?NARROW:BODY);
     }
     if (remaining.length) carry.push({box:id,item,lines:remaining});
   }
@@ -214,57 +231,62 @@ function renderHeaderDetails(doc:Doc,data:DeclarationPrintData,carry:Need[]) {
   label(doc,367.9,161.25,'11  Країна, що торг./',45);
   label(doc,396.2,165.4,'Країна',19);
   label(doc,396.2,169.6,'виробн.',19);
-  const tradeRest=renderRegion(doc,[370,170.8,23.4,13.2],data.header['11'],10.7,true);
+  const tradeRest=renderRegion(doc,[377.5,170.3,25,14],data.header['11'],MONO_SIZE,true);
   if(tradeRest.length) carry.push({box:'11',lines:tradeRest});
   label(doc,318.4,280.9,'28  Фінансові та банківські дані');
-  const bankRest=renderRegion(doc,[316.08,287.9,260.8,40.7],data.header['28'],10);
+  const bank=data.header['28']??[];
+  const bankRest=bank.flatMap((line,i)=>{
+    const y=[286.6,296.6,316.4][i];
+    return y===undefined?[line]:renderRegion(doc,[316, y, 259, 13],[line],MONO_SIZE,true);
+  });
   if(bankRest.length) carry.push({box:'28',lines:bankRest});
   label(doc,57.5,305.8,'29  Митниця виїзду/в’їзду');
   for(const [i,line] of (data.header['29']??[]).entries()){
     if(i===0) {
-      const leftover=renderRegion(doc,[55.32,310.5,129.5,10],[line],9.1,true,true);
+      const leftover=renderRegion(doc,[117.5,309.3,67.3,13],[line],MONO_SIZE,true);
       if(leftover.length) carry.push({box:'29',lines:leftover});
     } else {
-      doc.font(SMALL).fontSize(7.2);
+      doc.font(NARROW).fontSize(NARROW_SIZE);
       const width=doc.widthOfString(line);
-      if(width<=126) pen(doc,57.5,320,line,7.2,SMALL);
-      else if(width<=148) pen(doc,57.5,320,line,7.2*126/width,SMALL);
+      if(width<=126) baseline(doc,58.2,326.2,line,NARROW_SIZE,NARROW);
+      else if(width<=148) baseline(doc,58.2,326.2,line,NARROW_SIZE*126/width,NARROW);
       else {
-        pen(doc,57.5,320,seeMore,7.2,SMALL);
+        baseline(doc,58.2,326.2,seeMore,NARROW_SIZE,NARROW);
         carry.push({box:'29',lines:[line]});
       }
     }
   }
 }
 
-const documentSizes=[8.7,9.25,8.45,8.0] as const;
+const documentSizes=[NARROW_SIZE,MONO_SIZE,NARROW_SIZE,NARROW_SIZE] as const;
+const documentFonts=[NARROW,BODY,NARROW,NARROW] as const;
 function renderDocumentRows(doc:Doc,good:PrintedGood,baseY:number,carry:Need[]) {
-  const slots=[[61.5,28.5],[91.5,202],[297.7,41],[341.7,38.5]] as const;
+  const slots=[[62.4,20.0],[83,211],[297.7,41],[341.7,38.5]] as const;
   const rows=good.documents;
   const maxRows=6;
   const wideAt=rows.findIndex(row=>row.some((v,i)=>{
-    doc.font(BODY).fontSize(documentSizes[i]);
+    doc.font(documentFonts[i]).fontSize(documentSizes[i]);
     return v.includes('\n')||doc.widthOfString(v)>slots[i][1];
   }));
   let count=Math.min(maxRows,wideAt<0?rows.length:wideAt);
 
   rows.slice(0,count).forEach((row,i)=>row.forEach((v,j)=>{
-    if(v) pen(doc,slots[j][0],baseY+108+8.8*i,v,documentSizes[j]);
+    if(v) baseline(doc,slots[j][0],baseY+115.7+8.8*i,v,documentSizes[j],documentFonts[j]);
   }));
   if(count<rows.length) {
-    pen(doc,182,Math.min(baseY+159,baseY+108+8.8*count),seeMore,7.8);
+    baseline(doc,184.3,Math.min(baseY+167.5,baseY+115.7+8.8*count),seeMore,NARROW_SIZE,NARROW);
     const documentRows=rows.slice(count);
     carry.push({box:'44',item:good.number,lines:documentRows.map(r=>r.filter(Boolean).join('  ')),documentRows});
   }
 }
 
 function renderTransport(doc:Doc,data:DeclarationPrintData,carry:Need[]) {
-  for (const [box,split,right,top] of [['18',259.44,287.76,243.84],['21',287.76,316.08,267.96]] as const) {
+  for (const [box,split,right,top] of [['18',259.44,287.76,252.0],['21',287.76,316.08,276.0]] as const) {
     const t=data.transport[box];
     const {columns:[names,countries],sourceLines}=t;
     if (!sourceLines.length) continue;
-    const nameWidth=split-55.32-5, countryWidth=right-split-4;
-    doc.font(BODY).fontSize(9);
+    const nameWidth=split-82.7-3, countryWidth=right-split-4;
+    doc.font(BODY).fontSize(MONO_SIZE);
     const fits=(rows:string[],width:number)=>rows.length<=1&&rows.every(x=>!/[\r\n]/.test(x)&&doc.widthOfString(x)<=width);
     let shownName=names[0],shownCountry=countries[0];
     if (!fits(names,nameWidth)||!fits(countries,countryWidth)) {
@@ -279,8 +301,8 @@ function renderTransport(doc:Doc,data:DeclarationPrintData,carry:Need[]) {
       }
       carry.push({box,lines:sourceLines.slice(count)});
     }
-    if(shownName) pen(doc,57.32,top,shownName,9);
-    if(shownCountry) pen(doc,split+2+(countryWidth-doc.widthOfString(shownCountry))/2,top,shownCountry,9);
+    if(shownName) baseline(doc,82.7,top,shownName);
+    if(shownCountry) baseline(doc,split+2+countryWidth/2,top,shownCountry,MONO_SIZE,BODY,true);
   }
 }
 
@@ -320,23 +342,29 @@ function copyLegends(doc:Doc,front:boolean) {
 }
 function paintPayments(doc:Doc, good:PrintedGood|undefined, x:number,y:number,h:number, carry:Need[]) {
   if (!good?.payments.length) return;
-  const widths=[28.3,74,70.8,75,11.6];
-  const cap=Math.max(0,Math.floor((h-12)/9));
-  doc.font(BODY).fontSize(6.8);
-  // Unusually long columns or many rows: preserve the exact table as labeled text in the addendum.
-  const firstWide=good.payments.findIndex(row=>row.some((v,j)=>doc.widthOfString(v)>widths[j]-(j===4?1.7:4)||v.includes('\n')));
+  const cap=Math.max(0,Math.floor((h-15)/9));
+  const firstLine=y+(y<510?20.1:15.1);
+  doc.font(NARROW).fontSize(NARROW_SIZE);
+  const cellRuns=(row:PrintedGood['payments'][number]):Array<[text:string, anchor:number, align:Align, max:number]>=>{
+    const rate=/^(.+?)\s+%$/.exec(row[2]);
+    return [
+      [row[0],16.3,true,25],[row[1],92.3,'right',61],
+      [rate?rate[1]:row[2],rate?142.1:158.6,'right',rate?58:68],
+      ...(rate?[['%',148.8,false,10] as const]:[]).map(([v,x,al,w]):[string,number,Align,number]=>[v,x,al,w]),
+      [row[3],230.75,'right',69],[row[4],254.5,true,11],
+    ];
+  };
+  // Keep a whole payment row together; long values remain exact in the addendum.
+  const firstWide=good.payments.findIndex(row=>cellRuns(row).some(([v,,,max])=>doc.widthOfString(v)>max||v.includes('\n')));
   let count=Math.min(cap,firstWide<0?good.payments.length:firstWide);
   if(count<good.payments.length&&count===cap) count=Math.max(0,cap-1);
   for (const [i,row] of good.payments.slice(0,count).entries()) {
-    let a=x;
-    row.forEach((v,j)=>{
-      const adjusted=j===0?(widths[j]-doc.widthOfString(v))/2:
-        j===4?.85:widths[j]-2-doc.widthOfString(v);
-      pen(doc,a+adjusted,y+10+i*9,v,6.8);a+=widths[j];
-    });
+    for (const [v,anchor,align] of cellRuns(row)) {
+      if(v) baseline(doc,x+anchor,firstLine+i*9,v,NARROW_SIZE,NARROW,align);
+    }
   }
   if (count<good.payments.length) {
-    if (count<cap) pen(doc,x+3,y+10+count*9,seeMore,6.8);
+    if (count<cap) baseline(doc,x+3,firstLine+count*9,seeMore,NARROW_SIZE,NARROW);
     carry.push({box:'47',item:good.number,lines:good.payments.slice(count).map(r=>`Вид: ${r[0]} | Основа: ${r[1]} | Ставка: ${r[2]} | Сума: ${r[3]} | СП: ${r[4]}`)});
   }
 }
@@ -347,18 +375,18 @@ function paymentTitles(doc:Doc,x:number,y:number) {
 function renderBoxB(doc:Doc,data:DeclarationPrintData,carry:Need[]) {
   label(doc,316.9,522.6,'B  ПОДРОБИЦІ РОЗРАХУНКІВ');
   const rows=data.paymentSummary;
-  const x=[317.5,365,438,498], widths=[43,60,58,78];
-  const size=8.8,perRow=10,maxRows=8;
-  doc.font(SMALL).fontSize(size);
+  const size=NARROW_SIZE,perRow=13.3,maxRows=7;
+  const anchors=[317.5,383.8,391,427.7];
+  const widths=[24,39,35,147];
+  doc.font(NARROW).fontSize(size);
   const fits=rows.findIndex(row=>
     !!row[4]||row.slice(0,4).some((v,i)=>v.includes('\n')||doc.widthOfString(v)>widths[i]));
-  let count=Math.min(rows.length,maxRows,fits<0?rows.length:fits);
-
+  const count=Math.min(rows.length,maxRows,fits<0?rows.length:fits);
   rows.slice(0,count).forEach((row,i)=>row.slice(0,4).forEach((v,j)=>{
-    if(v) pen(doc,x[j]+(j===1?widths[j]-doc.widthOfString(v):0),536.3+perRow*i,v,size,SMALL);
+    if(v) baseline(doc,anchors[j],534.2+perRow*i,v,size,NARROW,j===1?'right':false);
   }));
   if(count<rows.length) {
-    pen(doc,x[0],536.3+perRow*count,seeMore,size,SMALL);
+    baseline(doc,anchors[0],534.2+perRow*count,seeMore,size,NARROW);
     carry.push({box:'B',lines:rows.slice(count).map(row=>row.filter(Boolean).join('  '))});
   }
 }
@@ -373,9 +401,9 @@ function addFront(doc:Doc, data:DeclarationPrintData, index:number, total:number
     const v=data.columns['1']?.[j];
     if (v) {
       const w=j===0?28.4:j===1?14.2:42.5;
-      doc.font(BODY).fontSize(9.4);
+      doc.font(BODY).fontSize(MONO_SIZE);
       const width=doc.widthOfString(v);
-      if(width<=w-2&&!v.includes('\n')) pen(doc,x+(w-width)/2,front?47:36.5,v,9.4);
+      if(width<=w-.2&&!v.includes('\n')) baseline(doc,x+w/2,front?57.8:46.4,v,MONO_SIZE,BODY,true);
       else {
         pen(doc,x+w/2-2,front?47:36.5,'*',7,SMALL);
         if(front) carry.push({box:'1',lines:[v]});
@@ -426,12 +454,13 @@ function frontFooter(doc:Doc,data:DeclarationPrintData,carry:Need[]) {
   for(const [x,y,txt] of [[16.4,749.3,'Результат:'],[16.4,759.3,'Накладання пломби:'],[151.1,759.3,'Номер:'],[16.4,769.1,'Тип:'],[16.4,779.1,'Строк доставки (дата):'],[16.4,789,'Підпис:']] as const) {
     label(doc,x,y,txt);
   }
-  renderRegion(doc,[89,777.6,147,11],data.columns['delivery-deadline'],8,true);
+  renderRegion(doc,[76,777.4,147,13],data.columns['delivery-deadline'],NARROW_SIZE,true,false,NARROW);
   label(doc,383.5,739.5,'54  Місце і дата:');
   label(doc,389.2,765.5,'Підпис і прізвище декларанта/представника:');
   const rest=[
-    ...renderRegion(doc,[381.4,746.3,195.9,20],data.columns['54-date'],7.2),
-    ...renderRegion(doc,[381.4,773,195.9,50],data.columns['54-person'],8.2,true),
+    ...renderRegion(doc,[382.1,746.1,195.2,22],data.columns['54-date'],NARROW_SIZE,false,false,NARROW,10),
+    ...renderRegion(doc,[382.6,768.5,194.7,14],data.columns['54-person']?.slice(0,1),MONO_SIZE,true),
+    ...renderRegion(doc,[382.1,780.3,195.2,43],data.columns['54-person']?.slice(1),NARROW_SIZE,true,false,NARROW,11.4),
   ];
   if(rest.length) carry.push({box:'54',lines:rest});
 }
@@ -443,17 +472,17 @@ function addSupplements(doc:Doc,data:DeclarationPrintData, entries:Supplement[])
     pen(doc,16,13,badge,5,SMALL,'#495057');
     pen(doc,63.7,3.3,'УКРАЇНА',8,SMALL,LABEL);
     label(doc,416.2,2.6,'Доповнення №');
-    pen(doc,431.2,19,String(n),10);
-    label(doc,416.2,39.4,'до МД №');
-    renderRegion(doc,[429.2,52.9,154,13],[data.mrn],10,true);
+    baseline(doc,445.5,28.1,String(n),9.96,BODY,true);
+    label(doc,416.2,39.4,'до ВМД №');
+    renderRegion(doc,[444,54.1,139,13],[data.mrn],9.96,true);
     label(doc,29.2,714,'КОНТРОЛЬ МИТНИЦЕЮ ВІДПРАВЛЕННЯ/ПРИЗНАЧЕННЯ');
     label(doc,318.4,714,'Печатка:');
     label(doc,394.8,714,'Місце і дата:');
     label(doc,394.8,742.3,'Підпис і прізвище декларанта/представника:');
     const footer=([rows,top,maxLines]:[string[]|undefined,number,number])=>{
-      doc.font(BODY).fontSize(9);
+      doc.font(BODY).fontSize(9.96);
       const lines=printableLines(rows??[],183,s=>doc.widthOfString(s));
-      const size=lines.length<=maxLines?9:7;
+      const size=lines.length<=maxLines?9.96:8.6;
       doc.font(BODY).fontSize(size);
       const full=printableLines(rows??[],183,s=>doc.widthOfString(s));
       full.forEach((line,i)=>pen(doc,401.2,top+i*Math.min(size*1.18,(maxLines*10)/Math.max(1,full.length)),line,size));
@@ -462,36 +491,36 @@ function addSupplements(doc:Doc,data:DeclarationPrintData, entries:Supplement[])
     footer([data.columns['54-person'],756,6]);
     y=66;
   };
-  const heading=(r:Supplement)=>r.item?`Товар №${r.item} до графи ${r.box}:`:`До графи ${r.box}:`;
+  const heading=(r:Supplement)=>r.item?`Товар № ${r.item} до графи ${r.box}:`:`До графи ${r.box}:`;
   for (const row of entries) {
     if (!n || y>666) next();
     pen(doc,71.2,y,heading(row),10);
     y+=11.4;
     if (row.documentRows) {
       for(const rawRow of row.documentRows) {
-        doc.font(BODY).fontSize(9.8);
-        const pieces=printableLines([rawRow[1]],326,s=>doc.widthOfString(s));
+        doc.font(BODY).fontSize(9.96);
+        const pieces=printableLines([rawRow[1]],177,s=>doc.widthOfString(s));
         for(const [i,line] of pieces.entries()) {
           if(y>695) { next();pen(doc,71.2,y,heading(row)+' (продовження)',10);y+=11.4; }
           if(i===0) {
             pen(doc,71.2,y,rawRow[0],9.8);
-            pen(doc,445,y,rawRow[2],9.8);
-            pen(doc,502,y,rawRow[3],9.8);
+            pen(doc,293.7,y,rawRow[2],9.96);
+            pen(doc,345.5,y,rawRow[3],9.96);
           }
-          pen(doc,111,y,line,9.8);y+=11.4;
+          pen(doc,114,y,line,9.96);y+=11.4;
         }
       }
       y+=11;
       continue;
     }
-    doc.font(BODY).fontSize(9.8);
+    doc.font(BODY).fontSize(9.96);
     const lines=printableLines(row.lines,495,s=>doc.widthOfString(s));
     for (const line of lines) {
       if (y>695) { next(); pen(doc,71.2,y,heading(row)+' (продовження)',10);y+=11.4; }
-      pen(doc,71.2,y,line,9.8);
+      pen(doc,71.2,y,line,9.96);
       y+=11.4;
     }
-    if (y<=698) { doc.save().strokeColor(GRID).lineWidth(.24).dash(2,{space:2}).moveTo(71.2,y+1).lineTo(558,y+1).stroke().restore(); }
+    if (y<=698) { doc.save().strokeColor('#626262').lineWidth(.4).dash(4,{space:2}).moveTo(71.2,y+1).lineTo(534.6,y+1).stroke().restore(); }
     y+=11;
     if (n>500) throw new Error('PDF exceeds page budget');
   }
@@ -506,7 +535,7 @@ export function renderDeclarationPdf(data:DeclarationPrintData):Promise<Buffer> 
     doc.once('error',reject);
     try {
       const f=fonts();
-      doc.registerFont(BODY,f.body);doc.registerFont(SMALL,f.label);
+      doc.registerFont(BODY,f.body);doc.registerFont(SMALL,f.label);doc.registerFont(NARROW,f.narrow);
       const carry:Need[]=[];
       const total=1+Math.ceil((data.goods.length-1)/3);
       doc.addPage({size:[WIDTH,HEIGHT],margin:0});
