@@ -197,3 +197,11 @@
 @media (max-width: 767px) {
     .graphMobile .printPaperWrap .itemPicker { display: none; }
 }
+
+/* Reserve the dashboard scrollbar even while a modal locks the document. */
+:global(main):has(.printWorkspace) { scrollbar-gutter: stable; }
+.printWorkspace .printPaperWrap { max-width: 48rem; }
+.printWorkspace .printFace {
+    background: white;
+    box-shadow: 0 8px 24px rgb(30 41 59 / 9%);
+}

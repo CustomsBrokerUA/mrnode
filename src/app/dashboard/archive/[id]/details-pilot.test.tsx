@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import DeclarationDetailsClient from './page-client';
 
-vi.mock('next/navigation', () => ({ useRouter: () => ({ back: vi.fn() }) }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ back: vi.fn() }), usePathname: () => '/dashboard/archive/declaration-demo' }));
 vi.mock('@/lib/nbu-api', () => ({ getUSDExchangeRateForDate: vi.fn(async () => 40) }));
 vi.mock('@/components/declaration-comments', () => ({ default: () => <p>Коментарі тесту</p> }));
 
@@ -30,9 +30,11 @@ describe('details pilot entry point', () => {
         expect(paper).not.toHaveTextContent('4901990000');
         expect(screen.getAllByRole('group', { name: 'Бланк першої сторінки митної декларації' })).toHaveLength(1);
         fireEvent.click(within(paper).getByRole('button', { name: /Графа 31:/ }));
-        expect(screen.getByText(/Закінчення опису/, { selector: 'p' })).toBeInTheDocument();
-        fireEvent.click(screen.getAllByRole('button', { name: 'Електронний інвойс', exact: true })[0]);
-        expect(screen.getByText('Специфікація товару №8')).toBeInTheDocument();
+        const panel = within(screen.getByRole('dialog', { name: /Графа 31/ }));
+        expect(panel.getByText(/Закінчення опису/, { selector: 'p' })).toBeInTheDocument();
+        expect(panel.getByText('Товар №8')).toBeInTheDocument();
+        fireEvent.click(panel.getByRole('button', { name: 'Електронний інвойс', exact: true }));
+        expect(await screen.findByText('Специфікація товару №8')).toBeInTheDocument();
         expect(screen.getByText('Рядок інвойсу 8')).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'ТАБЛИЦЯ ГРАФ' })).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'ІСТОРІЯ СТАТУСІВ' })).toBeInTheDocument();
