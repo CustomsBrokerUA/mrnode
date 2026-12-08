@@ -3,15 +3,21 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import ExcelJS from 'exceljs';
 import { getDeclarationsPaginated, getArchiveStatistics } from '@/actions/declarations';
 import { getDashboardAnalytics } from '@/actions/analytics';
+import { clearAllStatisticsCache } from '@/lib/statistics-cache';
 import { GET } from '../route';
 
 const m = vi.hoisted(() => ({
     pilot: vi.fn(),
+    companySettings: vi.fn(),
     declaration: { count: vi.fn(), findMany: vi.fn(), groupBy: vi.fn(async () => []) },
     summary: { aggregate: vi.fn(), groupBy: vi.fn(async () => []) },
 }));
 vi.mock('@/lib/archive-form-pilot-access', () => ({ getArchiveFormPilotContext: m.pilot }));
-beforeEach(() => { m.pilot.mockResolvedValue({ companyId: 'test-company' }); });
+beforeEach(() => {
+    clearAllStatisticsCache();
+    m.pilot.mockResolvedValue({ companyId: 'test-company' });
+    m.companySettings.mockResolvedValue({ syncSettings: { showEeDeclarations: true } });
+});
 vi.mock('@/auth', () => ({ auth: async () => ({ user: { email: 'test@example.invalid' } }) }));
 vi.mock('@/lib/company-access', () => ({
     getActiveCompanyWithAccess: async () => ({ success: true, companyId: 'test-company' }),
@@ -19,7 +25,7 @@ vi.mock('@/lib/company-access', () => ({
 }));
 vi.mock('@/lib/nbu-api', () => ({ getUSDExchangeRateForDate: async () => 40 }));
 vi.mock('@/lib/db', () => ({ db: {
-    company: { findUnique: async () => ({ syncSettings: { showEeDeclarations: true } }) },
+    company: { findUnique: m.companySettings },
     declaration: m.declaration, declarationSummary: m.summary, $queryRaw: vi.fn(async () => []),
 }}));
 
@@ -28,6 +34,8 @@ function match(row: any, w: any): boolean {
     if (typeof w !== 'object' || w === null) return row === w;
     if (!row && row !== 0) return false;
     return Object.entries(w).every(([k,v]: [string,any]) => {
+        if (k === 'NOT') return !match(row,v);
+        if (k === 'endsWith') return String(row).endsWith(v);
         if (k === 'AND') return (Array.isArray(v)?v:[v]).every(x=>match(row,x));
         if (k === 'OR') return v.some((x: any)=>match(row,x));
         if (k === 'gte') return +row >= +v;
@@ -42,7 +50,7 @@ function match(row: any, w: any): boolean {
 function row(id: string, day: number, curr: string, invoice: number, parts: number[] | null) {
     const date = new Date(Date.UTC(2026,10,day,12)), rate = curr === 'USD' ? 40 : 47;
     return { id, mrn: id, customsId: id, companyId: 'test-company', status: 'CLEARED', date,
-        summary: { registeredDate: date, declarationType: 'ЕК 10 АА', invoiceCurrency: curr, currency: curr,
+        summary: { registeredDate: date as Date | null, declarationType: 'ЕК 10 АА', invoiceCurrency: curr, currency: curr,
             invoiceValueUah: invoice * rate, customsValue: 0, totalItems: parts?.length || 0 },
         xmlData: parts && `<ccd><ccd_22_01>${curr}</ccd_22_01><ccd_22_02>${invoice}</ccd_22_02><ccd_23_01>${rate}</ccd_23_01>${parts.map((v,i)=>`<ccd_goods><ccd_32_01>${i+1}</ccd_32_01><ccd_42_01>${v}</ccd_42_01></ccd_goods>`).join('')}</ccd>`,
     };
@@ -55,11 +63,11 @@ function useRows(rows: ReturnType<typeof row>[]) {
         const start = cursor ? chosen.findIndex(x=>x.id===cursor.id)+skip : skip;
         return chosen.slice(start,take===undefined?undefined:start+take);
     });
-    m.summary.aggregate.mockImplementation(async ({ where }) => {
+    m.summary.aggregate.mockImplementation(async ({ where, _count }) => {
         const chosen = rows.filter(row=>match({...row.summary,declaration:row},where));
-        return { _count: { _all: chosen.length }, _sum: {
+        return { _count: _count === true ? chosen.length : { _all: chosen.length }, _sum: {
             invoiceValueUah: chosen.reduce((sum,r)=>sum+r.summary.invoiceValueUah,0),
-            customsValue: 0, totalItems: chosen.reduce((sum,r)=>sum+r.summary.totalItems,0),
+            customsValue: chosen.reduce((sum,r)=>sum+r.summary.customsValue,0), totalItems: chosen.reduce((sum,r)=>sum+r.summary.totalItems,0),
         }};
     });
 }
@@ -205,4 +213,67 @@ it('rechecks confirmed preview counts when details arrive before download', asyn
     const changed = await GET(new Request('http://localhost/api/archive/export-extended?companyIds=test-company&expectedCounts=2,1'));
     expect(changed.status).toBe(409);
     expect(await book({ companyIds: 'test-company', expectedCounts: '2,2' })).toEqual([['DETAILS', 4000], ['PENDING', 4000]]);
+});
+
+function sample(id: string, date: string, customsValue: number, kind = 'ІМ 40 ДЕ', registered = true) {
+    const r = row(id, 20, 'USD', 0, []);
+    r.date = new Date(date);
+    r.summary.registeredDate = registered ? r.date : null;
+    r.summary.declarationType = kind;
+    r.summary.customsValue = customsValue;
+    return r;
+}
+
+it('compares the adjacent periods using the same date field alternatives and ЕЕ setting', async () => {
+    m.companySettings.mockResolvedValue({ syncSettings: { showEeDeclarations: false } });
+    useRows([
+        sample('CURRENT', '2026-11-20T12:00:00Z', 6000),
+        sample('CURRENT-EE', '2026-11-20T13:00:00Z', 9000, 'ІМ 40 ЕЕ'),
+        sample('PREV', '2026-11-19T11:00:00Z', 4000),
+        sample('PREV-EE', '2026-11-19T12:00:00Z', 6000, 'ІМ 40 ЕЕ'),
+        sample('PREV-FALLBACK', '2026-11-19T13:00:00Z', 1000, 'ІМ 40 ДЕ', false),
+        sample('PREV-FALLBACK-2', '2026-11-19T14:00:00Z', 1000, 'ІМ 40 ДЕ', false),
+    ]);
+    const prev = await getDashboardAnalytics({ dateFrom: '2026-11-19', dateTo: '2026-11-19' });
+    const current = await getDashboardAnalytics({ dateFrom: '2026-11-20', dateTo: '2026-11-20' });
+    expect([current?.total, current?.totalCustomsValue]).toEqual([1, 6000]);
+    expect([prev?.total, prev?.totalCustomsValue]).toEqual([3, 6000]);
+    expect(current?.comparison).toMatchObject({
+        lastPeriodCount: 3, lastPeriodValue: 6000, countChange: -67, valueChange: 0,
+        periods: {
+            current: { from: '2026-11-20T00:00:00.000Z', to: '2026-11-20T23:59:59.999Z' },
+            previous: { from: '2026-11-19T00:00:00.000Z', to: '2026-11-19T23:59:59.999Z' },
+            dateOnly: true,
+        },
+    });
+});
+
+it('reports no comparable percentage when the previous period is zero', async () => {
+    useRows([sample('CURRENT', '2026-11-22T12:00:00Z', 5000)]);
+    const current = await getDashboardAnalytics({ dateFrom: '2026-11-22', dateTo: '2026-11-22' });
+    expect(current?.comparison).toMatchObject({ thisPeriodCount: 1, lastPeriodCount: 0, countChange: null, thisPeriodValue: 5000, lastPeriodValue: 0, valueChange: null });
+});
+
+it('omits comparison for all-time or open-ended periods, without reusing cached pilot results elsewhere', async () => {
+    useRows([sample('ALL-TIME', '2024-03-05T11:00:00Z', 1000)]);
+    expect((await getDashboardAnalytics())?.comparison).toBeNull();
+    expect((await getDashboardAnalytics({ dateFrom: '2024-01-01' }))?.comparison).toBeNull();
+    m.pilot.mockResolvedValue(null);
+    expect((await getDashboardAnalytics())?.comparison).toMatchObject({ thisPeriodCount: 1 });
+});
+
+it('includes the first and final milliseconds of the prior window, not adjacent records', async () => {
+    useRows([
+        sample('PREV-EARLIER', '2026-11-18T23:59:59.999Z', 9000),
+        sample('PREV-FIRST', '2026-11-19T00:00:00.000Z', 2000),
+        sample('PREV-LAST', '2026-11-19T23:59:59.999Z', 3000),
+        sample('CURRENT-FIRST', '2026-11-20T00:00:00.000Z', 4000),
+        sample('CURRENT-LAST', '2026-11-20T23:59:59.999Z', 5000),
+        sample('CURRENT-NEXT', '2026-11-21T00:00:00.000Z', 9000),
+    ]);
+    const current = await getDashboardAnalytics({ dateFrom: '2026-11-20', dateTo: '2026-11-20' });
+    expect(current?.comparison).toMatchObject({
+        thisPeriodCount: 2, lastPeriodCount: 2, thisPeriodValue: 9000, lastPeriodValue: 5000,
+        countChange: 0, valueChange: 80,
+    });
 });

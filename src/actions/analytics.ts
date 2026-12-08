@@ -1,6 +1,7 @@
 'use server';
 
 import { db } from "@/lib/db";
+import type { Prisma } from "@prisma/client";
 import { auth } from "@/auth";
 import { isReportDatesFiltersPilot } from "@/lib/report-dates-filters-pilot";
 import {
@@ -18,6 +19,12 @@ async function getShowEeDeclarationsForCompany(companyId: string): Promise<boole
     } catch {
         return false;
     }
+}
+
+function declarationDateWhere(filter: Prisma.DateTimeFilter): Prisma.DeclarationWhereInput {
+    return {
+        OR: [{ date: filter }, { summary: { registeredDate: filter } }],
+    };
 }
 
 export async function getDeclarationById(id: string) {
@@ -76,9 +83,10 @@ export async function getDashboardAnalytics(params?: {
         return null;
     }
 
+    const comparisonPilot = await isReportDatesFiltersPilot(targetCompanyIds);
     // Only a calendar input names the whole day. Precise timestamps are unchanged.
-    const dateTo = requestedDateTo && /^\d{4}-\d{2}-\d{2}$/.test(requestedDateTo)
-        && await isReportDatesFiltersPilot(targetCompanyIds)
+    const dateOnly = Boolean(requestedDateTo && /^\d{4}-\d{2}-\d{2}$/.test(requestedDateTo));
+    const dateTo = dateOnly && comparisonPilot
         ? `${requestedDateTo}T23:59:59.999Z`
         : requestedDateTo;
 
@@ -97,35 +105,28 @@ export async function getDashboardAnalytics(params?: {
             }
         };
 
+    const cacheKey = `${targetCompanyIds[0]}_${showEeDeclarations ? 'ee1' : 'ee0'}${comparisonPilot ? '_comparison_pilot' : ''}`;
+
     // Try to get cached statistics only for default load
     if (!companyIds && !dateFrom && !dateTo && targetCompanyIds.length === 1) {
-        const cached = getCachedCompanyStatistics(`${targetCompanyIds[0]}_${showEeDeclarations ? 'ee1' : 'ee0'}`);
+        const cached = getCachedCompanyStatistics(cacheKey);
         if (cached) return cached;
     }
 
-    // Date filters for Registered Date in Summary
-    const where: any = {
+    const selectionScope: Prisma.DeclarationWhereInput = {
         companyId: targetCompanyIds.length === 1
             ? targetCompanyIds[0]
             : { in: targetCompanyIds },
         ...eeExcludeClause,
     };
 
-    if (dateFrom || dateTo) {
-        const dateFilter: any = {
+    const where: Prisma.DeclarationWhereInput = {
+        ...selectionScope,
+        ...((dateFrom || dateTo) && declarationDateWhere({
             ...(dateFrom && { gte: new Date(dateFrom) }),
             ...(dateTo && { lte: new Date(dateTo) }),
-        };
-
-        where.OR = [
-            { date: dateFilter },
-            {
-                summary: {
-                    registeredDate: dateFilter
-                }
-            }
-        ];
-    }
+        })),
+    };
 
     // OPTIMIZATION: Use Aggregate for main metrics
     const [statsAggregate, totalCount] = await Promise.all([
@@ -177,13 +178,10 @@ export async function getDashboardAnalytics(params?: {
     const topCustomsOffices = calculateTopList(declarations, 'customsOffice');
     const topDeclarationTypes = calculateTopList(declarations, 'declarationType');
 
-    // Comparison (current period vs previous period) - FIX: Added await
-    const comparison = await calculateComparison(
-        { count: totalCount, value: totalCustomsValue },
-        dateFrom,
-        dateTo,
-        targetCompanyIds
-    );
+    const currentStats = { count: totalCount, value: totalCustomsValue };
+    const comparison = comparisonPilot
+        ? await calculateLikeForLikeComparison(currentStats, selectionScope, dateFrom, dateTo, dateOnly)
+        : await calculateLegacyComparison(currentStats, dateFrom, dateTo, targetCompanyIds);
 
     const analytics = {
         total: totalCount,
@@ -201,7 +199,7 @@ export async function getDashboardAnalytics(params?: {
 
     // Cache for default view only
     if (!companyIds && !dateFrom && !dateTo && targetCompanyIds.length === 1) {
-        setCachedCompanyStatistics(`${targetCompanyIds[0]}_${showEeDeclarations ? 'ee1' : 'ee0'}`, analytics);
+        setCachedCompanyStatistics(cacheKey, analytics);
     }
 
     return analytics;
@@ -330,10 +328,54 @@ function calculateTopList(
     }
 }
 
-/**
- * Розраховує порівняння з попереднім періодом.
- */
-async function calculateComparison(
+async function calculateLikeForLikeComparison(
+    current: { count: number; value: number },
+    scope: Prisma.DeclarationWhereInput,
+    dateFrom: string | undefined,
+    dateTo: string | undefined,
+    dateOnly: boolean,
+) {
+    // Do not compare all-time or open-ended totals with an arbitrary month.
+    if (!dateFrom || !dateTo) return null;
+    const start = new Date(dateFrom).getTime();
+    const end = new Date(dateTo).getTime();
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return null;
+
+    // Both endpoints are inclusive. The immediately preceding window contains
+    // exactly the same number of milliseconds with no gap or overlap.
+    const prevEnd = new Date(start - 1);
+    const prevStart = new Date(start - 1 - (end - start));
+    const previousWhere = {
+        ...scope,
+        ...declarationDateWhere({ gte: prevStart, lte: prevEnd }),
+    };
+    const [lastPeriodCount, previous] = await Promise.all([
+        db.declaration.count({ where: previousWhere }),
+        db.declarationSummary.aggregate({
+            _sum: { customsValue: true },
+            where: { declaration: previousWhere },
+        }),
+    ]);
+    const lastPeriodValue = previous._sum.customsValue || 0;
+    const percent = (next: number, baseline: number) =>
+        baseline > 0 ? Math.round(((next - baseline) / baseline) * 100) : null;
+    return {
+        thisPeriodCount: current.count,
+        lastPeriodCount,
+        countChange: percent(current.count, lastPeriodCount),
+        thisPeriodValue: current.value,
+        lastPeriodValue,
+        valueChange: percent(current.value, lastPeriodValue),
+        periods: {
+            current: { from: new Date(start).toISOString(), to: new Date(end).toISOString() },
+            previous: { from: prevStart.toISOString(), to: prevEnd.toISOString() },
+            dateOnly,
+        },
+    };
+}
+
+/** Preserve the existing card outside the single-company pilot. */
+async function calculateLegacyComparison(
     currentStats: { count: number; value: number },
     dateFrom?: string,
     dateTo?: string,
