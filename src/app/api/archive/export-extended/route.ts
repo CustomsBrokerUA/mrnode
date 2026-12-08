@@ -3,6 +3,7 @@ import { db } from '@/lib/db';
 import { getArchivePartySummaryFilters, readArchivePartyQueryParams } from '@/lib/archive-party-filters';
 import { filterAllowedCompanyIds, getActiveCompanyWithAccess } from '@/lib/company-access';
 import { isReportDatesFiltersPilot } from '@/lib/report-dates-filters-pilot';
+import { getArchiveDayBound } from '@/lib/report-periods';
 import { mapXmlToDeclaration } from '@/lib/xml-mapper';
 import { getUSDExchangeRateForDate } from '@/lib/nbu-api';
 import ExcelJS from 'exceljs';
@@ -221,6 +222,7 @@ async function getShowEeDeclarationsForCompany(companyId: string): Promise<boole
 function buildWhere(params: {
   companyIds: string[];
   showEeDeclarations: boolean;
+  fixedCalendar: boolean;
   filters: ReturnType<typeof readArchivePartyQueryParams> & {
     dateFrom?: string;
     dateTo?: string;
@@ -234,7 +236,7 @@ function buildWhere(params: {
     searchTerm?: string;
   };
 }): any {
-  const { companyIds, showEeDeclarations, filters } = params;
+  const { companyIds, showEeDeclarations, filters, fixedCalendar } = params;
 
   const where: any = {
     companyId: companyIds.length === 1 ? companyIds[0] : { in: companyIds },
@@ -259,15 +261,13 @@ function buildWhere(params: {
     const summaryDateFilter: any = {};
 
     if (filters.dateFrom) {
-      const fromDate = new Date(filters.dateFrom);
-      fromDate.setHours(0, 0, 0, 0);
+      const fromDate = getArchiveDayBound(filters.dateFrom, 'start', fixedCalendar);
       dateFilter.gte = fromDate;
       summaryDateFilter.gte = fromDate;
     }
 
     if (filters.dateTo) {
-      const toDate = new Date(filters.dateTo);
-      toDate.setHours(23, 59, 59, 999);
+      const toDate = getArchiveDayBound(filters.dateTo, 'end', fixedCalendar);
       dateFilter.lte = toDate;
       summaryDateFilter.lte = toDate;
     }
@@ -378,7 +378,10 @@ export async function GET(req: Request) {
     targetCompanyIds = [access.companyId];
   }
 
-  if ((previewOnly || expectedCounts !== null) && !await isReportDatesFiltersPilot(targetCompanyIds)) {
+  const datesRequested = Boolean(getQueryStringParam(url, 'dateFrom') || getQueryStringParam(url, 'dateTo'));
+  const reportPilot = (previewOnly || expectedCounts !== null || datesRequested)
+    && await isReportDatesFiltersPilot(targetCompanyIds);
+  if ((previewOnly || expectedCounts !== null) && !reportPilot) {
     return new Response('Not found', { status: 404 });
   }
 
@@ -472,7 +475,7 @@ export async function GET(req: Request) {
       ]
     : [];
 
-  const where = buildWhere({ companyIds: targetCompanyIds, showEeDeclarations, filters });
+  const where = buildWhere({ companyIds: targetCompanyIds, showEeDeclarations, filters, fixedCalendar: reportPilot });
 
   const paymentCodes = new Set<string>();
 

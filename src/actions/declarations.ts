@@ -3,6 +3,7 @@
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { isReportDatesFiltersPilot } from "@/lib/report-dates-filters-pilot";
+import { getArchiveDayBound } from "@/lib/report-periods";
 import { getArchivePartySummaryFilters } from "@/lib/archive-party-filters";
 import { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
@@ -205,19 +206,18 @@ export async function getDeclarationsPaginated(
     }
 
     // Date range filter - check both date and summary.registeredDate
+    const fixedCalendar = Boolean((filters.dateFrom || filters.dateTo) && await isReportDatesFiltersPilot(targetCompanyIds));
     if (filters.dateFrom || filters.dateTo) {
         const dateFilter: any = {};
         const summaryDateFilter: any = {};
 
         if (filters.dateFrom) {
-            const fromDate = new Date(filters.dateFrom);
-            fromDate.setHours(0, 0, 0, 0);
+            const fromDate = getArchiveDayBound(filters.dateFrom, 'start', fixedCalendar);
             dateFilter.gte = fromDate;
             summaryDateFilter.gte = fromDate;
         }
         if (filters.dateTo) {
-            const toDate = new Date(filters.dateTo);
-            toDate.setHours(23, 59, 59, 999);
+            const toDate = getArchiveDayBound(filters.dateTo, 'end', fixedCalendar);
             dateFilter.lte = toDate;
             summaryDateFilter.lte = toDate;
         }
@@ -513,19 +513,18 @@ export async function getArchiveStatistics(
     }
 
     // Date range filter
+    const fixedCalendar = Boolean((filters.dateFrom || filters.dateTo) && await isReportDatesFiltersPilot(targetCompanyIds));
     if (filters.dateFrom || filters.dateTo) {
         const dateFilter: any = {};
         const summaryDateFilter: any = {};
 
         if (filters.dateFrom) {
-            const fromDate = new Date(filters.dateFrom);
-            fromDate.setHours(0, 0, 0, 0);
+            const fromDate = getArchiveDayBound(filters.dateFrom, 'start', fixedCalendar);
             dateFilter.gte = fromDate;
             summaryDateFilter.gte = fromDate;
         }
         if (filters.dateTo) {
-            const toDate = new Date(filters.dateTo);
-            toDate.setHours(23, 59, 59, 999);
+            const toDate = getArchiveDayBound(filters.dateTo, 'end', fixedCalendar);
             dateFilter.lte = toDate;
             summaryDateFilter.lte = toDate;
         }
@@ -608,15 +607,14 @@ export async function getArchiveStatistics(
         delete where.companyId;
     }
 
-    const datesFiltersPilot = Boolean(filters.currency && filters.currency !== 'all'
-        && (filters.dateFrom || filters.dateTo) && await isReportDatesFiltersPilot(targetCompanyIds));
+    const datesFiltersPilot = Boolean(fixedCalendar && filters.currency && filters.currency !== 'all');
 
     // Try to get cached statistics first
     // Create unique cache key based on filters, tab and companyIds
     const { getCachedArchiveStatistics, setCachedArchiveStatistics } = await import("@/lib/statistics-cache");
     const filtersKey = JSON.stringify({ filters, companyIds: targetCompanyIds, showEeDeclarations });
     const cacheHash = crypto.createHash('sha256').update(filtersKey).digest('hex');
-    const cacheKey = `stats_archive_${activeTab}_${cacheHash}${datesFiltersPilot ? "_dates_filters_pilot" : ""}`;
+    const cacheKey = `stats_archive_${activeTab}_${cacheHash}${fixedCalendar ? "_calendar_pilot" : ""}`;
     const cached = getCachedArchiveStatistics(cacheKey);
     if (cached) {
         return cached;
@@ -686,14 +684,12 @@ export async function getArchiveStatistics(
         const summaryDateFilter: any = {};
 
         if (filters.dateFrom) {
-            const fromDate = new Date(filters.dateFrom);
-            fromDate.setHours(0, 0, 0, 0);
+            const fromDate = getArchiveDayBound(filters.dateFrom, 'start', fixedCalendar);
             dateFilter.gte = fromDate;
             summaryDateFilter.gte = fromDate;
         }
         if (filters.dateTo) {
-            const toDate = new Date(filters.dateTo);
-            toDate.setHours(23, 59, 59, 999);
+            const toDate = getArchiveDayBound(filters.dateTo, 'end', fixedCalendar);
             dateFilter.lte = toDate;
             summaryDateFilter.lte = toDate;
         }
@@ -1172,20 +1168,19 @@ export async function getArchiveAutocompleteSuggestions(
         }
     }
 
+    const fixedCalendar = Boolean((filters.dateFrom || filters.dateTo) && await isReportDatesFiltersPilot(targetCompanyIds));
     if (filters.dateFrom || filters.dateTo) {
         const dateFilter: any = {};
         const summaryDateFilter: any = {};
 
         if (filters.dateFrom) {
-            const fromDate = new Date(filters.dateFrom);
-            fromDate.setHours(0, 0, 0, 0);
+            const fromDate = getArchiveDayBound(filters.dateFrom, 'start', fixedCalendar);
             dateFilter.gte = fromDate;
             summaryDateFilter.gte = fromDate;
         }
 
         if (filters.dateTo) {
-            const toDate = new Date(filters.dateTo);
-            toDate.setHours(23, 59, 59, 999);
+            const toDate = getArchiveDayBound(filters.dateTo, 'end', fixedCalendar);
             dateFilter.lte = toDate;
             summaryDateFilter.lte = toDate;
         }
@@ -1238,14 +1233,12 @@ export async function getArchiveAutocompleteSuggestions(
             const summaryDateFilter: any = {};
 
             if (filters.dateFrom) {
-                const fromDate = new Date(filters.dateFrom);
-                fromDate.setHours(0, 0, 0, 0);
+                const fromDate = getArchiveDayBound(filters.dateFrom, 'start', fixedCalendar);
                 dateFilter.gte = fromDate;
                 summaryDateFilter.gte = fromDate;
             }
             if (filters.dateTo) {
-                const toDate = new Date(filters.dateTo);
-                toDate.setHours(23, 59, 59, 999);
+                const toDate = getArchiveDayBound(filters.dateTo, 'end', fixedCalendar);
                 dateFilter.lte = toDate;
                 summaryDateFilter.lte = toDate;
             }

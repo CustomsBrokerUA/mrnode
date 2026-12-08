@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import type { Prisma } from "@prisma/client";
 import { auth } from "@/auth";
 import { isReportDatesFiltersPilot } from "@/lib/report-dates-filters-pilot";
+import { getReportPresetDates, getReportTrends, isReportDayKey, isReportPreset, type ReportPreset } from "@/lib/report-periods";
 import {
     getCachedCompanyStatistics,
     setCachedCompanyStatistics
@@ -54,11 +55,12 @@ export async function getDashboardAnalytics(params?: {
     companyIds?: string[];
     dateFrom?: string;
     dateTo?: string;
+    preset?: ReportPreset;
 }) {
     const session = await auth();
     if (!session?.user?.email) return null;
 
-    const { companyIds, dateFrom, dateTo: requestedDateTo } = params || {};
+    const { companyIds, preset } = params || {};
     const { getActiveCompanyWithAccess, filterAllowedCompanyIds } = await import("@/lib/company-access");
     const access = await getActiveCompanyWithAccess();
 
@@ -84,8 +86,10 @@ export async function getDashboardAnalytics(params?: {
     }
 
     const comparisonPilot = await isReportDatesFiltersPilot(targetCompanyIds);
+    const selectedDates = comparisonPilot && isReportPreset(preset) ? getReportPresetDates(preset) : params;
+    const { dateFrom, dateTo: requestedDateTo } = selectedDates ?? {};
     // Only a calendar input names the whole day. Precise timestamps are unchanged.
-    const dateOnly = Boolean(requestedDateTo && /^\d{4}-\d{2}-\d{2}$/.test(requestedDateTo));
+    const dateOnly = isReportDayKey(requestedDateTo);
     const dateTo = dateOnly && comparisonPilot
         ? `${requestedDateTo}T23:59:59.999Z`
         : requestedDateTo;
@@ -153,6 +157,7 @@ export async function getDashboardAnalytics(params?: {
         where,
         select: {
             id: true,
+            date: true,
             senderName: true,
             recipientName: true,
             summary: {
@@ -170,7 +175,8 @@ export async function getDashboardAnalytics(params?: {
     });
 
     // Calculate trends
-    const trends = calculateTrends(declarations, dateFrom, dateTo);
+    const pilotTrends = comparisonPilot ? getReportTrends(declarations, dateFrom, dateTo) : null;
+    const trends = pilotTrends?.points ?? calculateTrends(declarations, dateFrom, dateTo);
 
     // Top lists
     const topConsignors = calculateTopList(declarations, 'senderName');
@@ -191,6 +197,8 @@ export async function getDashboardAnalytics(params?: {
         customsAveragePilot: comparisonPilot,
         totalItems,
         trends,
+        trendScope: pilotTrends ? (dateFrom || dateTo ? "selected" as const : "recent30" as const) : undefined,
+        trendCadence: pilotTrends?.cadence,
         topConsignors,
         topConsignees,
         topCustomsOffices,

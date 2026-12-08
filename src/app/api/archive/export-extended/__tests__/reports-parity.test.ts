@@ -277,3 +277,38 @@ it('includes the first and final milliseconds of the prior window, not adjacent 
         countChange: 0, valueChange: 80,
     });
 });
+
+it('uses the seven actual calendar dates in dashboard preset, archive and Excel, only on the pilot', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-20T11:10:00Z'));
+    try {
+        const rows = [
+            row('OUT-BEFORE', 13, 'USD', 10, [10]),
+            row('FIRST', 14, 'USD', 25, [10, 15]),
+            row('LAST', 20, 'USD', 5, [5]),
+            row('OUT-AFTER', 21, 'USD', 10, [10]),
+        ];
+        rows[1].date.setUTCHours(0, 0, 0, 0);
+        rows[2].date.setUTCHours(23, 59, 59, 999);
+        useRows(rows);
+        const dates = { dateFrom: '2026-11-14', dateTo: '2026-11-20' };
+        const legacyBounds = { dateFrom: '2026-11-13T00:00:00.000Z', dateTo: '2026-11-20T23:59:59.999Z' };
+        const report = await getDashboardAnalytics({ preset: '7d', ...legacyBounds });
+        expect(report).toMatchObject({ total: 2, totalItems: 3, trendScope: 'selected', trendCadence: 'day',
+            comparison: { periods: { dateOnly: true,
+                current: { from: '2026-11-14T00:00:00.000Z', to: '2026-11-20T23:59:59.999Z' },
+                previous: { from: '2026-11-07T00:00:00.000Z', to: '2026-11-13T23:59:59.999Z' },
+            } } });
+        expect(report?.trends).toHaveLength(7);
+        expect(report?.trends.reduce((n: number, p: { count: number }) => n + p.count, 0)).toBe(2);
+        expect(new Set((await book(dates)).map(r => r[0]))).toEqual(new Set(['FIRST', 'LAST']));
+        const archive = await list(dates);
+        expect(archive.declarations.map(x => x.id).sort()).toEqual(['FIRST', 'LAST']);
+        m.pilot.mockResolvedValue(null);
+        const legacy = await getDashboardAnalytics({ preset: '7d', ...legacyBounds });
+        expect(legacy?.total).toBe(3);
+        expect(legacy?.trendScope).toBeUndefined();
+    } finally {
+        vi.useRealTimers();
+    }
+});
