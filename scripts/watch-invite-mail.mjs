@@ -4,6 +4,8 @@ import { pathToFileURL } from 'node:url';
 
 const PREFIX = '[MRNode automatic delivery check] ';
 const INCIDENTS = new Set(['missing', 'spam', 'mailbox-unavailable']);
+const EMAIL = /^[a-z0-9._+%-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
+const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 
 export function watchSlot(now, cadence) {
     if (![1, 2].includes(cadence)) throw Error('Invalid cadence');
@@ -41,11 +43,11 @@ function senderAddress(value) {
 }
 
 export async function readGmailProbe(fetcher, token, sender, slot, now) {
-    if (!/^[a-z0-9._+%-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(sender)) throw Error('Invalid probe sender');
+    if (!EMAIL.test(sender)) throw Error('Invalid probe sender');
     const headers = { Authorization: `Bearer ${token}` };
-    const root = 'https://gmail.googleapis.com/gmail/v1/users/me/messages';
+    const root = `${GMAIL}/messages`;
     const query = new URLSearchParams({
-        q: `from:${sender} subject:"MRNode automatic delivery check" after:${Math.floor(slot.started / 1000)}`,
+        q: `from:${sender} subject:"MRNode automatic delivery check" after:${Math.floor(slot.started / 1000) - 1}`,
         maxResults: '8',
         includeSpamTrash: 'true',
     });
@@ -81,6 +83,36 @@ const descriptions = {
     recovered: 'контрольний лист знову у Вхідних.',
 };
 
+export async function verifyGmailAccount(fetcher, token, account) {
+    if (!EMAIL.test(account)) throw Error('Invalid alert address');
+    const profile = await json(fetcher, `${GMAIL}/profile`, { headers: { Authorization: `Bearer ${token}` } });
+    if (profile?.emailAddress?.toLowerCase() !== account.toLowerCase()) throw Error('Unexpected Gmail account');
+}
+
+// The caller verifies the account first. Send only from and to that same mailbox.
+export async function sendGmailAlert(fetcher, token, account, notice, slot) {
+    if (!EMAIL.test(account) || !Object.hasOwn(descriptions, notice)) throw Error('Invalid alert');
+    const date = new Date(slot.started).toISOString().slice(0, 16);
+    const message = [
+        `From: ${account}`,
+        `To: ${account}`,
+        `Subject: MRNode mail monitor: ${notice}`,
+        'MIME-Version: 1.0',
+        'Content-Type: text/plain; charset=UTF-8',
+        'Content-Transfer-Encoding: base64',
+        '',
+        Buffer.from(`MRNode: ${descriptions[notice]} Перевірка ${date} UTC.`, 'utf8')
+            .toString('base64').match(/.{1,76}/g).join('\r\n'),
+        '',
+    ].join('\r\n');
+    const response = await json(fetcher, `${GMAIL}/messages/send`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ raw: Buffer.from(message, 'utf8').toString('base64url') }),
+    });
+    if (typeof response?.id !== 'string' || !response.id) throw Error('Alert not accepted');
+}
+
 export async function runWatch({ now, cadence, previous, check, notify, save }) {
     const slot = watchSlot(now, cadence);
     if (!slot || slot.started <= (previous.lastSlot ?? -1)) return;
@@ -105,33 +137,27 @@ async function readState(path) {
 }
 
 async function main(env) {
-    const required = ['MAIL_WATCH_STATE', 'MAIL_WATCH_SENDER', 'GMAIL_CLIENT_ID', 'GMAIL_CLIENT_SECRET',
-        'GMAIL_REFRESH_TOKEN', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID'];
+    const required = ['MAIL_WATCH_STATE', 'MAIL_WATCH_SENDER', 'MAIL_WATCH_ACCOUNT', 'GMAIL_CLIENT_ID',
+        'GMAIL_CLIENT_SECRET', 'GMAIL_REFRESH_TOKEN'];
     if (required.some(k => !env[k])) throw Error('Monitor configuration incomplete');
     const path = env.MAIL_WATCH_STATE;
     const now = Date.now();
+    let session;
+    const getToken = () => session ??= (async () => {
+        const body = new URLSearchParams({
+            client_id: env.GMAIL_CLIENT_ID, client_secret: env.GMAIL_CLIENT_SECRET,
+            refresh_token: env.GMAIL_REFRESH_TOKEN, grant_type: 'refresh_token',
+        });
+        const auth = await json(fetch, 'https://oauth2.googleapis.com/token', { method: 'POST', body });
+        if (typeof auth?.access_token !== 'string' || !auth.access_token) throw Error('Gmail authorization unavailable');
+        await verifyGmailAccount(fetch, auth.access_token, env.MAIL_WATCH_ACCOUNT);
+        return auth.access_token;
+    })();
     await runWatch({
         now, cadence: env.MAIL_WATCH_HOURS === undefined ? 2 : Number(env.MAIL_WATCH_HOURS),
         previous: await readState(path),
-        check: async slot => {
-            const body = new URLSearchParams({
-                client_id: env.GMAIL_CLIENT_ID, client_secret: env.GMAIL_CLIENT_SECRET,
-                refresh_token: env.GMAIL_REFRESH_TOKEN, grant_type: 'refresh_token',
-            });
-            const auth = await json(fetch, 'https://oauth2.googleapis.com/token', { method: 'POST', body });
-            if (typeof auth?.access_token !== 'string' || !auth.access_token) throw Error('Gmail authorization unavailable');
-            return readGmailProbe(fetch, auth.access_token, env.MAIL_WATCH_SENDER, slot, Date.now());
-        },
-        notify: async (notice, slot) => {
-            if (!/^\d+:[A-Za-z0-9_-]+$/.test(env.TELEGRAM_BOT_TOKEN) || !/^\d+$/.test(env.TELEGRAM_CHAT_ID)) {
-                throw Error('Invalid private Telegram destination');
-            }
-            const response = await json(fetch, `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text: `MRNode: ${descriptions[notice]} Перевірка ${new Date(slot.started).toISOString().slice(0, 16)} UTC.` }),
-            });
-            if (response.ok !== true) throw Error('Alert not accepted');
-        },
+        check: async slot => readGmailProbe(fetch, await getToken(), env.MAIL_WATCH_SENDER, slot, Date.now()),
+        notify: async (notice, slot) => sendGmailAlert(fetch, await getToken(), env.MAIL_WATCH_ACCOUNT, notice, slot),
         save: async state => {
             const temporary = `${path}.${process.pid}.tmp`;
             await writeFile(temporary, JSON.stringify(state), { mode: 0o600 });
