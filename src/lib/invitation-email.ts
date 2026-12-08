@@ -77,20 +77,20 @@ export function getRegistrationMailer() {
             `Ваш код підтвердження: ${code}\n\nКод дійсний 15 хвилин. Введіть його на сторінці реєстрації MRNode. Якщо ви не реєструвалися, проігноруйте цей лист.`);
 }
 
-export function getMailProbePlan(recipient: string | undefined, now = new Date()) {
+export function getMailProbePlan(recipient: string | undefined, now = new Date(), kind: "manual" | "automatic" = "manual") {
     const email = recipient?.trim();
     // Exactly one fixed mailbox, never a recipient supplied in a browser request.
     if (!email || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email)) return null;
     const hour = now.toISOString().slice(0, 13);
     return {
-        email, subject: `[MRNode delivery check] ${hour}Z`,
-        idempotencyKey: `mrnode-invite-probe/${hour}`,
+        email, subject: `[MRNode ${kind === "automatic" ? "automatic delivery check" : "delivery check"}] ${hour}Z`,
+        idempotencyKey: `mrnode-invite-probe/${kind === "automatic" ? "auto/" : ""}${hour}`,
     };
 }
 
-export async function runInvitationMailProbe(now = new Date()) {
+export async function runInvitationMailProbe(now = new Date(), kind: "manual" | "automatic" = "manual") {
     const send = getMailTransport();
-    const plan = getMailProbePlan(process.env.MRNODE_INVITE_MONITOR_TO, now);
+    const plan = getMailProbePlan(process.env.MRNODE_INVITE_MONITOR_TO, now, kind);
     if (!send || !plan) return { kind: "unavailable" as const, error: "Перевірку доставки ще не налаштовано." };
     try {
         await send(plan.email, plan.subject, 'Автоматична перевірка доставки MRNode. Це не код входу.',
