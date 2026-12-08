@@ -1,18 +1,21 @@
 // @vitest-environment node
-import { expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import ExcelJS from 'exceljs';
 import { getDeclarationsPaginated, getArchiveStatistics } from '@/actions/declarations';
 import { getDashboardAnalytics } from '@/actions/analytics';
 import { GET } from '../route';
 
 const m = vi.hoisted(() => ({
+    pilot: vi.fn(),
     declaration: { count: vi.fn(), findMany: vi.fn(), groupBy: vi.fn(async () => []) },
     summary: { aggregate: vi.fn(), groupBy: vi.fn(async () => []) },
 }));
+vi.mock('@/lib/archive-form-pilot-access', () => ({ getArchiveFormPilotContext: m.pilot }));
+beforeEach(() => { m.pilot.mockResolvedValue({ companyId: 'test-company' }); });
 vi.mock('@/auth', () => ({ auth: async () => ({ user: { email: 'test@example.invalid' } }) }));
 vi.mock('@/lib/company-access', () => ({
     getActiveCompanyWithAccess: async () => ({ success: true, companyId: 'test-company' }),
-    filterAllowedCompanyIds: async (ids: string[]) => ids.filter(x => x === 'test-company'),
+    filterAllowedCompanyIds: async (ids: string[]) => ids.filter(x => ['test-company', 'other-company'].includes(x)),
 }));
 vi.mock('@/lib/nbu-api', () => ({ getUSDExchangeRateForDate: async () => 40 }));
 vi.mock('@/lib/db', () => ({ db: {
@@ -122,4 +125,31 @@ it('intersects archive date, currency and search filters without changing the Ex
 
     await check(f, 2, 6000, [['SYNTH-A', 4000], ['SYNTH-B', 2000]]);
     await check({ ...f, searchTerm: 'synth-a' }, 1, 4000, [['SYNTH-A', 4000]]);
+});
+
+it('does not change a different company or a combined view', async () => {
+    const other = { ...row('SCOPE-B', 24, 'EUR', 100, [100]), companyId: 'other-company' };
+    useRows([row('SCOPE-A', 24, 'EUR', 100, [100]), other]);
+    const f = { dateFrom: '2026-11-24', dateTo: '2026-11-24', currency: 'USD' };
+    const pilotStats = await getArchiveStatistics(f, 'list61', ['test-company']);
+    expect(pilotStats?.total).toBe(0);
+    for (const [companyIds, legacyCount] of [
+        [['other-company'], 1],
+        [['test-company', 'other-company'], 2],
+    ] as const) {
+        const stats = await getArchiveStatistics(f, 'list61', [...companyIds]);
+        const report = await getDashboardAnalytics({ ...f, companyIds: [...companyIds] });
+        expect(stats?.total).toBe(legacyCount);
+        expect(report?.total).toBe(0);
+    }
+});
+
+it('returns to the old behavior after the existing pilot closes, even with cached pilot statistics', async () => {
+    useRows([row('EXPIRED-A', 25, 'EUR', 100, [100])]);
+    const f = { dateFrom: '2026-11-25', dateTo: '2026-11-25', currency: 'USD' };
+    expect((await getArchiveStatistics(f, 'list61'))?.total).toBe(0);
+    expect((await getDashboardAnalytics(f))?.total).toBe(1);
+    m.pilot.mockResolvedValue(null);
+    expect((await getArchiveStatistics(f, 'list61'))?.total).toBe(1);
+    expect((await getDashboardAnalytics(f))?.total).toBe(0);
 });
