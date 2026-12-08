@@ -57,13 +57,11 @@ export default function LoginForm({ invite, recoveryEnabled = false, googleButto
                             <Input name="email" id="email" placeholder="name@company.com" required type="email" disabled={!ready || isPending} />
                         </div>
                         <div className="space-y-2">
-                            <div className="flex items-center justify-between">
-                                <Label htmlFor="password">Пароль</Label>
-                                {recoveryEnabled && <Link href="/forgot-password" className="text-sm font-medium text-brand-blue underline underline-offset-4">
-                                    Забули пароль?
-                                </Link>}
-                            </div>
+                            <Label htmlFor="password">Пароль</Label>
                             <PasswordInput name="password" id="password" required disabled={!ready || isPending} />
+                            {recoveryEnabled && <Link href="/forgot-password" className="inline-flex min-h-10 items-center text-sm font-medium text-brand-blue underline underline-offset-4">
+                                Забули пароль?
+                            </Link>}
                         </div>
                         {error && (
                             <div className="p-3 rounded-md bg-red-50 text-red-500 text-sm font-medium flex items-center gap-2">

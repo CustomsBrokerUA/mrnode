@@ -1,5 +1,6 @@
 import LoginForm from "./login-form";
 import { readPilotAuthInvite } from "@/lib/invitation-pilot-auth";
+import { getPasswordRecoveryMailer } from '@/lib/invitation-email';
 import { recoveryConfig } from "@/lib/password-recovery-policy";
 import { GoogleAuthButton } from "@/components/google-auth-button";
 import { googleAuthConfig, googleMessage } from "@/lib/google-auth-policy";
@@ -16,5 +17,8 @@ export default async function LoginPage({ searchParams }: {
         : !invite || !!inviteToken);
     const googleButton = googleEnabled ? <GoogleAuthButton mode="login" invite={inviteToken} /> : undefined;
     const googleStatus = googleEnabled ? googleMessage(google) : null;
-    return <LoginForm invite={inviteToken} googleButton={googleButton} googleStatus={googleStatus} recoveryEnabled={process.env.MRNODE_PASSWORD_RESET_SHOW_LINK === "true" && Boolean(recoveryConfig())} />;
+    const recovery = recoveryConfig();
+    const recoveryEnabled = !!recovery && !!getPasswordRecoveryMailer() &&
+        (recovery.publicPasswords === true || process.env.MRNODE_PASSWORD_RESET_SHOW_LINK === 'true');
+    return <LoginForm invite={inviteToken} googleButton={googleButton} googleStatus={googleStatus} recoveryEnabled={recoveryEnabled} />;
 }

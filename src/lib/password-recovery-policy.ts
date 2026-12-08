@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
+import { DEMO_EMAIL, GOOGLE_ADMIN_EMAIL } from './google-auth-policy';
 
 export const RESET_LINK_MINUTES = 15;
 export const RESET_LINK_LIFETIME_MS = RESET_LINK_MINUTES * 60_000;
@@ -28,16 +29,26 @@ export function recoveryDigest(kind: 'token' | 'credential', value: string) {
     return createHash('sha256').update(`mrnode-password-reset:${kind}:`).update(value).digest('hex');
 }
 
-type RecoveryEnv = Partial<Record<'MRNODE_PASSWORD_RESET_PILOT_EMAIL' | 'MRNODE_PASSWORD_RESET_ORIGIN' | 'AUTH_SECRET', string>>;
-export function recoveryConfig(env: RecoveryEnv = process.env as RecoveryEnv) {
+type RecoveryEnv = Partial<Record<'MRNODE_PASSWORD_RESET_PILOT_EMAIL' | 'MRNODE_PASSWORD_RESET_PUBLIC' | 'MRNODE_PASSWORD_RESET_ORIGIN' | 'AUTH_SECRET', string>>;
+export type RecoveryConfig = { pilotEmail?: string; publicPasswords?: boolean; origin: string };
+export function recoveryMayBeRequested(config: RecoveryConfig, email: string) {
+    return email !== DEMO_EMAIL && email !== GOOGLE_ADMIN_EMAIL &&
+        (email === config.pilotEmail || config.publicPasswords === true);
+}
+export function eligiblePasswordRecoveryUser(config: RecoveryConfig, user: { email: string; role: string; passwordHash: string | null }) {
+    const email = normalizeRecoveryEmail(user.email);
+    return !!email && !!user.passwordHash && user.role !== 'ADMIN' && recoveryMayBeRequested(config, email);
+}
+export function recoveryConfig(env: RecoveryEnv = process.env as RecoveryEnv): RecoveryConfig | null {
     const pilotEmail = normalizeRecoveryEmail(env.MRNODE_PASSWORD_RESET_PILOT_EMAIL);
     // Empty or malformed config disables recovery, not ordinary credential login.
-    if (!pilotEmail || (env.AUTH_SECRET?.trim().length ?? 0) < 32) return null;
+    const publicPasswords = env.MRNODE_PASSWORD_RESET_PUBLIC === '1';
+    if ((!pilotEmail && !publicPasswords) || (env.AUTH_SECRET?.trim().length ?? 0) < 32) return null;
     try {
         const origin = new URL(env.MRNODE_PASSWORD_RESET_ORIGIN?.trim() ?? '');
         if (origin.protocol !== 'https:' || origin.username || origin.password ||
             origin.search || origin.hash || origin.pathname !== '/') return null;
-        return { pilotEmail, origin: origin.origin };
+        return { ...(pilotEmail ? { pilotEmail } : {}), ...(publicPasswords ? { publicPasswords } : {}), origin: origin.origin };
     } catch { return null; }
 }
 export function buildRecoveryLink(origin: string, value: string) {

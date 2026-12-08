@@ -2,22 +2,38 @@ import 'server-only';
 import bcrypt from 'bcryptjs';
 import type { PrismaClient } from '@prisma/client';
 import {
-    buildRecoveryLink, makeResetToken, normalizeRecoveryEmail, readResetPassword, readResetToken,
-    recoveryDigest, RESET_LINK_LIFETIME_MS, RESET_MAIL_RETRY_MS,
+    buildRecoveryLink, makeResetToken, readResetPassword, readResetToken,
+    recoveryDigest, eligiblePasswordRecoveryUser, recoveryMayBeRequested, RESET_LINK_LIFETIME_MS, RESET_MAIL_RETRY_MS, type RecoveryConfig,
 } from './password-recovery-policy';
 
-type RecoveryConfig = { pilotEmail: string; origin: string };
+type RateDB = Pick<PrismaClient, '$executeRaw'>;
 type Database = Pick<PrismaClient, 'user' | 'passwordReset' | '$executeRaw' | '$transaction'>;
 type Mail = (email: string, link: string) => Promise<void>;
 
+class RecoveryBudgetReached extends Error {}
+async function reservePublicRecoveryMail(tx: RateDB, now: Date) {
+    for (const [unit, ms, limit] of [['day', 86_400_000, 16], ['hour', 3_600_000, 4]] as const) {
+        const slot = Math.floor(now.getTime() / ms);
+        const key = `password-recovery:${unit}:${slot}`;
+        const expiresAt = new Date((slot + 1) * ms);
+        const count = await tx.$executeRaw`
+            INSERT INTO "RegistrationMailBudget" ("windowKey", "count", "expiresAt")
+            VALUES (${key}, 1, (${expiresAt}::timestamptz AT TIME ZONE 'UTC'))
+            ON CONFLICT ("windowKey") DO UPDATE SET "count" = "RegistrationMailBudget"."count" + 1
+            WHERE "RegistrationMailBudget"."count" < ${limit}
+        `;
+        if (!count) throw new RecoveryBudgetReached();
+    }
+}
+
 export async function issueRecoveryLink(db: Database, config: RecoveryConfig, email: string, mail: Mail, now = new Date()) {
-    if (email !== config.pilotEmail) return false;
+    if (!recoveryMayBeRequested(config, email)) return false;
     const users = await db.user.findMany({
         where: { email: { equals: email, mode: 'insensitive' } },
         select: { id: true, email: true, passwordHash: true, role: true },
         take: 2,
     });
-    if (users.length !== 1 || users[0].role === 'ADMIN' || !users[0].passwordHash) return false;
+    if (users.length !== 1 || !eligiblePasswordRecoveryUser(config, users[0]) || !users[0].passwordHash) return false;
     const user = users[0];
     const secret = makeResetToken();
     const digest = recoveryDigest('token', secret);
@@ -26,7 +42,7 @@ export async function issueRecoveryLink(db: Database, config: RecoveryConfig, em
     // Keep one active reservation. An unauthenticated request cannot replace
     // an already-issued link, and concurrency cannot send duplicate emails.
     // Prisma DateTime columns here are UTC timestamps without a time zone.
-    const count = await db.$executeRaw`
+    const reserveLink = (tx: RateDB) => tx.$executeRaw`
         INSERT INTO "PasswordReset" ("userId", "tokenDigest", "credentialDigest", "destination", "expiresAt")
         VALUES (${user.id}, ${digest}, ${fingerprint}, ${user.email}, (${expiresAt}::timestamptz AT TIME ZONE 'UTC'))
         ON CONFLICT ("userId") DO UPDATE SET
@@ -37,6 +53,17 @@ export async function issueRecoveryLink(db: Database, config: RecoveryConfig, em
             "consumedAt" = NULL
         WHERE "PasswordReset"."expiresAt" <= (${now}::timestamptz AT TIME ZONE 'UTC')
     `;
+    let count: number;
+    try {
+        count = email === config.pilotEmail ? await reserveLink(db) : await db.$transaction(async tx => {
+            const reserved = await reserveLink(tx);
+            if (reserved) await reservePublicRecoveryMail(tx, now);
+            return reserved;
+        });
+    } catch (error) {
+        if (error instanceof RecoveryBudgetReached) return false;
+        throw error;
+    }
     if (!count) return false;
     try {
         await mail(user.email, buildRecoveryLink(config.origin, secret));
@@ -63,8 +90,8 @@ export async function consumeRecoveryLink(db: Database, config: RecoveryConfig, 
         where: { tokenDigest },
         include: { user: { select: { email: true, passwordHash: true, sessionVersion: true, role: true } } },
     });
-    if (!row?.user.passwordHash || row.consumedAt || row.expiresAt <= clock() || row.user.role === 'ADMIN' ||
-        row.destination !== row.user.email || normalizeRecoveryEmail(row.user.email) !== config.pilotEmail ||
+    if (!row?.user.passwordHash || row.consumedAt || row.expiresAt <= clock() || !eligiblePasswordRecoveryUser(config, row.user) ||
+        row.destination !== row.user.email ||
         row.credentialDigest !== recoveryDigest('credential', row.user.passwordHash)) return { ok: false };
     const passwordHash = await bcrypt.hash(validPassword, 10);
     const changed = await db.$transaction(async tx => {
