@@ -37,6 +37,7 @@
 - UI: **Tailwind** + **shadcn/ui** компоненти
 - DB: **Prisma** (Postgres)
 - Авторизація: через `auth()` (див. `src/actions/...`)
+- Вхід Google: [пілот і тести](docs/GOOGLE_LOGIN.md); політика в `src/lib/google-auth-policy.ts`, прив’язка в `src/lib/google-auth.ts`.
 
 ## Архів декларацій — ключові вимоги (контекст задач)
 Ціль: зробити архів продуктивним і зручним.

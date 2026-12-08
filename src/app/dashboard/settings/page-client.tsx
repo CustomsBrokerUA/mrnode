@@ -54,11 +54,15 @@ type CompanyInfo = {
 export default function SettingsPageClient({
     userProfile,
     companyInfo,
-    settingsPilot = false
+    settingsPilot = false,
+    hasLocalPassword = true,
+    googleSection
 }: {
     userProfile: UserProfile;
     companyInfo: CompanyInfo;
     settingsPilot?: boolean;
+    hasLocalPassword?: boolean;
+    googleSection?: React.ReactNode;
 }) {
     const router = useRouter();
     const [isMounted, setIsMounted] = useState(false);
@@ -429,8 +433,10 @@ export default function SettingsPageClient({
                 </CardContent>
             </Card>
 
+            {googleSection}
+
             {/* Password Change */}
-            <Card>
+            {hasLocalPassword && <Card>
                 <CardHeader>
                     <CardTitle className="flex items-center gap-2">
                         <Lock className="w-5 h-5" />
@@ -533,7 +539,7 @@ export default function SettingsPageClient({
                         </div>
                     </form>
                 </CardContent>
-            </Card>
+            </Card>}
 
             {/* Company Settings */}
             {companyInfo && (
@@ -1502,7 +1508,11 @@ export default function SettingsPageClient({
             </Card>
 
             {/* Danger Zone: Account Deletion */}
-            <DeleteAccountSection />
+            {hasLocalPassword ? <DeleteAccountSection /> : (
+                <Card><CardHeader><CardTitle>Видалення облікового запису</CardTitle>
+                    <CardDescription>Для підтвердження видалення <a href="#google-account" className="underline">спочатку створіть пароль</a>.</CardDescription>
+                </CardHeader></Card>
+            )}
 
             {/* Token Instruction Modal */}
             <CustomsTokenInstructionModal

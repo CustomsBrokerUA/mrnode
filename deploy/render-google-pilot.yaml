@@ -1,0 +1,31 @@
+# Manually select this path on the Google pilot branch. Not the live blueprint.
+services:
+  - type: web
+    name: mrnode-google-pilot
+    runtime: node
+    region: virginia
+    plan: free
+    branch: feat/google-sign-in-and-registration
+    autoDeployTrigger: "off"
+    buildCommand: npm ci && npx prisma migrate deploy && npm run build
+    startCommand: npm start
+    healthCheckPath: /login
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: mrnode-google-pilot-db
+          property: connectionString
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: AUTH_TRUST_HOST
+        value: "true"
+      # Leave Google off on initial deploy. Once the real service URL is known,
+      # set AUTH_URL and MRNODE_GOOGLE_ORIGIN to that exact HTTPS origin.
+      # Add AUTH_GOOGLE_ID, AUTH_GOOGLE_SECRET and MRNODE_GOOGLE_PILOT_EMAIL
+      # directly to this one service, never to a group shared with production.
+databases:
+  - name: mrnode-google-pilot-db
+    databaseName: mrnode_google_pilot
+    region: virginia
+    plan: free
+    ipAllowList: []

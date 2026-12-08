@@ -13,7 +13,7 @@ datasource db {
 model User {
   id             String   @id @default(uuid())
   email          String   @unique
-  passwordHash   String
+  passwordHash   String?
   sessionVersion Int      @default(0)
   fullName       String?
   role           String   @default("BROKER") // ADMIN, BROKER, MANAGER
@@ -30,6 +30,7 @@ model User {
   operationLocks OperationLock[]
   notifications Notification[]
   passwordReset PasswordReset?
+  googleIdentity GoogleIdentity?
 }
 
 model PasswordReset {
@@ -517,4 +518,11 @@ model InviteMailHealth {
   status          String
   incident        String?
   lastDeliveredAt DateTime?
+}
+
+model GoogleIdentity {
+  subject   String   @id
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
 }

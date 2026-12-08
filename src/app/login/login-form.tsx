@@ -7,7 +7,7 @@ import { loginForInvitation } from "@/actions/invitation-login";
 import { Button, Input, PasswordInput, Label } from "@/components/ui";
 import { ArrowLeft, Loader2 } from "lucide-react";
 
-export default function LoginForm({ invite, recoveryEnabled = false }: { invite?: string; recoveryEnabled?: boolean }) {
+export default function LoginForm({ invite, recoveryEnabled = false, googleButton, googleStatus }: { invite?: string; recoveryEnabled?: boolean; googleButton?: React.ReactNode; googleStatus?: string | null }) {
     const [error, setError] = useState<string | undefined>("");
     const [isPending, startTransition] = useTransition();
     const [ready, setReady] = useState(false);
@@ -78,6 +78,8 @@ export default function LoginForm({ invite, recoveryEnabled = false }: { invite?
                             Увійти
                         </Button>
                     </form>
+                    {googleStatus && <p role="status" className="text-sm text-slate-700">{googleStatus}</p>}
+                    {googleButton}
 
                     <div className="text-center text-sm text-slate-500">
                         Немає акаунту?{" "}

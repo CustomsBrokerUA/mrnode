@@ -26,6 +26,7 @@ declare module "next-auth" {
 
 declare module "next-auth/jwt" {
     interface JWT {
+        googleAdminPilotUntil?: number;
         sessionVersion?: number;
         companyId?: string | null; // Deprecated: залишено для зворотної сумісності
         activeCompanyId?: string | null;
