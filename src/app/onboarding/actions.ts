@@ -4,6 +4,7 @@ import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { revalidatePath } from "next/cache";
 import { encrypt } from "@/lib/crypto";
+import { COMPANY_IDENTIFIER_ERROR, normalizeCompanyIdentifier } from "@/lib/company-identifier";
 
 export async function saveProfileData(prevState: any, formData: FormData) {
     const session = await auth();
@@ -49,8 +50,8 @@ export async function saveCompanyData(_prevState: unknown, formData: FormData) {
     const account = (await auth())?.user;
     if (!account?.email) return { error: "Неавторизований доступ" };
     const email = account.email;
-    const edrpou = formText(formData, "edrpou");
-    if (!edrpou) return { error: "Вкажіть ЄДРПОУ або РНОКПП" };
+    const edrpou = normalizeCompanyIdentifier(formData.get("edrpou"));
+    if (!edrpou) return { error: COMPANY_IDENTIFIER_ERROR };
 
     try {
         const userId = account.id || (await db.user.findUnique({

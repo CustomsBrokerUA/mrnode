@@ -4,6 +4,7 @@ import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { revalidatePath } from "next/cache";
 import { randomBytes } from "crypto";
+import { COMPANY_IDENTIFIER_ERROR, normalizeCompanyIdentifier } from "@/lib/company-identifier";
 import { readInviteToken } from "@/lib/invitation-token";
 import { matchesInvitationPilot, usesInvitationEmailVerification } from "@/lib/invitation-pilot";
 import { getInvitationMailer, secureInvitationCodeHash, isInvitationCodeValid, newInvitationCode,
@@ -211,80 +212,23 @@ export async function createCompany(data: { name: string; edrpou: string; custom
       return { error: "Неавторизований доступ" };
     }
 
-    const { name, edrpou, customsToken } = data;
+    const { name, customsToken } = data;
 
-    if (!name || !edrpou || !customsToken) {
-      return { error: "Всі поля є обов'язковими" };
+    if (!name || !customsToken) {
+      return { error: "Вкажіть назву компанії й токен Держмитслужби" };
     }
 
-    // Валідація EDRPOU (тільки цифри, 8 символів)
-    if (!/^\d{8}$/.test(edrpou)) {
-      return { error: "EDRPOU має містити рівно 8 цифр" };
-    }
+    const edrpou = normalizeCompanyIdentifier(data.edrpou);
+    if (!edrpou) return { error: COMPANY_IDENTIFIER_ERROR };
 
-    // Перевірити чи компанія вже існує
+    // Creation never restores an existing tenant or changes its membership.
     const existingCompany = await db.company.findUnique({
       where: { edrpou },
-      select: { id: true, deletedAt: true },
+      select: { id: true },
     });
 
     if (existingCompany) {
-      // Якщо компанія видалена, можна відновити
-      if (existingCompany.deletedAt) {
-        // Перевірити чи користувач вже має доступ
-        const { checkCompanyAccess } = await import("@/lib/company-access");
-        const access = await checkCompanyAccess(existingCompany.id, { allowDeleted: true });
-        if (access.success) {
-          return { error: "Ви вже є учасником цієї компанії" };
-        }
-
-        // Відновити компанію
-        const { encrypt } = await import("@/lib/crypto");
-        const encryptedToken = await encrypt(customsToken);
-
-        await db.company.update({
-          where: { id: existingCompany.id },
-          data: {
-            name,
-            customsToken: encryptedToken,
-            deletedAt: null,
-            isActive: true,
-          }
-        });
-
-        // Додати користувача як власника
-        await db.userCompany.create({
-          data: {
-            userId: session.user.id,
-            companyId: existingCompany.id,
-            role: "OWNER",
-            isActive: true,
-          }
-        });
-
-        // Встановити як активну компанію
-        await db.user.update({
-          where: { id: session.user.id },
-          data: { activeCompanyId: existingCompany.id },
-        });
-
-        // Записати в аудит
-        await db.companyAuditLog.create({
-          data: {
-            companyId: existingCompany.id,
-            userId: session.user.id,
-            userName: session.user.name || session.user.email,
-            action: "RESTORE_COMPANY",
-            details: `Компанію відновлено користувачем`,
-          }
-        });
-
-        revalidatePath("/dashboard");
-        return { success: true, companyId: existingCompany.id };
-      } else {
-        // Компанія існує і не видалена
-        return { error: "Компанія з таким EDRPOU вже існує. Використайте функцію приєднання." };
-      }
+      return { error: "Не вдалося додати компанію. Якщо вас запросили, відкрийте запрошення. Свою видалену компанію можна відновити в розділі «Мої компанії»." };
     }
 
     // Створити нову компанію

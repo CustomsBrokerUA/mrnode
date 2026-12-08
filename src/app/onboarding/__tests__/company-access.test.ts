@@ -21,9 +21,9 @@ vi.mock('@/lib/db', () => ({
 import { saveCompanyData } from '../actions';
 
 const code = '00123456';
-function form(create = false) {
+function form(create = false, identifier = code) {
     const fields = new FormData();
-    fields.set('edrpou', code);
+    fields.set('edrpou', identifier);
     if (create) {
         fields.set('companyName', 'Тестова компанія');
         fields.set('token', 'test-only');
@@ -90,5 +90,23 @@ it('does not grant access or reveal internal errors after a concurrent creation 
 it('rejects unauthenticated onboarding before database work', async () => {
     f.auth.mockResolvedValue(null);
     expect(await saveCompanyData({}, form(true))).toEqual({ error: 'Неавторизований доступ' });
+    expect(f.findCompany).not.toHaveBeenCalled();
+});
+
+it('keeps a ten-digit FOP code intact during the first login', async () => {
+    f.findCompany.mockResolvedValue(null);
+    f.encrypt.mockResolvedValue('encrypted-test');
+    f.createCompany.mockResolvedValue({ id: 'new-company' });
+    expect(await saveCompanyData({}, form(true, '0012345678'))).toEqual({ success: true });
+    expect(f.findCompany).toHaveBeenCalledWith({ where: { edrpou: '0012345678' }, select: { id: true } });
+    expect(f.createCompany).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ edrpou: '0012345678' }),
+    }));
+});
+
+it('rejects a nine-digit code consistently before looking for the company', async () => {
+    expect(await saveCompanyData({}, form(true, '001234567'))).toEqual({
+        error: expect.stringMatching(/8 цифр.*10 цифр/),
+    });
     expect(f.findCompany).not.toHaveBeenCalled();
 });
