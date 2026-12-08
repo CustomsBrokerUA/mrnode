@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { ArrowLeft, Building2, AlertCircle, CheckCircle2, Eye, EyeOff } from 'lucide-react';
 import { Button, Input, Label } from '@/components/ui';
 import { createCompany } from '@/actions/companies';
+import { COMPANY_IDENTIFIER_ERROR, COMPANY_IDENTIFIER_HINT, normalizeCompanyIdentifier } from '@/lib/company-identifier';
 import CustomsTokenInstructionModal from '@/components/customs-token-instruction-modal';
 
 export default function NewCompanyPageClient() {
@@ -41,10 +42,8 @@ export default function NewCompanyPageClient() {
       newErrors.name = 'Назва компанії обов\'язкова';
     }
 
-    if (!formData.edrpou.trim()) {
-      newErrors.edrpou = 'ЄДРПОУ обов\'язкове';
-    } else if (!/^\d{8}$/.test(formData.edrpou.trim())) {
-      newErrors.edrpou = 'ЄДРПОУ має містити рівно 8 цифр';
+    if (!normalizeCompanyIdentifier(formData.edrpou)) {
+      newErrors.edrpou = COMPANY_IDENTIFIER_ERROR;
     }
 
     if (!formData.customsToken.trim()) {
@@ -109,7 +108,7 @@ export default function NewCompanyPageClient() {
             Додати компанію
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Створіть нову компанію або відновіть видалену
+            Підключіть нову компанію або ФОП
           </p>
         </div>
       </div>
@@ -157,7 +156,7 @@ export default function NewCompanyPageClient() {
         {/* EDRPOU */}
         <div className="space-y-2">
           <Label htmlFor="edrpou">
-            ЄДРПОУ <span className="text-red-500">*</span>
+            ЄДРПОУ / РНОКПП <span className="text-red-500">*</span>
           </Label>
           <Input
             id="edrpou"
@@ -166,19 +165,20 @@ export default function NewCompanyPageClient() {
             value={formData.edrpou}
             onChange={handleInputChange}
             placeholder="12345678"
-            maxLength={8}
-            pattern="[0-9]{8}"
+            inputMode="numeric"
+            aria-invalid={Boolean(errors.edrpou)}
+            aria-describedby={errors.edrpou ? "edrpou-error edrpou-hint" : "edrpou-hint"}
             className={errors.edrpou ? 'border-red-500' : ''}
             disabled={isSubmitting || success}
           />
           {errors.edrpou && (
-            <p className="text-xs text-red-600 dark:text-red-400 flex items-center gap-1">
+            <p id="edrpou-error" role="alert" className="text-xs text-red-600 dark:text-red-400 flex items-center gap-1">
               <AlertCircle className="w-3 h-3" />
               {errors.edrpou}
             </p>
           )}
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Введіть 8-значний код ЄДРПОУ
+          <p id="edrpou-hint" className="text-xs text-slate-500 dark:text-slate-400">
+            {COMPANY_IDENTIFIER_HINT}
           </p>
         </div>
 

@@ -7,6 +7,7 @@ import { CheckCircle2, Building2, Users, User, Key, HelpCircle, Loader2 } from "
 import { useRouter } from "next/navigation";
 import { saveCompanyData, saveProfileData } from "./actions";
 import { readInviteToken } from "@/lib/invitation-token";
+import { COMPANY_IDENTIFIER_HINT, COMPANY_IDENTIFIER_PATTERN } from "@/lib/company-identifier";
 import CustomsTokenInstructionModal from "@/components/customs-token-instruction-modal";
 
 export default function OnboardingClient({ pilot = false }: { pilot?: boolean }) {
@@ -186,7 +187,8 @@ export default function OnboardingClient({ pilot = false }: { pilot?: boolean })
                                     </div>
                                     <div className="space-y-2">
                                         <Label htmlFor="edrpou">ЄДРПОУ / РНОКПП</Label>
-                                        <Input name="edrpou" id="edrpou" required placeholder="12345678 або 1234567890" maxLength={10} minLength={8} />
+                                        <Input name="edrpou" id="edrpou" required inputMode="numeric" pattern={COMPANY_IDENTIFIER_PATTERN} title={COMPANY_IDENTIFIER_HINT} aria-describedby="edrpou-hint" placeholder="12345678 або 1234567890" />
+                                        <p id="edrpou-hint" className="text-xs text-slate-500">{COMPANY_IDENTIFIER_HINT}</p>
                                     </div>
                                 </div>
 
