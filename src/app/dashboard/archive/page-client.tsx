@@ -3,6 +3,7 @@
 import React, { useCallback, useState, useMemo, useRef, useEffect } from "react";
 import { isStoredCompanySelectionEligible, rememberArchiveReturn, takeArchiveReturn, type ArchiveReturnQuery, type ArchiveReturnState } from './archive-return-state';
 import ResponsivePilotView from './components/archive-views/responsive-pilot-view';
+import ExcelExportPreview from './components/archive-modals/excel-export-preview';
 import { Button, Input, cn } from "@/components/ui";
 import { Search, FileSpreadsheet, Eye, Trash2, Calendar, ChevronLeft, ChevronRight, ArrowUpDown, ArrowUp, ArrowDown, SlidersHorizontal, X, Download, RotateCcw, Table, LayoutGrid, List } from "lucide-react";
 // No router needed - all state is client-side
@@ -792,55 +793,70 @@ export default function ArchivePageClient({
         setCurrentPage(1);
     };
 
-    // Extended export function (one row per goods item)
-    const handleExtendedExport = async (e?: React.MouseEvent) => {
+    const [excelPreviewQuery, setExcelPreviewQuery] = useState<string | null>(null);
+    useEffect(() => {
+        setExcelPreviewQuery(null);
+    }, [activeCompanyId, pilotLayout]);
+
+    const buildExtendedExportQuery = (debug: boolean) => {
+        const params = new URLSearchParams();
+
+        if (filterDateFrom) params.set('dateFrom', filterDateFrom);
+        if (filterDateTo) params.set('dateTo', filterDateTo);
+        if (filterCustomsOffice) params.set('customsOffice', filterCustomsOffice);
+        if (filterCurrency && filterCurrency !== 'all') params.set('currency', filterCurrency);
+        if (filterConsignor) params.set('consignor', filterConsignor);
+        if (filterConsignee) params.set('consignee', filterConsignee);
+        setArchivePartyQueryParams(params, filters);
+        if (filterContractHolder) params.set('contractHolder', filterContractHolder);
+        if (filterHSCode) params.set('hsCode', filterHSCode);
+        if (filterDeclarationType) params.set('declarationType', filterDeclarationType);
+        if (searchTerm) params.set('searchTerm', searchTerm);
+
+        if (sanitizedSelectedCompanyIds.length > 0) {
+            params.set('companyIds', sanitizedSelectedCompanyIds.join(','));
+        } else if (pilotLayout && activeCompanyId) {
+            // Freeze the company along with the filters even if the active company changes.
+            params.set('companyIds', activeCompanyId);
+        }
+
+        const selectedKeys = Object.keys(exportColumns || {}).filter((k) => (exportColumns as any)[k]);
+        if (selectedKeys.length > 0) params.set('columns', selectedKeys.join(','));
+        if (Array.isArray(exportColumnOrder) && exportColumnOrder.length > 0) {
+            params.set('columnOrder', exportColumnOrder.join(','));
+        }
+
+        if (debug) {
+            params.set('debug', '1');
+        }
+
+        return params.toString();
+    };
+
+    const handleExtendedExport = (e?: React.MouseEvent) => {
         if (activeTab !== 'list61') {
             alert('Розширений експорт доступний лише на вкладці "Деталі декларацій"');
             return;
         }
 
-        if (!confirm('Експорт може тривати довго, якщо декларацій багато. Продовжити?')) {
-            return;
+        const query = buildExtendedExportQuery(e?.shiftKey === true);
+        if (pilotLayout) {
+            setExcelPreviewQuery(query);
+        } else if (confirm('Експорт може тривати довго, якщо декларацій багато. Продовжити?')) {
+            void downloadExtendedExport(query);
         }
+    };
 
-        if (extendedExportAbortRef.current) {
-            try { extendedExportAbortRef.current.abort(); } catch { }
-        }
+    // The confirmed download uses exactly the same filters as the preview.
+    const downloadExtendedExport = async (query: string) => {
+        if (extendedExportAbortRef.current) return;
         extendedExportAbortRef.current = new AbortController();
 
         setIsExtendedExporting(true);
         setExtendedExportProgress({ phase: 'starting', receivedBytes: 0, totalBytes: null });
 
         try {
-            const params = new URLSearchParams();
-
-            if (filterDateFrom) params.set('dateFrom', filterDateFrom);
-            if (filterDateTo) params.set('dateTo', filterDateTo);
-            if (filterCustomsOffice) params.set('customsOffice', filterCustomsOffice);
-            if (filterCurrency && filterCurrency !== 'all') params.set('currency', filterCurrency);
-            if (filterConsignor) params.set('consignor', filterConsignor);
-            if (filterConsignee) params.set('consignee', filterConsignee);
-            setArchivePartyQueryParams(params, filters);
-            if (filterContractHolder) params.set('contractHolder', filterContractHolder);
-            if (filterHSCode) params.set('hsCode', filterHSCode);
-            if (filterDeclarationType) params.set('declarationType', filterDeclarationType);
-            if (searchTerm) params.set('searchTerm', searchTerm);
-
-            if (sanitizedSelectedCompanyIds.length > 0) {
-                params.set('companyIds', sanitizedSelectedCompanyIds.join(','));
-            }
-
-            const selectedKeys = Object.keys(exportColumns || {}).filter((k) => (exportColumns as any)[k]);
-            if (selectedKeys.length > 0) params.set('columns', selectedKeys.join(','));
-            if (Array.isArray(exportColumnOrder) && exportColumnOrder.length > 0) {
-                params.set('columnOrder', exportColumnOrder.join(','));
-            }
-
-            if (e?.shiftKey) {
-                params.set('debug', '1');
-            }
-
-            const url = `/api/archive/export-extended?${params.toString()}`;
+            const url = `/api/archive/export-extended?${query}`;
             const res = await fetch(url, { signal: extendedExportAbortRef.current.signal });
             if (!res.ok) {
                 const text = await res.text().catch(() => '');
@@ -1066,6 +1082,18 @@ export default function ArchivePageClient({
 
     return (
         <div className="space-y-6 max-w-7xl mx-auto" ref={archiveRoot}>
+            {excelPreviewQuery !== null && pilotLayout && (
+                <ExcelExportPreview
+                    query={excelPreviewQuery}
+                    onClose={() => setExcelPreviewQuery(null)}
+                    onDownload={({ found, ready }) => {
+                        const params = new URLSearchParams(excelPreviewQuery);
+                        params.set('expectedCounts', `${found},${ready}`);
+                        setExcelPreviewQuery(null);
+                        void downloadExtendedExport(params.toString());
+                    }}
+                />
+            )}
             {isExtendedExporting && extendedExportProgress && (
                 <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 sm:p-6 md:p-10">
                     <div className="absolute inset-0 bg-slate-950/40 backdrop-blur-sm" />
