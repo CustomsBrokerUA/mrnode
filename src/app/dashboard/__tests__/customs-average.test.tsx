@@ -14,6 +14,7 @@ it('shows the existing mean only in the customs value card, preserving both tota
         totalCustomsValue: 12000,
         totalInvoiceValueUah: 20000,
         avgCustomsValue: 3000,
+        customsAveragePilot: true,
     }} />);
 
     const customsCard = screen.getByText('Митна вартість', { exact: true }).parentElement!;
@@ -26,6 +27,15 @@ it('shows the existing mean only in the customs value card, preserving both tota
 });
 
 it('does not show an average when there are no declarations', () => {
-    render(<DashboardPageClient analytics={{ total: 0, totalCustomsValue: 0, avgCustomsValue: 0 }} />);
+    render(<DashboardPageClient analytics={{ total: 0, totalCustomsValue: 0, avgCustomsValue: 0, customsAveragePilot: true }} />);
     expect(screen.queryByText(/Середня митна вартість на МД/)).not.toBeInTheDocument();
+});
+
+it('preserves the legacy card outside the pilot', () => {
+    render(<DashboardPageClient analytics={{
+        total: 4, totalCustomsValue: 12000, totalInvoiceValueUah: 20000,
+        avgCustomsValue: 3000, customsAveragePilot: false,
+    }} />);
+    expect(screen.queryByText(/Середня митна вартість на МД/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Середній чек: 3\s000 грн/)).toBeVisible();
 });

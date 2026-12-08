@@ -188,6 +188,7 @@ export async function getDashboardAnalytics(params?: {
         totalCustomsValue,
         totalInvoiceValueUah,
         avgCustomsValue,
+        customsAveragePilot: comparisonPilot,
         totalItems,
         trends,
         topConsignors,

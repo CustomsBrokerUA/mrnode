@@ -256,10 +256,10 @@ it('reports no comparable percentage when the previous period is zero', async ()
 
 it('omits comparison for all-time or open-ended periods, without reusing cached pilot results elsewhere', async () => {
     useRows([sample('ALL-TIME', '2024-03-05T11:00:00Z', 1000)]);
-    expect((await getDashboardAnalytics())?.comparison).toBeNull();
+    expect(await getDashboardAnalytics()).toMatchObject({ comparison: null, customsAveragePilot: true });
     expect((await getDashboardAnalytics({ dateFrom: '2024-01-01' }))?.comparison).toBeNull();
     m.pilot.mockResolvedValue(null);
-    expect((await getDashboardAnalytics())?.comparison).toMatchObject({ thisPeriodCount: 1 });
+    expect(await getDashboardAnalytics()).toMatchObject({ comparison: { thisPeriodCount: 1 }, customsAveragePilot: false });
 });
 
 it('includes the first and final milliseconds of the prior window, not adjacent records', async () => {
