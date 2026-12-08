@@ -153,3 +153,56 @@ it('returns to the old behavior after the existing pilot closes, even with cache
     expect((await getArchiveStatistics(f, 'list61'))?.total).toBe(1);
     expect((await getDashboardAnalytics(f))?.total).toBe(0);
 });
+
+async function exportPreview(filters: Record<string, string>) {
+    const query = new URLSearchParams({ ...filters, preview: '1' });
+    return GET(new Request(`http://localhost/api/archive/export-extended?${query}`));
+}
+
+it('counts declarations rather than goods, sharing export scope and XML eligibility across batches', async () => {
+    const fixtures = Array.from({ length: 200 }, (_, i) => row(`BATCH-${i}`, 27, 'USD', 100, [100]));
+    useRows([
+        ...fixtures,
+        row('DETAILS', 27, 'USD', 100, [10, 90]),
+        row('NO-DETAILS', 27, 'USD', 0, null),
+        { ...row('LIST-ONLY', 27, 'USD', 0, null), xmlData: '{"data60_1":{"MRN":"LIST-ONLY"}}' },
+        { ...row('BAD-DETAILS', 27, 'USD', 0, null), xmlData: '{"data61_1":"not XML"}' },
+        row('OTHER-CURRENCY', 27, 'EUR', 100, [100]),
+        row('OUTSIDE-PERIOD', 26, 'USD', 100, [100]),
+        { ...row('OTHER-COMPANY', 27, 'USD', 100, [100]), companyId: 'other-company' },
+    ]);
+    const f = { dateFrom: '2026-11-27', dateTo: '2026-11-27', currency: 'USD' };
+    const response = await exportPreview(f);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(await response.json()).toEqual({ found: 204, ready: 201, skipped: 3 });
+
+    const rows = await book(f);
+    expect(rows).toHaveLength(202);
+    expect(new Set(rows.map(([id]) => id)).size).toBe(201);
+});
+
+it('returns a clean zero result without including a declaration from another date', async () => {
+    useRows([row('OUTSIDE-PERIOD', 27, 'USD', 100, [100])]);
+    expect(await (await exportPreview({ dateFrom: '2026-11-28' })).json())
+        .toEqual({ found: 0, ready: 0, skipped: 0 });
+});
+
+it('does not expose preview outside the pilot while keeping legacy downloads available', async () => {
+    useRows([row('DETAILS', 27, 'USD', 100, [100])]);
+    expect((await exportPreview({ companyIds: 'other-company' })).status).toBe(404);
+    expect((await exportPreview({ companyIds: 'test-company,other-company' })).status).toBe(404);
+    m.pilot.mockResolvedValue(null);
+    expect((await exportPreview({})).status).toBe(404);
+    expect(await book({})).toEqual([['DETAILS', 4000]]);
+});
+
+it('rechecks confirmed preview counts when details arrive before download', async () => {
+    const ready = row('DETAILS', 27, 'USD', 100, [100]);
+    useRows([ready, row('PENDING', 27, 'USD', 100, null)]);
+    expect(await (await exportPreview({ companyIds: 'test-company' })).json())
+        .toEqual({ found: 2, ready: 1, skipped: 1 });
+    useRows([ready, row('PENDING', 27, 'USD', 100, [100])]);
+    const changed = await GET(new Request('http://localhost/api/archive/export-extended?companyIds=test-company&expectedCounts=2,1'));
+    expect(changed.status).toBe(409);
+    expect(await book({ companyIds: 'test-company', expectedCounts: '2,2' })).toEqual([['DETAILS', 4000], ['PENDING', 4000]]);
+});

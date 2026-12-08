@@ -2,6 +2,7 @@ import { auth } from '@/auth';
 import { db } from '@/lib/db';
 import { getArchivePartySummaryFilters, readArchivePartyQueryParams } from '@/lib/archive-party-filters';
 import { filterAllowedCompanyIds, getActiveCompanyWithAccess } from '@/lib/company-access';
+import { isReportDatesFiltersPilot } from '@/lib/report-dates-filters-pilot';
 import { mapXmlToDeclaration } from '@/lib/xml-mapper';
 import { getUSDExchangeRateForDate } from '@/lib/nbu-api';
 import ExcelJS from 'exceljs';
@@ -160,6 +161,16 @@ function getXmlData61_1(xmlData: string | null | undefined): string | null {
   }
 
   return null;
+}
+
+function readExportDetails(xmlData: string | null) {
+  const xml61 = getXmlData61_1(xmlData);
+  if (!xml61) return null;
+  try {
+    return mapXmlToDeclaration(xml61);
+  } catch {
+    return null;
+  }
 }
 
 function formatDateForExport(value: unknown): string {
@@ -352,6 +363,8 @@ export async function GET(req: Request) {
 
   const url = new URL(req.url);
   const debug = url.searchParams.get('debug') === '1';
+  const previewOnly = url.searchParams.get('preview') === '1';
+  const expectedCounts = url.searchParams.get('expectedCounts');
 
   const companyIdsRaw = getQueryStringParams(url, 'companyIds');
   let targetCompanyIds: string[];
@@ -363,6 +376,10 @@ export async function GET(req: Request) {
     }
   } else {
     targetCompanyIds = [access.companyId];
+  }
+
+  if ((previewOnly || expectedCounts !== null) && !await isReportDatesFiltersPilot(targetCompanyIds)) {
+    return new Response('Not found', { status: 404 });
   }
 
   const showEeDeclarations = await getShowEeDeclarationsForCompany(access.companyId);
@@ -461,12 +478,18 @@ export async function GET(req: Request) {
 
   const usdRateCache = new Map<string, number>();
 
-  // First pass: collect payment codes
+  // The preview reuses the workbook's selection and detail check, without
+  // generating a file or looking up any exchange rates.
+  let found = 0;
+  let ready = 0;
+
+  // First pass: preview counts or collect payment codes for the workbook.
   let cursorId: string | null = null;
   const batchSize = 200;
 
   // eslint-disable-next-line no-constant-condition
   while (true) {
+    if (req.signal.aborted) return new Response(null, { status: 499 });
     const batch: DeclPaymentScanRow[] = await db.declaration.findMany({
       where,
       take: batchSize,
@@ -486,10 +509,13 @@ export async function GET(req: Request) {
     if (batch.length === 0) break;
 
     for (const d of batch) {
-      const xml61 = getXmlData61_1(d.xmlData);
-      if (!xml61) continue;
+      const mapped = readExportDetails(d.xmlData);
+      if (previewOnly || expectedCounts !== null) {
+        found += 1;
+        if (mapped) ready += 1;
+      }
+      if (previewOnly || !mapped) continue;
       try {
-        const mapped = mapXmlToDeclaration(xml61);
         const goodsList = Array.isArray((mapped as any)?.goods) ? (mapped as any).goods : [];
         for (const g of goodsList) {
           const payments = Array.isArray((g as any)?.payments) ? (g as any).payments : [];
@@ -507,6 +533,19 @@ export async function GET(req: Request) {
     }
 
     cursorId = batch[batch.length - 1].id;
+  }
+
+  if (previewOnly) {
+    return Response.json({ found, ready, skipped: found - ready }, {
+      headers: { 'Cache-Control': 'private, no-store' },
+    });
+  }
+
+  if (expectedCounts !== null && (ready === 0 || expectedCounts !== `${found},${ready}`)) {
+    return new Response('Дані в архіві оновилися. Відкрийте експорт ще раз, щоб перевірити новий підсумок.', {
+      status: 409,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+    });
   }
 
   const pass = new PassThrough();
@@ -557,16 +596,7 @@ export async function GET(req: Request) {
         if (batch.length === 0) break;
 
         for (const d of batch) {
-          const xml61 = getXmlData61_1(d.xmlData);
-          if (!xml61) continue;
-
-          let mapped: any;
-          try {
-            mapped = mapXmlToDeclaration(xml61);
-          } catch {
-            continue;
-          }
-
+          const mapped: any = readExportDetails(d.xmlData);
           if (!mapped) continue;
 
           const header = mapped.header || {};
