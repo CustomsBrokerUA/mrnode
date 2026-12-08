@@ -74,7 +74,11 @@ type PrintSelection = { data: DeclarationPrintData; good: PrintedGood };
 
 function detailedRows({ data, good }: PrintSelection, key: string): string[] {
     const notes = data.supplements.filter(row => row.box === key && (!row.item || row.item === good.number)).flatMap(row => row.lines);
-    const printed = data.parties[key]?.flatMap(party => [party.top, ...party.lines, party.bottom].filter(Boolean))
+    // Graph 50's complete print rows also include phones and driver records,
+    // which are not part of the structured principal records in parties.
+    const partyRows = key === '50' ? data.header[key]
+        : data.parties[key]?.flatMap(party => [party.top, ...party.lines, party.bottom].filter(Boolean));
+    const printed = partyRows
         ?? (key==='A' ? [data.mrn] : key==='3' ? ['1 | 1'] : key==='47'
             ? good.payments.map(([code,base,rate,amount,method])=>[code,base && `Основа: ${base}`,rate && `Ставка: ${rate}`,amount && `Сума: ${amount}`, method && `СП: ${method}`].filter(Boolean).join(' · '))
             : key==='B' ? data.paymentSummary.map(row=>row.filter(Boolean).join(' · '))

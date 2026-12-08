@@ -42,4 +42,24 @@ describe('details pilot entry point', () => {
         expect(screen.getByRole('button', { name: 'XML' })).toBeInTheDocument();
         expect(screen.getByText('Коментарі тесту')).toBeInTheDocument();
     });
+    it('shows the full projected graph 50 when the export driver overflows the paper cell', async () => {
+        const driver = 'Тестовий Водій Паспорт UA № TEST000';
+        const xmlData = fixture.xmlData.replace('<ccd_01_01>ІМ</ccd_01_01>', `<ccd_01_01>ЕК</ccd_01_01>
+            <ccd_clients><ccd_cl_gr>50</ccd_cl_gr><ccd_cl_cnt>UA</ccd_cl_cnt><ccd_cl_code>00002222</ccd_cl_code>
+            <ccd_cl_name>ТЕСТОВИЙ ПЕРЕВІЗНИК</ccd_cl_name><ccd_cl_adr>${'Довга адреса перевізника, '.repeat(12)}</ccd_cl_adr>
+            <ccd_cl_uori>UA10000002222</ccd_cl_uori><ccd_cl_tel>+380000000000</ccd_cl_tel></ccd_clients>
+            <ccd_int_obl><ccd_obl_subj>5</ccd_obl_subj><ccd_obl_cnt>UA</ccd_obl_cnt><ccd_obl_surname>Тестовий</ccd_obl_surname>
+            <ccd_obl_name>Водій</ccd_obl_name><ccd_obl_pas_num>TEST000</ccd_obl_pas_num></ccd_int_obl>
+            <ccd_int_obl><ccd_obl_subj>2</ccd_obl_subj><ccd_obl_pas_num>OTHER</ccd_obl_pas_num></ccd_int_obl>`);
+        render(<DeclarationDetailsClient formPilot pdfPilot declaration={{ ...fixture, xmlData }} />);
+        const paper = screen.getByRole('group', { name: 'Бланк першої сторінки митної декларації' });
+        expect(paper).not.toHaveTextContent('TEST000');
+        fireEvent.click(within(paper).getByRole('button', { name: /Графа 50:/ }));
+        const dialog = within(await screen.findByRole('dialog', { name: /Графа 50/ }));
+        expect(dialog.getByText(driver)).toBeInTheDocument();
+        expect(dialog.getByText('ТЕСТОВИЙ ПЕРЕВІЗНИК')).toBeInTheDocument();
+        expect(dialog.getByText('+380000000000')).toBeInTheDocument();
+        expect(dialog.queryByText(/OTHER/)).not.toBeInTheDocument();
+    });
+
 });
