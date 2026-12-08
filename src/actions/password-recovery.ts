@@ -5,7 +5,7 @@ import { db } from '@/lib/db';
 import { getPasswordRecoveryMailer } from '@/lib/invitation-email';
 import { consumeRecoveryLink, issueRecoveryLink } from '@/lib/password-recovery';
 import {
-    normalizeRecoveryEmail, readResetPassword, recoveryConfig, RECOVERY_RESPONSE, RESET_LINK_UNAVAILABLE,
+    normalizeRecoveryEmail, readResetPassword, recoveryConfig, recoveryMayBeRequested, RECOVERY_RESPONSE, RESET_LINK_UNAVAILABLE,
 } from '@/lib/password-recovery-policy';
 
 export async function requestPasswordRecovery(input: unknown) {
@@ -17,7 +17,7 @@ export async function requestPasswordRecovery(input: unknown) {
     after(async () => {
         const config = recoveryConfig();
         const mailer = getPasswordRecoveryMailer();
-        if (!config || !mailer || email !== config.pilotEmail) return;
+        if (!config || !mailer || !recoveryMayBeRequested(config, email)) return;
         try { await issueRecoveryLink(db, config, email, mailer.sendLink); }
         catch { console.warn('[password-recovery] request could not be processed'); }
     });

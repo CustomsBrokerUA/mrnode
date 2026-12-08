@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { Adapter, AdapterUser } from "next-auth/adapters";
 import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
-import { googleAuthConfig, readGoogleProfile, isMemberFlow, eligibleGoogleUser, type GooglePilot } from "./google-auth-policy";
+import { googleAuthConfig, readGoogleProfile, isMemberFlow, eligibleGoogleUser, isGoogleAdminAccount, canRegisterWithGoogle, GOOGLE_ADMIN_EMAIL, DEMO_EMAIL, type GooglePilot } from "./google-auth-policy";
 import { googleDigest, type GoogleIntent } from "./google-auth-intent";
 import { readPilotAuthInvite } from "./invitation-pilot-auth";
 
@@ -30,7 +30,7 @@ export function googleAuthAdapter(base: Adapter): Adapter {
         linkAccount: async () => { throw new Error("Explicit Google linking required"); },
     };
 }
-type Result = { ok: true } | { ok: false; code: "failed" | "existing" | "unlinked" | "conflict" | "invite" };
+type Result = { ok: true } | { ok: false; code: "failed" | "existing" | "unlinked" | "conflict" | "invite" | "email-mismatch" };
 const deny = (code: Extract<Result, { ok: false }>["code"] = "failed"): Result => ({ ok: false, code });
 const done: Result = { ok: true };
 
@@ -42,12 +42,13 @@ async function permittedInvitation(token: string | undefined, email: string) {
 }
 
 export async function applyGoogleIdentity(intent: GoogleIntent, profileData: unknown, accountSubject: string,
-    activeUserId: string | undefined, pilotEmail: string, adminPilotUserId?: string): Promise<Result> {
-    const scope: GooglePilot = { pilotEmail, adminPilotUserId };
+    activeUserId: string | undefined, pilotEmail: string | undefined, adminPilotUserId?: string,
+    publicLaunch?: Pick<GooglePilot, "publicLogin" | "publicRegistration">): Promise<Result> {
+    const scope: GooglePilot = { ...publicLaunch, pilotEmail, adminPilotUserId };
     const profile = readGoogleProfile(profileData);
     if (!profile || profile.sub !== accountSubject) return deny();
-    if (adminPilotUserId && (!profile.authoritative || profile.email !== pilotEmail || intent.invite ||
-        (intent.mode !== "login" && intent.mode !== "link"))) return deny();
+    if (intent.mode === "register" && !canRegisterWithGoogle(scope)) return deny();
+    const approvedAdminProfile = profile.authoritative && profile.email === GOOGLE_ADMIN_EMAIL && !intent.invite;
     if (isMemberFlow(intent.mode)) {
         if (!activeUserId || activeUserId !== intent.userId || intent.version === undefined) return deny();
     } else if (activeUserId) {
@@ -69,6 +70,9 @@ export async function applyGoogleIdentity(intent: GoogleIntent, profileData: unk
                     select: { id: true, email: true, role: true, sessionVersion: true, passwordHash: true } });
                 if (!user?.passwordHash || !eligibleGoogleUser(user, scope) || user.sessionVersion !== intent.version ||
                     googleDigest(user.passwordHash) !== intent.credential) return deny();
+                if (isGoogleAdminAccount(user) && !approvedAdminProfile) return deny();
+                if (!isGoogleAdminAccount(user) && scope.publicLogin &&
+                    (!profile.authoritative || profile.email !== user.email.toLowerCase())) return deny("email-mismatch");
                 const currentLink = await tx.googleIdentity.findUnique({ where: { userId: user.id }, select: { subject: true } });
                 if (currentLink) return currentLink.subject === profile.sub ? done : deny("conflict");
                 // Match the confirmed local credential while taking the row lock.
@@ -84,7 +88,7 @@ export async function applyGoogleIdentity(intent: GoogleIntent, profileData: unk
 
         if (intent.mode === "password") {
             if (!intent.newPasswordHash || !profileIdentity || profileIdentity.userId !== activeUserId ||
-                !eligibleGoogleUser(profileIdentity.user, scope)) return deny();
+                !eligibleGoogleUser(profileIdentity.user, scope) || isGoogleAdminAccount(profileIdentity.user)) return deny();
             const saved = await db.user.updateMany({
                 where: { id: profileIdentity.userId, sessionVersion: intent.version, passwordHash: null,
                     googleIdentity: { is: { subject: profile.sub } } },
@@ -96,9 +100,11 @@ export async function applyGoogleIdentity(intent: GoogleIntent, profileData: unk
         if (profileIdentity) {
             const user = profileIdentity.user;
             if (!eligibleGoogleUser(user, scope)) return deny();
+            if (isGoogleAdminAccount(user) && (!approvedAdminProfile || intent.mode !== "login")) return deny();
             return await permittedInvitation(intent.invite, user.email) ? done : deny("invite");
         }
-        if (adminPilotUserId || profile.email !== pilotEmail) return deny();
+        if (profile.email === GOOGLE_ADMIN_EMAIL || profile.email === DEMO_EMAIL ||
+            (!scope.publicLogin && profile.email !== pilotEmail)) return deny();
         const found = await db.user.findFirst({ where: { email: { equals: profile.email, mode: "insensitive" } }, select: { id: true } });
         if (found) return deny("existing");
         if (intent.mode !== "register" || !profile.authoritative) return deny("unlinked");
@@ -108,7 +114,7 @@ export async function applyGoogleIdentity(intent: GoogleIntent, profileData: unk
             email: profile.email,
             fullName: profile.name || null,
             passwordHash: null,
-            googleIdentity: { create: { subject: profile.sub } },
+            googleIdentity: { create: { subject: profile.sub, canRecoverByEmail: scope.publicRegistration === true } },
         } });
         return done;
     } catch (error) {
