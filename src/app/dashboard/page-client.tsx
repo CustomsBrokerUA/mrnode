@@ -12,6 +12,8 @@ type Analytics = {
     avgCustomsValue?: number;
     customsAveragePilot?: boolean;
     totalItems?: number;
+    trendScope?: "selected" | "recent30";
+    trendCadence?: "day" | "month";
     trends?: Array<{
         date: string;
         count: number;
@@ -27,6 +29,7 @@ type Analytics = {
 import PeriodComparison, { type PeriodComparisonData } from './period-comparison';
 import CompanyFilter from '@/components/company-filter';
 import { getDashboardAnalytics } from "@/actions/analytics";
+import { isReportPreset } from "@/lib/report-periods";
 
 export default function DashboardPageClient({
     analytics: initialAnalytics,
@@ -46,6 +49,7 @@ export default function DashboardPageClient({
     const [customDates, setCustomDates] = useState<{ from?: string; to?: string }>({});
 
     const didSkipInitialAutoRefresh = useRef(false);
+    const lastRefresh = useRef(0);
 
     // Sync state with props when server-side data changes
     useEffect(() => {
@@ -80,6 +84,7 @@ export default function DashboardPageClient({
     });
 
     const refreshAnalytics = useCallback(async (companyIds?: string[], range?: string, custom?: { from?: string; to?: string }) => {
+        const request = ++lastRefresh.current;
         setIsRefreshing(true);
         try {
             const targetRange = range || dateRange;
@@ -132,28 +137,25 @@ export default function DashboardPageClient({
             const newAnalytics = await getDashboardAnalytics({
                 companyIds: targetCompanyIds,
                 dateFrom,
-                dateTo
+                dateTo,
+                ...(isReportPreset(targetRange) ? { preset: targetRange } : {}),
             });
-            if (newAnalytics) {
+            if (newAnalytics && request === lastRefresh.current) {
                 setAnalytics(newAnalytics);
             }
         } catch (error) {
             console.error("Error refreshing analytics:", error);
         } finally {
-            setIsRefreshing(false);
+            if (request === lastRefresh.current) setIsRefreshing(false);
         }
     }, [customDates, dateRange, selectedCompanyIds]);
 
     const handleFilterChange = (companyIds: string[]) => {
         setSelectedCompanyIds(companyIds);
-        refreshAnalytics(companyIds);
     };
 
     const handleDateRangeChange = (range: string) => {
         setDateRange(range);
-        if (range !== 'custom') {
-            refreshAnalytics(undefined, range);
-        }
     };
 
     useEffect(() => {
@@ -218,12 +220,13 @@ export default function DashboardPageClient({
                             { id: '7d', label: '7 днів' },
                             { id: '30d', label: '30 днів' },
                             { id: 'month', label: 'Цей місяць' },
-                            { id: 'year', label: 'Рік' },
+                            { id: 'year', label: analytics.trendScope ? '365 днів' : 'Рік' },
                             { id: 'all', label: 'Все' }
                         ].map((range) => (
                             <button
                                 key={range.id}
                                 onClick={() => handleDateRangeChange(range.id)}
+                                aria-pressed={dateRange === range.id}
                                 className={`px-4 py-2 text-sm font-medium rounded-lg transition-all ${dateRange === range.id
                                     ? 'bg-slate-800 text-white shadow-md'
                                     : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-700'
@@ -272,9 +275,9 @@ export default function DashboardPageClient({
                     )}
                     {analytics.totalItems !== undefined && (
                         <StatsCard
-                            title="Товари"
+                            title={analytics.trendScope ? "Товарні позиції" : "Товари"}
                             value={analytics.totalItems.toLocaleString('uk-UA')}
-                            subtitle="Всього одиниць товарів"
+                            subtitle={analytics.trendScope ? "Кількість товарних позицій у МД" : "Всього одиниць товарів"}
                             icon={Package}
                             color="orange"
                         />
@@ -294,7 +297,11 @@ export default function DashboardPageClient({
                                         <TrendingUp className="w-5 h-5 text-blue-600" />
                                         Динаміка активності
                                     </CardTitle>
-                                    <p className="text-sm text-slate-500 mt-1">Кількість МД за обраний період</p>
+                                    <p className="text-sm text-slate-500 mt-1">
+                                        {analytics.trendScope === "recent30"
+                                            ? "Графік за останні 30 днів. Підсумки за весь період."
+                                            : "Кількість МД за обраний період"}
+                                    </p>
                                 </div>
                             </CardHeader>
                             <CardContent className="pt-4">
@@ -310,6 +317,12 @@ export default function DashboardPageClient({
                                                 dy={10}
                                                 tickFormatter={(value) => {
                                                     const date = new Date(value);
+                                                    if (analytics.trendCadence) {
+                                                        return new Intl.DateTimeFormat('uk-UA', {
+                                                            ...(analytics.trendCadence === 'month' ? { month: 'short' } : { day: 'numeric', month: 'numeric' }),
+                                                            timeZone: 'UTC',
+                                                        }).format(date);
+                                                    }
                                                     if (dateRange === 'year') {
                                                         const months = ['Січ', 'Лют', 'Бер', 'Квіт', 'Трав', 'Черв', 'Лип', 'Серп', 'Вер', 'Жовт', 'Лист', 'Груд'];
                                                         return `${months[date.getMonth()]}`;
@@ -330,7 +343,8 @@ export default function DashboardPageClient({
                                             />
                                             <Tooltip
                                                 contentStyle={{ borderRadius: '12px', border: 'none', boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.1)' }}
-                                                labelFormatter={(value) => new Date(value).toLocaleDateString('uk-UA')}
+                                                labelFormatter={(value) => new Date(value).toLocaleDateString('uk-UA',
+                                                    analytics.trendCadence ? { timeZone: 'UTC' } : undefined)}
                                                 itemSorter={(item) => (item.name === "Декларації" ? -1 : 1)}
                                                 formatter={(value: any, name: any) => {
                                                     if (name === "Вартість") return [`${Number(value).toLocaleString('uk-UA')} грн`, name];
