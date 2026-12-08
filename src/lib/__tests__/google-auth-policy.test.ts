@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { eligibleGoogleUser, GOOGLE_ADMIN_EMAIL, googleAuthConfig, googleErrorPath, googleMessage, readGoogleProfile } from "../google-auth-policy";
+import { canRegisterWithGoogle, eligibleGoogleUser, GOOGLE_ADMIN_EMAIL, googleAuthConfig, googleErrorPath, googleMessage, readGoogleProfile } from "../google-auth-policy";
 
 const config = {
     NODE_ENV: "production",
@@ -43,6 +43,21 @@ describe("Google authentication pilot policy", () => {
         expect(eligibleGoogleUser(owner, scope)).toBe(true);
         expect(eligibleGoogleUser({ ...owner, id: "not-the-owner" }, scope)).toBe(false);
         expect(eligibleGoogleUser(owner, { pilotEmail: GOOGLE_ADMIN_EMAIL })).toBe(false);
+    });
+    it("separates public linking and registration, requires brand verification and working recovery configuration", () => {
+        const env = { ...config, MRNODE_GOOGLE_ORIGIN: "https://mrnode.onrender.com",
+            MRNODE_GOOGLE_PILOT_EMAIL: undefined, MRNODE_GOOGLE_PUBLIC_LOGIN: "1", MRNODE_GOOGLE_PUBLIC_REGISTRATION: "1" };
+        expect(googleAuthConfig(env)).toBeNull();
+        const approved = { ...env, MRNODE_GOOGLE_BRAND_VERIFIED: "1" };
+        expect(googleAuthConfig(approved)).toMatchObject({ publicLogin: true, publicRegistration: false });
+        const recovery = { ...approved, MRNODE_PASSWORD_RESET_GOOGLE_SIGNUP: "1", MRNODE_PASSWORD_RESET_ORIGIN: env.MRNODE_GOOGLE_ORIGIN,
+            MRNODE_INVITE_MAIL_KEY: "test-only", MRNODE_INVITE_MAIL_FROM: "test@example.test" };
+        const active = googleAuthConfig(recovery)!;
+        expect(canRegisterWithGoogle(active)).toBe(true);
+        expect(googleAuthConfig({ ...recovery, MRNODE_GOOGLE_PUBLIC_REGISTRATION: "" })).toMatchObject({ publicLogin: true, publicRegistration: false });
+        expect(googleAuthConfig({ ...recovery, MRNODE_GOOGLE_PUBLIC_LOGIN: "" })).toBeNull();
+        expect(eligibleGoogleUser({ id: "ordinary", email: "user@gmail.com", role: "BROKER" }, active)).toBe(true);
+        expect(eligibleGoogleUser({ id: "privileged", email: GOOGLE_ADMIN_EMAIL, role: "BROKER" }, active)).toBe(false);
     });
     it("explains next steps with internal routes and safe messages", () => {
         expect(googleErrorPath("link", "failed")).toBe("/dashboard/settings?google=failed#google-account");

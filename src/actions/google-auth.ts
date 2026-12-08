@@ -6,7 +6,7 @@ import bcrypt from "bcryptjs";
 import { currentGoogleAccount } from "@/lib/google-auth";
 import { googleDigest, writeGoogleIntent, type GoogleIntent } from "@/lib/google-auth-intent";
 import { GOOGLE_AUTH_URL, GOOGLE_FINISH_PATH, googleAuthConfig, googleErrorPath, googleModeSchema,
-    eligibleGoogleUser, isMemberFlow, type GoogleMode } from "@/lib/google-auth-policy";
+    eligibleGoogleUser, isGoogleAdminAccount, canRegisterWithGoogle, isMemberFlow, type GoogleMode } from "@/lib/google-auth-policy";
 import { readPilotAuthInvite } from "@/lib/invitation-pilot-auth";
 
 function readPassword(value: FormDataEntryValue | null) {
@@ -18,14 +18,15 @@ async function authorizationUrl(data: FormData): Promise<{ url?: string; mode?: 
     const parsed = googleModeSchema.safeParse(data.get("mode"));
     if (!config || !parsed.success) return { code: "failed" };
     const mode = parsed.data;
-    if (config.adminPilotUserId && (data.get("invite") || (mode !== "login" && mode !== "link"))) return { mode, code: "failed" };
+    if (mode === "register" && !canRegisterWithGoogle(config)) return { mode, code: "failed" };
+    if (!config.publicLogin && config.adminPilotUserId && data.get("invite")) return { mode, code: "failed" };
     const sessionUser = (await auth())?.user?.id;
     const flags: Omit<GoogleIntent, "stateHash"> = { mode };
 
     if (isMemberFlow(mode)) {
         if (!sessionUser) return { mode, code: "failed" };
         const user = await currentGoogleAccount(sessionUser);
-        if (!user || !eligibleGoogleUser(user, config)) return { mode, code: "failed" };
+        if (!user || !eligibleGoogleUser(user, config) || (mode === "password" && isGoogleAdminAccount(user))) return { mode, code: "failed" };
         flags.userId = sessionUser;
         flags.version = user.sessionVersion;
         if (mode === "link") {
