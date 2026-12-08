@@ -2,6 +2,7 @@
 
 import { db } from "@/lib/db";
 import { auth } from "@/auth";
+import { isReportDatesFiltersPilot } from "@/lib/report-dates-filters-pilot";
 import {
     getCachedCompanyStatistics,
     setCachedCompanyStatistics
@@ -50,8 +51,7 @@ export async function getDashboardAnalytics(params?: {
     const session = await auth();
     if (!session?.user?.email) return null;
 
-    const { companyIds, dateFrom, dateTo } = params || {};
-
+    const { companyIds, dateFrom, dateTo: requestedDateTo } = params || {};
     const { getActiveCompanyWithAccess, filterAllowedCompanyIds } = await import("@/lib/company-access");
     const access = await getActiveCompanyWithAccess();
 
@@ -75,6 +75,12 @@ export async function getDashboardAnalytics(params?: {
     if (targetCompanyIds.length === 0) {
         return null;
     }
+
+    // Only a calendar input names the whole day. Precise timestamps are unchanged.
+    const dateTo = requestedDateTo && /^\d{4}-\d{2}-\d{2}$/.test(requestedDateTo)
+        && await isReportDatesFiltersPilot(targetCompanyIds)
+        ? `${requestedDateTo}T23:59:59.999Z`
+        : requestedDateTo;
 
     // Use active company settings for EE visibility (single toggle for current context)
     const showEeDeclarations = await getShowEeDeclarationsForCompany(access.companyId);

@@ -1,0 +1,155 @@
+// @vitest-environment node
+import { beforeEach, expect, it, vi } from 'vitest';
+import ExcelJS from 'exceljs';
+import { getDeclarationsPaginated, getArchiveStatistics } from '@/actions/declarations';
+import { getDashboardAnalytics } from '@/actions/analytics';
+import { GET } from '../route';
+
+const m = vi.hoisted(() => ({
+    pilot: vi.fn(),
+    declaration: { count: vi.fn(), findMany: vi.fn(), groupBy: vi.fn(async () => []) },
+    summary: { aggregate: vi.fn(), groupBy: vi.fn(async () => []) },
+}));
+vi.mock('@/lib/archive-form-pilot-access', () => ({ getArchiveFormPilotContext: m.pilot }));
+beforeEach(() => { m.pilot.mockResolvedValue({ companyId: 'test-company' }); });
+vi.mock('@/auth', () => ({ auth: async () => ({ user: { email: 'test@example.invalid' } }) }));
+vi.mock('@/lib/company-access', () => ({
+    getActiveCompanyWithAccess: async () => ({ success: true, companyId: 'test-company' }),
+    filterAllowedCompanyIds: async (ids: string[]) => ids.filter(x => ['test-company', 'other-company'].includes(x)),
+}));
+vi.mock('@/lib/nbu-api', () => ({ getUSDExchangeRateForDate: async () => 40 }));
+vi.mock('@/lib/db', () => ({ db: {
+    company: { findUnique: async () => ({ syncSettings: { showEeDeclarations: true } }) },
+    declaration: m.declaration, declarationSummary: m.summary, $queryRaw: vi.fn(async () => []),
+}}));
+
+function match(row: any, w: any): boolean {
+    if (w instanceof Date) return row instanceof Date && row.getTime() === w.getTime();
+    if (typeof w !== 'object' || w === null) return row === w;
+    if (!row && row !== 0) return false;
+    return Object.entries(w).every(([k,v]: [string,any]) => {
+        if (k === 'AND') return (Array.isArray(v)?v:[v]).every(x=>match(row,x));
+        if (k === 'OR') return v.some((x: any)=>match(row,x));
+        if (k === 'gte') return +row >= +v;
+        if (k === 'lte') return +row <= +v;
+        if (k === 'in') return v.includes(row);
+        if (k === 'mode') return true;
+        if (k === 'contains') return String(row).toLowerCase().includes(v.toLowerCase());
+        return match(row[k],v);
+    });
+}
+
+function row(id: string, day: number, curr: string, invoice: number, parts: number[] | null) {
+    const date = new Date(Date.UTC(2026,10,day,12)), rate = curr === 'USD' ? 40 : 47;
+    return { id, mrn: id, customsId: id, companyId: 'test-company', status: 'CLEARED', date,
+        summary: { registeredDate: date, declarationType: 'ЕК 10 АА', invoiceCurrency: curr, currency: curr,
+            invoiceValueUah: invoice * rate, customsValue: 0, totalItems: parts?.length || 0 },
+        xmlData: parts && `<ccd><ccd_22_01>${curr}</ccd_22_01><ccd_22_02>${invoice}</ccd_22_02><ccd_23_01>${rate}</ccd_23_01>${parts.map((v,i)=>`<ccd_goods><ccd_32_01>${i+1}</ccd_32_01><ccd_42_01>${v}</ccd_42_01></ccd_goods>`).join('')}</ccd>`,
+    };
+}
+function useRows(rows: ReturnType<typeof row>[]) {
+    const select = (where: any) => rows.filter(row=>match(row,where));
+    m.declaration.count.mockImplementation(async ({ where }) => select(where).length);
+    m.declaration.findMany.mockImplementation(async ({ where, take, skip=0, cursor }) => {
+        const chosen = select(where);
+        const start = cursor ? chosen.findIndex(x=>x.id===cursor.id)+skip : skip;
+        return chosen.slice(start,take===undefined?undefined:start+take);
+    });
+    m.summary.aggregate.mockImplementation(async ({ where }) => {
+        const chosen = rows.filter(row=>match({...row.summary,declaration:row},where));
+        return { _count: { _all: chosen.length }, _sum: {
+            invoiceValueUah: chosen.reduce((sum,r)=>sum+r.summary.invoiceValueUah,0),
+            customsValue: 0, totalItems: chosen.reduce((sum,r)=>sum+r.summary.totalItems,0),
+        }};
+    });
+}
+async function book(filters: Record<string,string>) {
+    const params = new URLSearchParams({ columns:'mrn,goodsInvoiceValueUah',columnOrder:'mrn,goodsInvoiceValueUah',...filters });
+    const response=await GET(new Request(`http://localhost/api/archive/export-extended?${params}`));
+    const workbook=new ExcelJS.Workbook();
+    await workbook.xlsx.load(await response.arrayBuffer());
+    const rows: [string,number][]=[];
+    workbook.worksheets[0].eachRow((row,i)=>{ if(i>1) rows.push([String(row.getCell(1).value),Number(row.getCell(2).value)]); });
+    return rows;
+}
+const list = (filters: Record<string,string>)=>getDeclarationsPaginated(1,20,filters,null,'desc','list61');
+it('includes the entire selected day in the report, archive and Excel', async () => {
+    const first = row('SYNTH-A', 20, 'USD', 100, [30, 70]);
+    const last = row('SYNTH-B', 20, 'USD', 50, [50]);
+    const next = row('SYNTH-C', 21, 'USD', 500, [500]);
+    first.date.setUTCHours(0, 0, 0, 0);
+    last.date.setUTCHours(23, 59, 59, 999);
+    next.date.setUTCHours(0, 0, 0, 0);
+    useRows([first, last, next]);
+
+    const dates = { dateFrom: '2026-11-20', dateTo: '2026-11-20' };
+    const archive = await list(dates);
+    const report = await getDashboardAnalytics(dates);
+    const stats = await getArchiveStatistics(dates, 'list61');
+
+    expect([archive.total, stats?.total, stats?.totalInvoiceValue]).toEqual([2, 2, 6000]);
+    expect([report?.total, report?.totalInvoiceValueUah]).toEqual([2, 6000]);
+    expect(await book(dates)).toEqual([['SYNTH-A', 1200], ['SYNTH-A', 2800], ['SYNTH-B', 2000]]);
+});
+
+it('preserves explicit timestamp cutoffs in dashboard presets', async () => {
+    useRows([row('SYNTH-A', 20, 'USD', 100, [100])]);
+    const report = await getDashboardAnalytics({
+        dateFrom: '2026-11-20T00:00:00.000Z',
+        dateTo: '2026-11-20T11:59:59.999Z',
+    });
+    expect(report?.total).toBe(0);
+});
+
+it('intersects archive date, currency and search filters without changing the Excel selection', async () => {
+    const registered = row('SYNTH-A', 19, 'USD', 100, [100]);
+    registered.summary.registeredDate = new Date('2026-11-20T12:00:00Z');
+    registered.summary.currency = 'UAH'; // Invoice currency alone may match.
+    const dated = row('SYNTH-B', 20, 'USD', 50, [50]);
+    dated.summary.registeredDate = new Date('2026-11-19T12:00:00Z');
+    const otherCompany = { ...row('SYNTH-A-OTHER', 20, 'USD', 900, [900]), companyId: 'other-company' };
+    useRows([
+        registered, dated,
+        row('SYNTH-A-EUR', 20, 'EUR', 100, [100]),
+        row('SYNTH-A-OLDER', 19, 'USD', 50, [50]),
+        otherCompany,
+    ]);
+
+    const f = { dateFrom: '2026-11-20', dateTo: '2026-11-20', currency: 'USD' };
+    const check = async (filters: Record<string, string>, count: number, total: number, lines: [string, number][]) => {
+        const archive = await list(filters);
+        const stats = await getArchiveStatistics(filters, 'list61');
+        expect([archive.total, stats?.total, stats?.totalInvoiceValue]).toEqual([count, count, total]);
+        expect(await book(filters)).toEqual(lines);
+    };
+
+    await check(f, 2, 6000, [['SYNTH-A', 4000], ['SYNTH-B', 2000]]);
+    await check({ ...f, searchTerm: 'synth-a' }, 1, 4000, [['SYNTH-A', 4000]]);
+});
+
+it('does not change a different company or a combined view', async () => {
+    const other = { ...row('SCOPE-B', 24, 'EUR', 100, [100]), companyId: 'other-company' };
+    useRows([row('SCOPE-A', 24, 'EUR', 100, [100]), other]);
+    const f = { dateFrom: '2026-11-24', dateTo: '2026-11-24', currency: 'USD' };
+    const pilotStats = await getArchiveStatistics(f, 'list61', ['test-company']);
+    expect(pilotStats?.total).toBe(0);
+    for (const [companyIds, legacyCount] of [
+        [['other-company'], 1],
+        [['test-company', 'other-company'], 2],
+    ] as const) {
+        const stats = await getArchiveStatistics(f, 'list61', [...companyIds]);
+        const report = await getDashboardAnalytics({ ...f, companyIds: [...companyIds] });
+        expect(stats?.total).toBe(legacyCount);
+        expect(report?.total).toBe(0);
+    }
+});
+
+it('returns to the old behavior after the existing pilot closes, even with cached pilot statistics', async () => {
+    useRows([row('EXPIRED-A', 25, 'EUR', 100, [100])]);
+    const f = { dateFrom: '2026-11-25', dateTo: '2026-11-25', currency: 'USD' };
+    expect((await getArchiveStatistics(f, 'list61'))?.total).toBe(0);
+    expect((await getDashboardAnalytics(f))?.total).toBe(1);
+    m.pilot.mockResolvedValue(null);
+    expect((await getArchiveStatistics(f, 'list61'))?.total).toBe(1);
+    expect((await getDashboardAnalytics(f))?.total).toBe(0);
+});

@@ -2,6 +2,7 @@
 
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
+import { isReportDatesFiltersPilot } from "@/lib/report-dates-filters-pilot";
 import { getArchivePartySummaryFilters } from "@/lib/archive-party-filters";
 import { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
@@ -607,12 +608,15 @@ export async function getArchiveStatistics(
         delete where.companyId;
     }
 
+    const datesFiltersPilot = Boolean(filters.currency && filters.currency !== 'all'
+        && (filters.dateFrom || filters.dateTo) && await isReportDatesFiltersPilot(targetCompanyIds));
+
     // Try to get cached statistics first
     // Create unique cache key based on filters, tab and companyIds
     const { getCachedArchiveStatistics, setCachedArchiveStatistics } = await import("@/lib/statistics-cache");
     const filtersKey = JSON.stringify({ filters, companyIds: targetCompanyIds, showEeDeclarations });
     const cacheHash = crypto.createHash('sha256').update(filtersKey).digest('hex');
-    const cacheKey = `stats_archive_${activeTab}_${cacheHash}`;
+    const cacheKey = `stats_archive_${activeTab}_${cacheHash}${datesFiltersPilot ? "_dates_filters_pilot" : ""}`;
     const cached = getCachedArchiveStatistics(cacheKey);
     if (cached) {
         return cached;
@@ -635,10 +639,15 @@ export async function getArchiveStatistics(
     }
 
     if (filters.currency && filters.currency !== 'all') {
-        summaryWhere.OR = [
+        const currencyMatch = [
             { currency: filters.currency },
-            { invoiceCurrency: filters.currency }
+            { invoiceCurrency: filters.currency },
         ];
+        if (datesFiltersPilot) {
+            summaryWhere.AND = [{ OR: currencyMatch }];
+        } else {
+            summaryWhere.OR = currencyMatch;
+        }
     }
 
     if (filters.consignor) {
@@ -690,7 +699,7 @@ export async function getArchiveStatistics(
         }
 
         summaryWhere.OR = [
-            ...(Array.isArray(summaryWhere.OR) ? summaryWhere.OR : []),
+            ...(summaryWhere.OR ?? []),
             { declaration: { date: dateFilter } },
             { registeredDate: summaryDateFilter },
         ];
