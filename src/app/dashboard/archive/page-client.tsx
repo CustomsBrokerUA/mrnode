@@ -972,19 +972,23 @@ export default function ArchivePageClient({
         }
     }, [viewMode]);
 
-    // Reset to page 1 when search term changes
+    // A history restore applies search, pagination and filters together. The
+    // usual input and tab resets must not overwrite that restored query.
     useEffect(() => {
+        if (pendingArchiveScroll.current) return;
         setCurrentPage(1);
     }, [searchTerm]);
 
     // Reset sorting when tab changes
     useEffect(() => {
+        if (pendingArchiveScroll.current) return;
         setSortColumn(null);
         setSortDirection('asc');
     }, [activeTab]);
 
     // Reset filters when tab changes
     useEffect(() => {
+        if (pendingArchiveScroll.current) return;
         setFilterStatus('all');
         setFilterDateFrom('');
         setFilterDateTo('');
