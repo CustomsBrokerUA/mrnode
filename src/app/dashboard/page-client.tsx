@@ -10,6 +10,7 @@ type Analytics = {
     totalCustomsValue?: number;
     totalInvoiceValueUah?: number;
     avgCustomsValue?: number;
+    customsAveragePilot?: boolean;
     totalItems?: number;
     trends?: Array<{
         date: string;
@@ -255,7 +256,16 @@ export default function DashboardPageClient({
                         <StatsCard
                             title="Митна вартість"
                             value={`${(analytics.totalCustomsValue / 1000000).toFixed(2)}М`}
-                            subtitle={`${analytics.totalCustomsValue.toLocaleString('uk-UA')} грн`}
+                            subtitle={
+                                <>
+                                    {`${analytics.totalCustomsValue.toLocaleString('uk-UA')} грн`}
+                                    {analytics.customsAveragePilot && analytics.total > 0 && analytics.avgCustomsValue !== undefined && (
+                                        <span className="mt-1 block">
+                                            Середня митна вартість на МД: {Math.round(analytics.avgCustomsValue).toLocaleString('uk-UA')} грн
+                                        </span>
+                                    )}
+                                </>
+                            }
                             icon={DollarSign}
                             color="green"
                         />
@@ -364,7 +374,7 @@ export default function DashboardPageClient({
                         <StatsCard
                             title="Фактурна вартість (UAH)"
                             value={analytics.totalInvoiceValueUah.toLocaleString('uk-UA')}
-                            subtitle={`Середній чек: ${Math.round(analytics.avgCustomsValue || 0).toLocaleString('uk-UA')} грн`}
+                            subtitle={!analytics.customsAveragePilot ? `Середній чек: ${Math.round(analytics.avgCustomsValue || 0).toLocaleString('uk-UA')} грн` : undefined}
                             icon={DollarSign}
                             color="purple"
                         />
