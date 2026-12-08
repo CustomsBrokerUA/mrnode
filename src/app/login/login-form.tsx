@@ -7,7 +7,7 @@ import { loginForInvitation } from "@/actions/invitation-login";
 import { Button, Input, PasswordInput, Label } from "@/components/ui";
 import { ArrowLeft, Loader2 } from "lucide-react";
 
-export default function LoginForm({ invite }: { invite?: string }) {
+export default function LoginForm({ invite, recoveryEnabled = false }: { invite?: string; recoveryEnabled?: boolean }) {
     const [error, setError] = useState<string | undefined>("");
     const [isPending, startTransition] = useTransition();
     const [ready, setReady] = useState(false);
@@ -59,9 +59,9 @@ export default function LoginForm({ invite }: { invite?: string }) {
                         <div className="space-y-2">
                             <div className="flex items-center justify-between">
                                 <Label htmlFor="password">Пароль</Label>
-                                <Link href="#" className="text-sm font-medium text-brand-teal hover:text-cyan-600">
+                                {recoveryEnabled && <Link href="/forgot-password" className="text-sm font-medium text-brand-blue underline underline-offset-4">
                                     Забули пароль?
-                                </Link>
+                                </Link>}
                             </div>
                             <PasswordInput name="password" id="password" required disabled={!ready || isPending} />
                         </div>
