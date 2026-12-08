@@ -21,12 +21,26 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         async signIn({ account, profile }) {
             if (account?.provider !== "google") return true;
             const intent = googleIntentContext.getStore();
-            if (!intent || !google) return false;
+            const currentGoogle = googleAuthConfig();
+            if (!intent || !currentGoogle) return false;
             const activeUserId = (await auth())?.user?.id;
-            const result = await applyGoogleIdentity(intent, profile, account.providerAccountId, activeUserId, google.pilotEmail);
+            const result = await applyGoogleIdentity(intent, profile, account.providerAccountId, activeUserId, currentGoogle.pilotEmail, currentGoogle.adminPilotUserId);
             return result.ok || googleErrorPath(intent.mode, result.code, intent.invite);
         },
-        async jwt({ token, user }) {
+        async jwt({ token, user, account }) {
+            if (account?.provider === "google") {
+                const currentGoogle = googleAuthConfig();
+                if (!currentGoogle || !user?.id) return null;
+                if (currentGoogle.adminPilotUserId) {
+                    if (user.id !== currentGoogle.adminPilotUserId) return null;
+                    token.googleAdminPilotUntil = currentGoogle.adminPilotUntil;
+                }
+            }
+            if (token.googleAdminPilotUntil !== undefined) {
+                const currentGoogle = googleAuthConfig();
+                if (!currentGoogle || currentGoogle.adminPilotUserId !== token.sub ||
+                    currentGoogle.adminPilotUntil !== token.googleAdminPilotUntil) return null;
+            }
             // Отримати userId з token або user (завжди перевіряти актуальність)
             const userId = user?.id || token.sub;
             if (!userId) return null;

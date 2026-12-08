@@ -9,7 +9,8 @@ export default async function RegisterPage({ searchParams }: {
 }) {
     const { invite, google } = await searchParams;
     const inviteToken = await readPilotAuthInvite(invite);
-    const googleEnabled = !!googleAuthConfig() && (!invite || !!inviteToken);
+    const config = googleAuthConfig();
+    const googleEnabled = !!config && !config.adminPilotUserId && (!invite || !!inviteToken);
     const googleButton = googleEnabled ? <GoogleAuthButton mode="register" invite={inviteToken} /> : undefined;
     const googleStatus = googleEnabled ? googleMessage(google) : null;
     return <RegisterForm invite={inviteToken} googleButton={googleButton} googleStatus={googleStatus} />;

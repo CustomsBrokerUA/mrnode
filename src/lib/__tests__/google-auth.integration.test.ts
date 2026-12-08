@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import bcrypt from "bcryptjs";
+import { GOOGLE_ADMIN_EMAIL } from "../google-auth-policy";
 import type { PrismaClient } from "@prisma/client";
 
 vi.mock("server-only", () => ({}));
@@ -26,11 +27,11 @@ describe.runIf(enabled)("Google auth with isolated PostgreSQL", () => {
         hash = await bcrypt.hash("synthetic-existing-password", 4);
     });
     beforeEach(async () => {
-        await db.user.deleteMany({ where: { email: { in: [pilot, pilot.toUpperCase(), peer] } } });
+        await db.user.deleteMany({ where: { email: { in: [pilot, pilot.toUpperCase(), peer, GOOGLE_ADMIN_EMAIL] } } });
     });
     afterAll(async () => {
         if (!db) return;
-        await db.user.deleteMany({ where: { email: { in: [pilot, pilot.toUpperCase(), peer] } } });
+        await db.user.deleteMany({ where: { email: { in: [pilot, pilot.toUpperCase(), peer, GOOGLE_ADMIN_EMAIL] } } });
         await db.$disconnect();
     });
 
@@ -97,6 +98,21 @@ describe.runIf(enabled)("Google auth with isolated PostgreSQL", () => {
         expect(await service.applyGoogleIdentity(add, profile, profile.sub, user.id, pilot)).toEqual({ ok: true });
         expect(await service.applyGoogleIdentity(add, profile, profile.sub, user.id, pilot)).toMatchObject({ ok: false });
         expect((await db.user.findUniqueOrThrow({ where: { id: user.id } })).passwordHash).toBe(hash);
+    });
+    it("requires deliberate linking and the exact verified Google Workspace identity for the existing owner", async () => {
+        const owner = await db.user.create({ data: { email: GOOGLE_ADMIN_EMAIL, passwordHash: hash, sessionVersion: 2 } });
+        const google = { ...profile, email: GOOGLE_ADMIN_EMAIL, hd: "brokerua.com" };
+        const link = { mode: "link" as const, stateHash, userId: owner.id, version: 2, credential: getDigest(hash) };
+        const callback = (intent: typeof link | { stateHash: string; mode: "register" | "login" }, claims: unknown, id?: string, allowed = owner.id) =>
+            service.applyGoogleIdentity(intent, claims, profile.sub, id, GOOGLE_ADMIN_EMAIL, allowed);
+        expect(await callback({ mode: "register", stateHash }, google)).toMatchObject({ ok: false });
+        expect(await callback({ mode: "login", stateHash }, google)).toMatchObject({ ok: false });
+        expect(await callback(link, { ...google, hd: undefined }, owner.id)).toMatchObject({ ok: false });
+        expect(await callback(link, { ...google, email: peer }, owner.id)).toMatchObject({ ok: false });
+        expect(await callback(link, google, owner.id, crypto.randomUUID())).toMatchObject({ ok: false });
+        expect(await callback(link, google, owner.id)).toEqual({ ok: true });
+        expect(await callback({ mode: "login", stateHash }, google)).toEqual({ ok: true });
+        expect(await db.user.findUniqueOrThrow({ where: { id: owner.id } })).toMatchObject({ email: GOOGLE_ADMIN_EMAIL, passwordHash: hash, sessionVersion: 2 });
     });
     it("keeps invitation pending and does not change roles when signing up with an invitation", async () => {
         const company = await db.company.create({ data: { name: "Synthetic Invite", edrpou: "1122334455" } });

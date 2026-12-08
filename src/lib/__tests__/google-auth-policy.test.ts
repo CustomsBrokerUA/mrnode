@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { googleAuthConfig, googleErrorPath, googleMessage, readGoogleProfile } from "../google-auth-policy";
+import { eligibleGoogleUser, GOOGLE_ADMIN_EMAIL, googleAuthConfig, googleErrorPath, googleMessage, readGoogleProfile } from "../google-auth-policy";
 
 const config = {
     NODE_ENV: "production",
@@ -27,6 +27,22 @@ describe("Google authentication pilot policy", () => {
         expect(readGoogleProfile({ ...common, email: "pilot@business.example" })?.authoritative).toBe(false);
         expect(readGoogleProfile({ ...common, email: "pilot@business.example", hd: "other.example" })?.authoritative).toBe(false);
         expect(readGoogleProfile({ ...common, email: "pilot@gmail.com", email_verified: false })).toBeNull();
+    });
+    it("requires an explicit existing owner ID, exact origin, and a short future expiry for admin login", () => {
+        const id = "b415790f-bd6f-4460-b2ce-e876fdfa658f";
+        const owner = { id, email: GOOGLE_ADMIN_EMAIL, role: "BROKER" };
+        const now = Date.parse("2026-12-08T00:00:00Z");
+        const env = { ...config, MRNODE_GOOGLE_PILOT_EMAIL: GOOGLE_ADMIN_EMAIL,
+            MRNODE_GOOGLE_ORIGIN: "https://mrnode.onrender.com", MRNODE_GOOGLE_ADMIN_PILOT_USER_ID: id,
+            MRNODE_GOOGLE_ADMIN_PILOT_UNTIL: "2026-12-08T12:00:00Z" };
+        expect(googleAuthConfig({ ...env, MRNODE_GOOGLE_ADMIN_PILOT_USER_ID: "" }, now)).toBeNull();
+        expect(googleAuthConfig({ ...env, MRNODE_GOOGLE_ADMIN_PILOT_UNTIL: "2026-12-12T12:00:00Z" }, now)).toBeNull();
+        expect(googleAuthConfig({ ...env, MRNODE_GOOGLE_ORIGIN: "https://example.test" }, now)).toBeNull();
+        expect(googleAuthConfig(env, now + 12 * 3600 * 1000)).toBeNull();
+        const scope = googleAuthConfig(env, now)!;
+        expect(eligibleGoogleUser(owner, scope)).toBe(true);
+        expect(eligibleGoogleUser({ ...owner, id: "not-the-owner" }, scope)).toBe(false);
+        expect(eligibleGoogleUser(owner, { pilotEmail: GOOGLE_ADMIN_EMAIL })).toBe(false);
     });
     it("explains next steps with internal routes and safe messages", () => {
         expect(googleErrorPath("link", "failed")).toBe("/dashboard/settings?google=failed#google-account");

@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { Adapter, AdapterUser } from "next-auth/adapters";
 import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
-import { googleAuthConfig, readGoogleProfile, isMemberFlow, DEMO_EMAIL } from "./google-auth-policy";
+import { googleAuthConfig, readGoogleProfile, isMemberFlow, eligibleGoogleUser, type GooglePilot } from "./google-auth-policy";
 import { googleDigest, type GoogleIntent } from "./google-auth-intent";
 import { readPilotAuthInvite } from "./invitation-pilot-auth";
 
@@ -34,10 +34,6 @@ type Result = { ok: true } | { ok: false; code: "failed" | "existing" | "unlinke
 const deny = (code: Extract<Result, { ok: false }>["code"] = "failed"): Result => ({ ok: false, code });
 const done: Result = { ok: true };
 
-function eligible(user: { email: string; role: string }, pilotEmail: string) {
-    return user.role !== "ADMIN" && user.email.toLowerCase() !== DEMO_EMAIL && user.email.toLowerCase() === pilotEmail;
-}
-
 async function permittedInvitation(token: string | undefined, email: string) {
     if (!token) return true;
     if (!(await readPilotAuthInvite(token))) return false;
@@ -46,9 +42,12 @@ async function permittedInvitation(token: string | undefined, email: string) {
 }
 
 export async function applyGoogleIdentity(intent: GoogleIntent, profileData: unknown, accountSubject: string,
-    activeUserId: string | undefined, pilotEmail: string): Promise<Result> {
+    activeUserId: string | undefined, pilotEmail: string, adminPilotUserId?: string): Promise<Result> {
+    const scope: GooglePilot = { pilotEmail, adminPilotUserId };
     const profile = readGoogleProfile(profileData);
     if (!profile || profile.sub !== accountSubject) return deny();
+    if (adminPilotUserId && (!profile.authoritative || profile.email !== pilotEmail || intent.invite ||
+        (intent.mode !== "login" && intent.mode !== "link"))) return deny();
     if (isMemberFlow(intent.mode)) {
         if (!activeUserId || activeUserId !== intent.userId || intent.version === undefined) return deny();
     } else if (activeUserId) {
@@ -68,7 +67,7 @@ export async function applyGoogleIdentity(intent: GoogleIntent, profileData: unk
             return await db.$transaction(async (tx) => {
                 const user = await tx.user.findUnique({ where: { id: activeUserId },
                     select: { id: true, email: true, role: true, sessionVersion: true, passwordHash: true } });
-                if (!user?.passwordHash || !eligible(user, pilotEmail) || user.sessionVersion !== intent.version ||
+                if (!user?.passwordHash || !eligibleGoogleUser(user, scope) || user.sessionVersion !== intent.version ||
                     googleDigest(user.passwordHash) !== intent.credential) return deny();
                 const currentLink = await tx.googleIdentity.findUnique({ where: { userId: user.id }, select: { subject: true } });
                 if (currentLink) return currentLink.subject === profile.sub ? done : deny("conflict");
@@ -85,7 +84,7 @@ export async function applyGoogleIdentity(intent: GoogleIntent, profileData: unk
 
         if (intent.mode === "password") {
             if (!intent.newPasswordHash || !profileIdentity || profileIdentity.userId !== activeUserId ||
-                !eligible(profileIdentity.user, pilotEmail)) return deny();
+                !eligibleGoogleUser(profileIdentity.user, scope)) return deny();
             const saved = await db.user.updateMany({
                 where: { id: profileIdentity.userId, sessionVersion: intent.version, passwordHash: null,
                     googleIdentity: { is: { subject: profile.sub } } },
@@ -96,10 +95,10 @@ export async function applyGoogleIdentity(intent: GoogleIntent, profileData: unk
 
         if (profileIdentity) {
             const user = profileIdentity.user;
-            if (!eligible(user, pilotEmail)) return deny();
+            if (!eligibleGoogleUser(user, scope)) return deny();
             return await permittedInvitation(intent.invite, user.email) ? done : deny("invite");
         }
-        if (profile.email !== pilotEmail) return deny();
+        if (adminPilotUserId || profile.email !== pilotEmail) return deny();
         const found = await db.user.findFirst({ where: { email: { equals: profile.email, mode: "insensitive" } }, select: { id: true } });
         if (found) return deny("existing");
         if (intent.mode !== "register" || !profile.authoritative) return deny("unlinked");
@@ -122,7 +121,7 @@ export async function applyGoogleIdentity(intent: GoogleIntent, profileData: unk
 export async function currentGoogleAccount(userId: string) {
     const user = await db.user.findUnique({
         where: { id: userId },
-        select: { email: true, role: true, passwordHash: true, googleIdentity: { select: { userId: true } }, sessionVersion: true },
+        select: { id: true, email: true, role: true, passwordHash: true, googleIdentity: { select: { userId: true } }, sessionVersion: true },
     });
     return user;
 }
@@ -130,6 +129,6 @@ export async function currentGoogleAccount(userId: string) {
 export async function googleSettings(userId: string) {
     const config = googleAuthConfig();
     const user = await currentGoogleAccount(userId);
-    return { enabled: !!config && !!user && eligible(user, config.pilotEmail),
+    return { enabled: !!config && !!user && eligibleGoogleUser(user, config),
         linked: !!user?.googleIdentity, hasPassword: user?.passwordHash != null };
 }
