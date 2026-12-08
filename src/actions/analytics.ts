@@ -50,7 +50,12 @@ export async function getDashboardAnalytics(params?: {
     const session = await auth();
     if (!session?.user?.email) return null;
 
-    const { companyIds, dateFrom, dateTo } = params || {};
+    const { companyIds, dateFrom, dateTo: requestedDateTo } = params || {};
+    // A calendar input names the whole final day, not just midnight.
+    // Preset ranges already send precise timestamps; leave those unchanged.
+    const dateTo = requestedDateTo && /^\d{4}-\d{2}-\d{2}$/.test(requestedDateTo)
+        ? `${requestedDateTo}T23:59:59.999Z`
+        : requestedDateTo;
 
     const { getActiveCompanyWithAccess, filterAllowedCompanyIds } = await import("@/lib/company-access");
     const access = await getActiveCompanyWithAccess();

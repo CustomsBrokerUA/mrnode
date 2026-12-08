@@ -635,10 +635,12 @@ export async function getArchiveStatistics(
     }
 
     if (filters.currency && filters.currency !== 'all') {
-        summaryWhere.OR = [
-            { currency: filters.currency },
-            { invoiceCurrency: filters.currency }
-        ];
+        summaryWhere.AND = [{
+            OR: [
+                { currency: filters.currency },
+                { invoiceCurrency: filters.currency },
+            ],
+        }];
     }
 
     if (filters.consignor) {
@@ -690,7 +692,6 @@ export async function getArchiveStatistics(
         }
 
         summaryWhere.OR = [
-            ...(Array.isArray(summaryWhere.OR) ? summaryWhere.OR : []),
             { declaration: { date: dateFilter } },
             { registeredDate: summaryDateFilter },
         ];
