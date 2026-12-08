@@ -2,9 +2,9 @@
 
 import { useState } from 'react';
 import { Download, Loader2 } from 'lucide-react';
-import { Button } from '@/components/ui';
+import { Button, cn } from '@/components/ui';
 
-export function DownloadDeclarationPdf({id}:{id:string}) {
+export function DownloadDeclarationPdf({id,prominent=false}:{id:string;prominent?:boolean}) {
   const [working,setWorking]=useState(false);
   const [error,setError]=useState('');
   async function download() {
@@ -30,8 +30,8 @@ export function DownloadDeclarationPdf({id}:{id:string}) {
     }
   }
   return <div className="min-w-0">
-    <Button type="button" variant="outline" size="sm" onClick={() => void download()} disabled={working} aria-busy={working}
-      className="gap-2 whitespace-nowrap">
+    <Button type="button" variant={prominent ? 'primary' : 'outline'} size="sm" onClick={() => void download()} disabled={working} aria-busy={working}
+      className={cn("gap-2 whitespace-nowrap",prominent && "min-h-11")}>
       {working ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true"/> : <Download className="h-4 w-4" aria-hidden="true"/>}
       {working ? 'Формую PDF…' : 'Завантажити PDF'}
     </Button>

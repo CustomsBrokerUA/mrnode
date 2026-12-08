@@ -322,23 +322,27 @@ export default function DeclarationDetailsClient({ declaration, formPilot = fals
         return types[code] || code;
     };
 
+    const printWorkspace = !!(formPilot && activeTab === 'form' && printForm && printedGood);
     return (
         <div className={cn("min-w-0 space-y-6 max-w-5xl mx-auto pb-20 relative", isMobilePilot && activeTab === 'form' && "pb-36")}>
             {/* Header / Actions */}
-            <div className={cn("bg-white p-4 rounded-lg border border-slate-200 z-10 shadow-sm", formPilot ? "flex flex-wrap items-center gap-x-4 gap-y-3 md:sticky md:top-0" : pdfPilot ? "flex flex-wrap items-center justify-between gap-3 sticky top-0" : "flex items-center justify-between sticky top-0")}>
-                <div className="flex min-w-0 items-center gap-4">
-                    <Button variant="ghost" size="sm" aria-label="До архіву" onClick={returnToArchive} className="border border-slate-200 h-9 w-9 shrink-0 p-0">
+            <div className={cn("bg-white p-4 rounded-lg border border-slate-200 z-10 shadow-sm", printWorkspace ? "flex flex-wrap items-center justify-between gap-2 dark:border-slate-700 dark:bg-slate-900" : formPilot ? "flex flex-wrap items-center gap-x-4 gap-y-3 md:sticky md:top-0" : pdfPilot ? "flex flex-wrap items-center justify-between gap-3 sticky top-0" : "flex items-center justify-between sticky top-0")}>
+                <div className={cn("flex min-w-0 items-center gap-4",printWorkspace && "flex-1 gap-2 sm:gap-3")}>
+                    <Button variant="ghost" size="sm" aria-label="До архіву" onClick={returnToArchive} className={cn("border border-slate-200 h-9 w-9 shrink-0 p-0",printWorkspace && "h-11 w-11 dark:border-slate-700")}>
                         <ArrowLeft className="w-4 h-4" />
                     </Button>
                     <div>
                         <div className="flex items-center gap-2">
-                            <h1 className="min-w-0 break-all text-lg font-bold">МД: {header.mrn}</h1>
+                            {printWorkspace ? <div className="min-w-0">
+                                <h1 className="text-lg font-bold leading-tight sm:text-xl">Бланк МД</h1>
+                                <p className="break-all text-xs text-slate-600 dark:text-slate-300 sm:text-sm">{header.mrn}</p>
+                            </div> : <h1 className="min-w-0 break-all text-lg font-bold">МД: {header.mrn}</h1>}
                             {!formPilot && <Badge variant="success">{header.displayStatus}</Badge>}
                         </div>
                     </div>
                 </div>
-                {pdfPilot && <DownloadDeclarationPdf id={declaration.id} />}
-                <div className={cn("flex gap-2 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg", (formPilot || pdfPilot) && "min-w-0 flex-wrap")}>
+                {pdfPilot && <DownloadDeclarationPdf id={declaration.id} prominent={printWorkspace} />}
+                <div className={cn("flex gap-2 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg", (formPilot || pdfPilot) && "min-w-0 flex-wrap", printWorkspace && "basis-full")}>
                     {formPilot && <TabControl active={activeTab === 'form'} onClick={() => setActiveTab('form')} label="Бланк МД" />}
                     <TabControl active={activeTab === 'structured'} onClick={() => setActiveTab('structured')} label="ТАБЛИЦЯ ГРАФ" />
                     <TabControl active={activeTab === 'protocol'} onClick={() => setActiveTab('protocol')} label="ІСТОРІЯ СТАТУСІВ" />
@@ -348,7 +352,7 @@ export default function DeclarationDetailsClient({ declaration, formPilot = fals
             </div>
 
             {formPilot && activeTab === 'form' ? (
-                <Card className="min-w-0 p-3 sm:p-5">
+                <Card className={cn("min-w-0 p-3 sm:p-5",printWorkspace && "border-slate-200 bg-slate-50 px-2 shadow-none sm:px-6 dark:border-slate-700 dark:bg-slate-900")}>
                     {!formBoxes && <p className="mb-3 text-sm text-slate-600" role="status">
                         Бланк не вдалося заповнити. Повні дані доступні у вкладці «Таблиця граф».
                     </p>}

@@ -2,6 +2,8 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { DeclarationPaper } from './index';
+import { projectDeclarationPdf } from '@/lib/declaration-pdf/model';
+import { sampleXml } from '@/lib/declaration-pdf/fixture.testdata';
 
 vi.mock('next/navigation', () => ({ usePathname: () => '/dashboard/archive/demo-one' }));
 
@@ -49,6 +51,28 @@ describe('pilot mobile graph sheet', () => {
         const g18 = screen.getByRole('dialog', { name: /Графа 18/ });
         expect(within(g18).getByText('Транспорт ДЕМО')).toBeInTheDocument();
         expect(within(g18).queryByText(/Товар №/)).not.toBeInTheDocument();
+    });
+
+
+    it('keeps the PDF-layout sheet mounted and opens a modal even on desktop', async () => {
+        const data = projectDeclarationPdf(JSON.stringify({ data61_1: sampleXml }), null)!;
+        const good = data.goods[1];
+        const printFace = { data, good };
+        render(<main style={{ overflow: 'auto' }}><DeclarationPaper boxes={boxes} controls={control} printFace={printFace} /></main>);
+        const main = screen.getByRole('main');
+        const paper = screen.getByRole('group', { name: /Бланк першої/ });
+        const graph = within(paper).getByRole('button', { name: /Графа 44:/ });
+        main.scrollTop = 432;
+        fireEvent.click(graph);
+        const detail = screen.getByRole('dialog', { name: /Графа 44/ });
+        expect(within(detail).getByText(/TEST-INVOICE-2/)).toBeInTheDocument();
+        expect(within(detail).queryByText(/TEST-INVOICE-1/)).not.toBeInTheDocument();
+        expect(main.scrollTop).toBe(432);
+        expect(paper.isConnected).toBe(true);
+        fireEvent(detail, new Event('cancel', { cancelable: true }));
+        await waitFor(() => expect(graph).toHaveFocus());
+        expect(main.scrollTop).toBe(432);
+        expect(paper.isConnected).toBe(true);
     });
 
     it('does not alter desktop selection behavior', () => {

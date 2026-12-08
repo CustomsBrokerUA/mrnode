@@ -87,6 +87,7 @@ export function DeclarationPaper({ boxes, controls, mobileGraphSheet = false, pr
     printFace?: PrintSelection;
 }) {
     const id = useId();
+    const graphPanel = !!printFace || mobileGraphSheet;
     const [selected, setSelected] = useState<string | null>(null);
     const [graphOpen, setGraphOpen] = useState(false);
     const paperPosition = useRef<PaperPosition | null>(null);
@@ -94,7 +95,7 @@ export function DeclarationPaper({ boxes, controls, mobileGraphSheet = false, pr
     const selectedField = FORM_FIELDS.find(([key]) => key === selected);
     const projectedRows = selected && printFace ? detailedRows(printFace, selected) : [];
     const selectedRows = projectedRows.length ? projectedRows
-        : selected === '31' && mobileGraphSheet && controls?.description
+        : selected === '31' && graphPanel && controls?.description
         ? [controls.description] : selected ? boxRows(boxes, selected) : [];
     const selectedItem = selected && goodsGraph.has(selected) ? controls?.items[controls.activeItem]?.number : undefined;
     const selectionOrigin = useRef<HTMLElement | SVGElement | null>(null);
@@ -123,7 +124,7 @@ export function DeclarationPaper({ boxes, controls, mobileGraphSheet = false, pr
 
     function select(key: string, trigger: HTMLElement | SVGElement) {
         selectionOrigin.current = trigger;
-        if (mobileGraphSheet) {
+        if (graphPanel) {
             const main = trigger.closest('main');
             paperPosition.current = {
                 target: trigger, main, top: main?.scrollTop ?? 0, left: main?.scrollLeft ?? 0,
@@ -157,8 +158,8 @@ export function DeclarationPaper({ boxes, controls, mobileGraphSheet = false, pr
     }
 
     useEffect(() => {
-        if (selected && !mobileGraphSheet) dialogHeading.current?.focus();
-    }, [selected, mobileGraphSheet]);
+        if (selected && !graphPanel) dialogHeading.current?.focus();
+    }, [selected, graphPanel]);
 
     function openByKeyboard(event: KeyboardEvent<SVGGElement>, key: string) {
         if (event.key !== 'Enter' && event.key !== ' ') return;
@@ -167,9 +168,9 @@ export function DeclarationPaper({ boxes, controls, mobileGraphSheet = false, pr
     }
 
     return (
-        <section className={mobileGraphSheet ? `space-y-4 ${styles.graphMobile}` : "space-y-4"} aria-label="Графи першої сторінки">
+        <section className={["space-y-4",mobileGraphSheet && styles.graphMobile,printFace && styles.printWorkspace].filter(Boolean).join(' ')} aria-label="Графи першої сторінки">
             <div>
-                <h3 className="text-lg font-semibold">Перша сторінка митної декларації</h3>
+                <h3 className={printFace ? "sr-only" : "text-lg font-semibold"}>Перша сторінка митної декларації</h3>
                 <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Виберіть графу на бланку або у списку, щоб прочитати її значення.</p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -187,7 +188,7 @@ export function DeclarationPaper({ boxes, controls, mobileGraphSheet = false, pr
                 <option value="" disabled>Номер і назва графи</option>
                 {FORM_FIELDS.map(([key, , , , , label]) => <option value={key} key={key}>{key} · {label}</option>)}
             </select>
-            {selectedField && !mobileGraphSheet && (
+            {selectedField && !graphPanel && (
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-800" aria-labelledby={`${id}-selected`}>
                     <h4 ref={dialogHeading} tabIndex={-1} id={`${id}-selected`} className="font-semibold">
                         Графа {selectedField[0]} · {selectedField[5]}
@@ -208,9 +209,10 @@ export function DeclarationPaper({ boxes, controls, mobileGraphSheet = false, pr
                     }}><ArrowLeft className="mr-1 h-4 w-4" aria-hidden="true" />До вибору графи</Button>
                 </div>
             )}
-            {mobileGraphSheet && selectedField && (
+            {graphPanel && selectedField && (
                 <MobileWorkspaceSheet
                     open={graphOpen}
+                    placement={printFace ? 'responsive' : 'bottom'}
                     onClose={() => closeGraph()}
                     title={`Графа ${selectedField[0]} · ${selectedField[5]}`}
                     footer={<Button type="button" variant="outline" className="min-h-11" onClick={() => closeGraph()}>До бланка</Button>}
@@ -283,7 +285,7 @@ export function DeclarationPaper({ boxes, controls, mobileGraphSheet = false, pr
             </svg>}
             {controls && controls.items.length > 0 && <div className={styles.itemActions}>
                 <button type="button" aria-label="Електронний інвойс" title={controls.openInvoice ? 'Електронний інвойс' : 'Інвойсу для цього товару немає'} disabled={!controls.openInvoice} onClick={controls.openInvoice}><FileText aria-hidden="true" /></button>
-                <button type="button" aria-label="Повний опис графи 31" title="Повний опис графи 31" disabled={!description} onClick={openDescription}><AlignLeft aria-hidden="true" /></button>
+                <button type="button" aria-label="Повний опис графи 31" title="Повний опис графи 31" disabled={!description} onClick={(event) => graphPanel ? select('31',event.currentTarget) : openDescription()}><AlignLeft aria-hidden="true" /></button>
             </div>}
             {showItemPicker && controls && <div className={styles.itemPicker} role="group" aria-label="Товари у графі 31">
                 <button type="button" aria-label="Попередній товар" disabled={controls.activeItem === 0} onClick={() => controls.selectItem(controls.activeItem - 1)}><ChevronLeft aria-hidden="true" /></button>
@@ -305,7 +307,7 @@ export function DeclarationPaper({ boxes, controls, mobileGraphSheet = false, pr
                 </div>}
                 <div className={styles.mobileDocuments}>
                     <button type="button" disabled={!controls.openInvoice} onClick={controls.openInvoice} title={controls.openInvoice ? undefined : 'Інвойсу для цього товару немає'}>Інвойс</button>
-                    <button type="button" aria-label="Повний опис (панель)" disabled={!description} onClick={openDescription}>Повний опис</button>
+                    <button type="button" aria-label="Повний опис (панель)" disabled={!description} onClick={(event) => graphPanel ? select('31',event.currentTarget) : openDescription()}>Повний опис</button>
                 </div>
             </div>}
             {controls && <dialog ref={fullDescription} className={styles.descriptionDialog} aria-labelledby={`${id}-description`} onClose={unlockDescription}>

@@ -8,13 +8,14 @@ import styles from './workspace-mobile.module.css';
 
 // One scroll surface with browser-managed modal focus and Escape.
 export function MobileWorkspaceSheet({
-    open, onClose, title, children, footer,
+    open, onClose, title, children, footer, placement = 'bottom',
 }: {
     open: boolean;
     onClose: () => void;
     title: string;
     children: ReactNode;
     footer?: ReactNode;
+    placement?: 'bottom' | 'responsive';
 }) {
     const id = useId();
     const dialog = useRef<HTMLDialogElement>(null);
@@ -40,7 +41,7 @@ export function MobileWorkspaceSheet({
             if (typeof el.showModal === 'function') el.showModal();
             else el.open = true; // jsdom / browsers without the native method
         }
-        closeButton.current?.focus();
+        closeButton.current?.focus({ preventScroll: true });
         return () => {
             unlock();
             if (el.open) {
@@ -52,7 +53,7 @@ export function MobileWorkspaceSheet({
     }, [open]);
 
     return (
-        <dialog ref={dialog} aria-labelledby={id} aria-modal="true" className={styles.sheet}
+        <dialog ref={dialog} aria-labelledby={id} aria-modal="true" className={placement === 'responsive' ? `${styles.sheet} ${styles.responsiveSheet}` : styles.sheet}
             onCancel={event => { event.preventDefault(); onClose(); }}
             onPointerDown={event => { pointerBackdrop.current = event.target === event.currentTarget; }}
             onClick={event => {

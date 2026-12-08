@@ -70,3 +70,21 @@
 :global(.dark) .sheetHeader, :global(.dark) .sheetFooter, :global(.dark) .sheetClose { border-color: #4b6481; }
 :global(.dark) .sheetRow { background: #243a53; border-color: #4b6481; }
 :global(.dark) .sheetRow:is([aria-current=page],[aria-current=true]) { background: #304c66; }
+
+/* Declaration details: stay over the paper instead of reflowing it. */
+.responsiveSheet { max-block-size: min(72vh, 40rem); max-block-size: min(72dvh, 40rem); }
+.responsiveSheet::backdrop { background: rgb(15 23 42 / 25%); }
+@media (min-width: 768px) {
+    .responsiveSheet {
+        inset: 0 0 0 auto;
+        inline-size: min(28rem, 46vw);
+        block-size: 100vh;
+        block-size: 100dvh;
+        max-block-size: none;
+        margin: 0;
+        border-radius: 1rem 0 0 1rem;
+    }
+    .responsiveSheet .sheetFrame { block-size: 100%; }
+    .responsiveSheet .sheetBody { flex: 1; padding: 1rem 1.25rem; }
+    .responsiveSheet .sheetHeader, .responsiveSheet .sheetFooter { padding-inline: 1.25rem; }
+}
