@@ -20,16 +20,10 @@ type Analytics = {
     topConsignees?: Array<{ name: string; count: number; totalValue: number }>;
     topCustomsOffices?: Array<{ office: string; count: number; totalValue: number }>;
     topDeclarationTypes?: Array<{ type: string; count: number; totalValue: number }>;
-    comparison?: {
-        thisPeriodCount: number;
-        lastPeriodCount: number;
-        countChange: number;
-        thisPeriodValue: number;
-        lastPeriodValue: number;
-        valueChange: number;
-    };
+    comparison?: PeriodComparisonData | null;
 } | null;
 
+import PeriodComparison, { type PeriodComparisonData } from './period-comparison';
 import CompanyFilter from '@/components/company-filter';
 import { getDashboardAnalytics } from "@/actions/analytics";
 
@@ -363,34 +357,7 @@ export default function DashboardPageClient({
                 {/* Comparison & Financial Hub */}
                 <div className="space-y-6">
                     {dashboardSettings.comparisonCard && analytics.comparison && (
-                        <Card>
-                            <CardHeader>
-                                <CardTitle className="text-lg">Темпи росту</CardTitle>
-                                <p className="text-sm text-slate-500">Порівняно з минулим періодом</p>
-                            </CardHeader>
-                            <CardContent className="space-y-6">
-                                <div>
-                                    <div className="flex justify-between items-end mb-2">
-                                        <span className="text-sm font-medium text-slate-600 dark:text-slate-400">Декларації (шт)</span>
-                                        <span className={`text-sm font-bold flex items-center ${analytics.comparison.countChange >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                                            {analytics.comparison.countChange >= 0 ? '↑' : '↓'} {Math.abs(analytics.comparison.countChange)}%
-                                        </span>
-                                    </div>
-                                    <div className="text-2xl font-bold">{analytics.comparison.thisPeriodCount}</div>
-                                    <div className="text-xs text-slate-500 mt-1">Попередньо: {analytics.comparison.lastPeriodCount}</div>
-                                </div>
-                                <div className="pt-4 border-t border-slate-100 dark:border-slate-800">
-                                    <div className="flex justify-between items-end mb-2">
-                                        <span className="text-sm font-medium text-slate-600 dark:text-slate-400">Митна вартість (грн)</span>
-                                        <span className={`text-sm font-bold flex items-center ${analytics.comparison.valueChange >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                                            {analytics.comparison.valueChange >= 0 ? '↑' : '↓'} {Math.abs(analytics.comparison.valueChange)}%
-                                        </span>
-                                    </div>
-                                    <div className="text-2xl font-bold">{(analytics.comparison.thisPeriodValue / 1000000).toFixed(2)}М</div>
-                                    <div className="text-xs text-slate-500 mt-1">Попередньо: {(analytics.comparison.lastPeriodValue / 1000000).toFixed(2)}М</div>
-                                </div>
-                            </CardContent>
-                        </Card>
+                        <PeriodComparison comparison={analytics.comparison} />
                     )}
 
                     {dashboardSettings.financialSummary && analytics.totalInvoiceValueUah !== undefined && (
