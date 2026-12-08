@@ -50,6 +50,17 @@ describe('recovery server actions', () => {
         expect((await requestPasswordRecovery('not an email')).ok).toBe(false);
     });
 
+    it('allows ordinary public requests only when explicitly enabled and does not dispatch admin or demo requests', async () => {
+        enable();
+        vi.stubEnv('MRNODE_PASSWORD_RESET_PILOT_EMAIL', '');
+        vi.stubEnv('MRNODE_PASSWORD_RESET_PUBLIC', '1');
+        const ordinary = await requestPasswordRecovery('existing@example.test');
+        expect(await requestPasswordRecovery('andrii@brokerua.com')).toEqual(ordinary);
+        expect(await requestPasswordRecovery('test@gmail.com')).toEqual(ordinary);
+        await finishResponse();
+        expect(fakes.issue).toHaveBeenCalledTimes(1);
+        expect(fakes.issue.mock.calls[0][2]).toBe('existing@example.test');
+    });
     it('sends a change notice only after successful redemption', async () => {
         enable();
         const token = 'a'.repeat(43);

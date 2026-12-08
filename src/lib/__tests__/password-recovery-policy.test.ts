@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildRecoveryLink, makeResetToken, normalizeRecoveryEmail, readResetPassword, readResetToken, recoveryConfig, recoveryDigest } from '../password-recovery-policy';
+import { buildRecoveryLink, eligiblePasswordRecoveryUser, makeResetToken, normalizeRecoveryEmail, readResetPassword, readResetToken, recoveryConfig, recoveryDigest } from '../password-recovery-policy';
 import { sessionVersionMatches } from '../session-version';
 
 describe('password recovery policy', () => {
@@ -12,6 +12,18 @@ describe('password recovery policy', () => {
         }
         expect(recoveryConfig({ ...prod, AUTH_SECRET: 'short' })).toBeNull();
         expect(recoveryConfig({ ...prod, MRNODE_PASSWORD_RESET_PILOT_EMAIL: 'a@e.test,b@e.test' })).toBeNull();
+    });
+    it('requires exact authorization and excludes the demo, legacy administrator and Google-only accounts', () => {
+        const { MRNODE_PASSWORD_RESET_PILOT_EMAIL: _, ...withoutPilot } = prod;
+        const publicConfig = recoveryConfig({ ...withoutPilot, MRNODE_PASSWORD_RESET_PUBLIC: '1' })!;
+        expect(publicConfig).toEqual({ publicPasswords: true, origin: 'https://app.example.test' });
+        expect(recoveryConfig({ ...withoutPilot, MRNODE_PASSWORD_RESET_PUBLIC: 'true' })).toBeNull();
+        const user = { role: 'BROKER', email: 'existing@example.test', passwordHash: 'hash' };
+        expect(eligiblePasswordRecoveryUser(publicConfig, user)).toBe(true);
+        expect(eligiblePasswordRecoveryUser(recoveryConfig(prod)!, user)).toBe(false);
+        for (const excluded of [{ role: 'ADMIN' }, { email: ' ANDRII@BROKERUA.COM ' }, { email: 'test@gmail.com' }, { passwordHash: null }]) {
+            expect(eligiblePasswordRecoveryUser(publicConfig, { ...user, ...excluded })).toBe(false);
+        }
     });
     it('keeps the single-use secret in the URL fragment and separates digests', () => {
         const token = makeResetToken();

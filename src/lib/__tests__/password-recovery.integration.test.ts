@@ -12,6 +12,7 @@ const enabled = process.env.MRNODE_PASSWORD_RECOVERY_TEST_DB === '1' &&
 const config = { origin: 'https://app.example.test', pilotEmail: 'pilot-recovery@example.test' };
 const peer = 'peer-recovery@example.test';
 const admin = 'admin-recovery@example.test';
+const publicPeers = Array.from({ length: 5 }, (_, i) => `public-recovery-${i}@example.test`);
 const oldPassword = 'Old test password';
 const newPassword = 'New test password';
 
@@ -26,7 +27,7 @@ describe.runIf(enabled)('password recovery on isolated PostgreSQL', () => {
         service = await import('../password-recovery');
         db = new PrismaClient();
         hash = await bcrypt.hash(oldPassword, 4);
-        const users = await Promise.all([config.pilotEmail, peer, admin].map((email, i) =>
+        const users = await Promise.all([config.pilotEmail, peer, admin, ...publicPeers].map((email, i) =>
             db.user.create({ data: { email, passwordHash: hash, role: i === 2 ? 'ADMIN' : 'BROKER' } })));
         [pilotId, peerId] = users.map(u => u.id);
     });
@@ -36,7 +37,8 @@ describe.runIf(enabled)('password recovery on isolated PostgreSQL', () => {
     });
     afterAll(async () => {
         if (!db) return;
-        await db.user.deleteMany({ where: { email: { in: [config.pilotEmail, peer, admin] } } });
+        await db.user.deleteMany({ where: { email: { in: [config.pilotEmail, peer, admin, ...publicPeers] } } });
+        await db.registrationMailBudget.deleteMany({ where: { windowKey: { startsWith: 'password-recovery:' } } });
         await db.$disconnect();
     });
 
@@ -90,6 +92,24 @@ describe.runIf(enabled)('password recovery on isolated PostgreSQL', () => {
         await db.user.update({ where: { id: pilotId }, data: { passwordHash: changedHash } });
         expect((await service.consumeRecoveryLink(db, config, secret, newPassword, newPassword)).ok).toBe(false);
         expect((await db.user.findUniqueOrThrow({ where: { id: pilotId } })).passwordHash).toBe(changedHash);
+    });
+
+    it('allows the old password after a public reset and retains the hourly sending budget atomically', async () => {
+        const now = new Date('2026-02-27T12:24:00Z');
+        const publicConfig = { origin: config.origin, publicPasswords: true };
+        await db.registrationMailBudget.deleteMany({ where: { windowKey: { startsWith: 'password-recovery:' } } });
+        const messages = new Map<string, string>();
+        const mail = async (email: string, link: string) => { messages.set(email, link); };
+        const outcomes = await Promise.all(publicPeers.map(email => service.issueRecoveryLink(db, publicConfig, email, mail, now)));
+        expect(outcomes.filter(Boolean)).toHaveLength(4);
+        expect(messages.size).toBe(4);
+        const rows = await db.passwordReset.findMany({ where: { destination: { in: publicPeers } } });
+        expect(rows).toHaveLength(4);
+        const chosen = [...messages.entries()][0];
+        expect((await service.consumeRecoveryLink(db, publicConfig, tokenFrom(chosen[1]), oldPassword, oldPassword, () => now)).ok).toBe(true);
+        const user = await db.user.findUniqueOrThrow({ where: { email: chosen[0] } });
+        expect(user.sessionVersion).toBe(1);
+        expect(await bcrypt.compare(oldPassword, user.passwordHash!)).toBe(true);
     });
 
     it('allows a retry after a mail failure without permitting an immediate burst', async () => {
