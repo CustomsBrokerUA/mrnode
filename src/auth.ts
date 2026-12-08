@@ -5,6 +5,7 @@ import { authConfig } from "./auth.config";
 import Credentials from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
+import { sessionVersionMatches } from "@/lib/session-version";
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
     trustHost: process.env.AUTH_TRUST_HOST === "true" || process.env.NODE_ENV === "production",
@@ -12,16 +13,17 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     adapter: PrismaAdapter(db),
     session: { strategy: "jwt" },
     callbacks: {
-        async jwt({ token, user, trigger }) {
+        async jwt({ token, user }) {
             // Отримати userId з token або user (завжди перевіряти актуальність)
             const userId = user?.id || token.sub;
-            if (!userId) return token;
+            if (!userId) return null;
 
             // Завжди брати актуальні дані з БД (не кешувати в токені)
             // Це забезпечує актуальність activeCompanyId навіть після зміни на іншій вкладці
             const dbUser = await db.user.findUnique({
                 where: { id: userId },
                 select: { 
+                    sessionVersion: true,
                     companyId: true, // Deprecated: залишено для зворотної сумісності
                     activeCompanyId: true,
                     companies: {
@@ -39,6 +41,12 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                 }
             });
             
+            // Use the credential version captured at password verification, not a
+            // newly read version, so an in-flight sign-in with the old password
+            // cannot survive a concurrent reset. Do not include it in the UI session.
+            if (!dbUser || !sessionVersionMatches(dbUser.sessionVersion, user ? user.sessionVersion : token.sessionVersion)) return null;
+            token.sessionVersion = dbUser.sessionVersion;
+
             // Legacy support
             token.companyId = dbUser?.companyId || null;
             
@@ -109,7 +117,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                     if (!user) return null;
 
                     const passwordsMatch = await bcrypt.compare(password, user.passwordHash);
-                    if (passwordsMatch) return user;
+                    if (passwordsMatch) return { id: user.id, email: user.email, name: user.fullName, sessionVersion: user.sessionVersion };
                 }
 
                 console.log("Invalid credentials");

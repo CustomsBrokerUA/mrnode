@@ -14,6 +14,7 @@ model User {
   id             String   @id @default(uuid())
   email          String   @unique
   passwordHash   String
+  sessionVersion Int      @default(0)
   fullName       String?
   role           String   @default("BROKER") // ADMIN, BROKER, MANAGER
   activeCompanyId String? // ID активної компанії (для швидкого доступу)
@@ -28,6 +29,17 @@ model User {
   operationLogs OperationLog[]
   operationLocks OperationLock[]
   notifications Notification[]
+  passwordReset PasswordReset?
+}
+
+model PasswordReset {
+  userId              String    @id
+  user                User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenDigest         String    @unique
+  credentialDigest    String
+  destination         String
+  expiresAt           DateTime
+  consumedAt          DateTime?
 }
 
 model RegistrationChallenge {

@@ -77,6 +77,17 @@ export function getRegistrationMailer() {
             `Ваш код підтвердження: ${code}\n\nКод дійсний 15 хвилин. Введіть його на сторінці реєстрації MRNode. Якщо ви не реєструвалися, проігноруйте цей лист.`);
 }
 
+export function getPasswordRecoveryMailer() {
+    const send = getMailTransport();
+    if (!send) return null;
+    return {
+        sendLink: (email: string, link: string) => send(email, 'Відновлення пароля MRNode',
+            `Відкрийте посилання, щоб установити новий пароль:\n${link}\n\nПосилання одноразове й діє 15 хвилин. Якщо ви не запитували відновлення, проігноруйте цей лист.`),
+        sendChanged: (email: string) => send(email, 'Пароль MRNode змінено',
+            'Пароль змінено, попередні сеанси завершено. Якщо ви не змінювали пароль, відновіть доступ із головної сторінки MRNode.'),
+    };
+}
+
 export function getMailProbePlan(recipient: string | undefined, now = new Date(), kind: "manual" | "automatic" = "manual") {
     const email = recipient?.trim();
     // Exactly one fixed mailbox, never a recipient supplied in a browser request.
