@@ -5,10 +5,12 @@ import DashboardPageClient from "./page-client";
 import DashboardLoading from "./loading";
 import { db } from "@/lib/db";
 import { getArchiveFormPilotContext } from "@/lib/archive-form-pilot-access";
+import { getPilotOverview } from "@/actions/pilot-overview";
+import PilotOverview from "./overview/pilot-overview";
 
 export const dynamic = 'force-dynamic';
 
-async function DashboardContent() {
+async function DashboardContent({ classic }: { classic: boolean }) {
     const session = await auth();
 
     // Більш надійний спосіб отримання activeCompanyId
@@ -31,14 +33,20 @@ async function DashboardContent() {
         }
     }
 
-    const [analytics, pilot] = await Promise.all([getDashboardAnalytics(), getArchiveFormPilotContext()]);
+    const pilot = await getArchiveFormPilotContext();
+    if (!classic && pilot?.companyId === activeCompanyId) {
+        const overview = await getPilotOverview().catch(() => null);
+        if (overview) return <PilotOverview snapshot={overview} />;
+    }
+    const analytics = await getDashboardAnalytics();
     return <DashboardPageClient analytics={analytics} activeCompanyId={activeCompanyId} companyFilterPilot={pilot?.companyId === activeCompanyId} />;
 }
 
-export default async function DashboardPage() {
+export default async function DashboardPage({ searchParams }: { searchParams?: Promise<{ view?: string | string[] }> }) {
+    const classic = (await searchParams)?.view === "classic";
     return (
         <Suspense fallback={<DashboardLoading />}>
-            <DashboardContent />
+            <DashboardContent classic={classic} />
         </Suspense>
     );
 }
