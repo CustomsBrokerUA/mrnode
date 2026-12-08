@@ -17,11 +17,11 @@ export async function issueRecoveryLink(db: Database, config: RecoveryConfig, em
         select: { id: true, email: true, passwordHash: true, role: true },
         take: 2,
     });
-    if (users.length !== 1 || users[0].role === 'ADMIN') return false;
+    if (users.length !== 1 || users[0].role === 'ADMIN' || !users[0].passwordHash) return false;
     const user = users[0];
     const secret = makeResetToken();
     const digest = recoveryDigest('token', secret);
-    const fingerprint = recoveryDigest('credential', user.passwordHash);
+    const fingerprint = recoveryDigest('credential', users[0].passwordHash);
     const expiresAt = new Date(now.getTime() + RESET_LINK_LIFETIME_MS);
     // Keep one active reservation. An unauthenticated request cannot replace
     // an already-issued link, and concurrency cannot send duplicate emails.
@@ -63,7 +63,7 @@ export async function consumeRecoveryLink(db: Database, config: RecoveryConfig, 
         where: { tokenDigest },
         include: { user: { select: { email: true, passwordHash: true, sessionVersion: true, role: true } } },
     });
-    if (!row || row.consumedAt || row.expiresAt <= clock() || row.user.role === 'ADMIN' ||
+    if (!row?.user.passwordHash || row.consumedAt || row.expiresAt <= clock() || row.user.role === 'ADMIN' ||
         row.destination !== row.user.email || normalizeRecoveryEmail(row.user.email) !== config.pilotEmail ||
         row.credentialDigest !== recoveryDigest('credential', row.user.passwordHash)) return { ok: false };
     const passwordHash = await bcrypt.hash(validPassword, 10);

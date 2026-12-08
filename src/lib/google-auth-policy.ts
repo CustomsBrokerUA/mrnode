@@ -1,0 +1,69 @@
+import { z } from "zod";
+import { readInviteToken } from "./invitation-token";
+
+export const googleModes = ["login", "register", "link", "password"] as const;
+export const googleModeSchema = z.enum(googleModes);
+export type GoogleMode = z.infer<typeof googleModeSchema>;
+export function isMemberFlow(mode: GoogleMode) { return mode === "link" || mode === "password"; }
+export const GOOGLE_STATE_TTL = 300;
+export const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
+export const GOOGLE_FINISH_PATH = "/auth/google/finish";
+export const DEMO_EMAIL = "test@gmail.com";
+
+const emailSchema = z.string().trim().toLowerCase().max(254).email();
+const profileSchema = z.object({
+    sub: z.string().min(1).max(255),
+    email: emailSchema,
+    email_verified: z.literal(true),
+    hd: z.string().toLowerCase().optional(),
+    name: z.string().trim().max(300).optional(),
+});
+
+export function readGoogleProfile(profile: unknown) {
+    const parsed = profileSchema.safeParse(profile);
+    if (!parsed.success) return null;
+    const data = parsed.data;
+    const domain = data.email.split("@").at(-1);
+    return { ...data, authoritative: domain === "gmail.com" || !!data.hd && data.hd === domain };
+}
+
+export function googleAuthConfig(env: Record<string, string | undefined> = process.env) {
+    const clientId = env.AUTH_GOOGLE_ID?.trim();
+    const clientSecret = env.AUTH_GOOGLE_SECRET;
+    const secret = env.AUTH_SECRET;
+    const email = emailSchema.safeParse(env.MRNODE_GOOGLE_PILOT_EMAIL);
+    const rawOrigin = env.MRNODE_GOOGLE_ORIGIN;
+    if (!email.success || email.data === DEMO_EMAIL || !clientId?.endsWith(".apps.googleusercontent.com") ||
+        !clientSecret || !secret || secret.length < 32 || !rawOrigin) return null;
+    try {
+        const url = new URL(rawOrigin);
+        const local = env.NODE_ENV !== "production" && ["localhost", "127.0.0.1"].includes(url.hostname) && url.protocol === "http:";
+        if (url.origin !== rawOrigin || (url.protocol !== "https:" && !local)) return null;
+        return { clientId, clientSecret, secret, pilotEmail: email.data, origin: url.origin, secure: !local };
+    } catch { return null; }
+}
+
+export function googleErrorPath(mode?: GoogleMode, code = "failed", invite?: string) {
+    const query = new URLSearchParams({ google: code });
+    if (mode && isMemberFlow(mode)) return `/dashboard/settings?${query}#google-account`;
+    const token = readInviteToken(invite);
+    if (token) query.set("invite", token);
+    return `/${mode === "register" ? "register" : "login"}?${query}`;
+}
+
+const googleMessages: Record<string, string> = {
+    failed: "Не вдалося продовжити з Google. Спробуйте знову.",
+    cancelled: "Дію через Google скасовано.",
+    existing: "Акаунт MRNode уже є. Увійдіть паролем та підключіть Google у налаштуваннях.",
+    unlinked: "Цей Google-акаунт не підключений. Якщо ви новий користувач, почніть із реєстрації.",
+    conflict: "Цей Google-акаунт уже підключений або його не змогли підключити.",
+    invite: "Використайте акаунт MRNode із поштою, на яку надійшло чинне запрошення.",
+    "signed-in": "Ви вже увійшли. Для підключення Google відкрийте налаштування профілю.",
+    password: "Не вдалося підтвердити поточний пароль MRNode.",
+    "new-password": "Паролі мають збігатися й містити щонайменше 6 символів.",
+    linked: "Google підключено. Тепер можна входити через Google.",
+    "password-set": "Пароль MRNode створено. Тепер можна входити й за паролем.",
+};
+export function googleMessage(code: unknown) {
+    return typeof code === "string" && Object.hasOwn(googleMessages, code) ? googleMessages[code] : null;
+}

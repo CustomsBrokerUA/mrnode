@@ -2,17 +2,30 @@ import NextAuth from "next-auth";
 import { PrismaAdapter } from "@auth/prisma-adapter";
 import { db } from "@/lib/db";
 import { authConfig } from "./auth.config";
+import Google from "next-auth/providers/google";
+import { googleAuthConfig, googleErrorPath } from "@/lib/google-auth-policy";
+import { applyGoogleIdentity, googleAuthAdapter, googleIntentContext } from "@/lib/google-auth";
 import Credentials from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { sessionVersionMatches } from "@/lib/session-version";
 
+const google = googleAuthConfig();
+
 export const { handlers, auth, signIn, signOut } = NextAuth({
     trustHost: process.env.AUTH_TRUST_HOST === "true" || process.env.NODE_ENV === "production",
     ...authConfig,
-    adapter: PrismaAdapter(db),
+    adapter: google ? googleAuthAdapter(PrismaAdapter(db)) : PrismaAdapter(db),
     session: { strategy: "jwt" },
     callbacks: {
+        async signIn({ account, profile }) {
+            if (account?.provider !== "google") return true;
+            const intent = googleIntentContext.getStore();
+            if (!intent || !google) return false;
+            const activeUserId = (await auth())?.user?.id;
+            const result = await applyGoogleIdentity(intent, profile, account.providerAccountId, activeUserId, google.pilotEmail);
+            return result.ok || googleErrorPath(intent.mode, result.code, intent.invite);
+        },
         async jwt({ token, user }) {
             // Отримати userId з token або user (завжди перевіряти актуальність)
             const userId = user?.id || token.sub;
@@ -97,6 +110,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         }
     },
     providers: [
+        ...(google ? [Google({ clientId: google.clientId, clientSecret: google.clientSecret, checks: ["pkce", "state", "nonce"],
+            authorization: { params: { scope: "openid email profile" } } })] : []),
         Credentials({
             credentials: {
                 email: { label: "Email", type: "email" },
@@ -114,7 +129,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                             ? await db.user.findUnique({ where: { email: email.toLowerCase() } })
                             : null);
 
-                    if (!user) return null;
+                    if (!user?.passwordHash) return null;
 
                     const passwordsMatch = await bcrypt.compare(password, user.passwordHash);
                     if (passwordsMatch) return { id: user.id, email: user.email, name: user.fullName, sessionVersion: user.sessionVersion };

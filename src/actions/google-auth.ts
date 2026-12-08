@@ -1,0 +1,70 @@
+"use server";
+
+import { auth, signIn } from "@/auth";
+import { redirect } from "next/navigation";
+import bcrypt from "bcryptjs";
+import { currentGoogleAccount } from "@/lib/google-auth";
+import { googleDigest, writeGoogleIntent, type GoogleIntent } from "@/lib/google-auth-intent";
+import { GOOGLE_AUTH_URL, GOOGLE_FINISH_PATH, googleAuthConfig, googleErrorPath, googleModeSchema,
+    isMemberFlow, type GoogleMode } from "@/lib/google-auth-policy";
+import { readPilotAuthInvite } from "@/lib/invitation-pilot-auth";
+
+function readPassword(value: FormDataEntryValue | null) {
+    return typeof value === "string" && value.length >= 6 && Buffer.byteLength(value) <= 72 ? value : null;
+}
+
+async function authorizationUrl(data: FormData): Promise<{ url?: string; mode?: GoogleMode; code?: string }> {
+    const config = googleAuthConfig();
+    const parsed = googleModeSchema.safeParse(data.get("mode"));
+    if (!config || !parsed.success) return { code: "failed" };
+    const mode = parsed.data;
+    const sessionUser = (await auth())?.user?.id;
+    const flags: Omit<GoogleIntent, "stateHash"> = { mode };
+
+    if (isMemberFlow(mode)) {
+        if (!sessionUser) return { mode, code: "failed" };
+        const user = await currentGoogleAccount(sessionUser);
+        if (!user || user.role === "ADMIN" || user.email.toLowerCase() !== config.pilotEmail) return { mode, code: "failed" };
+        flags.userId = sessionUser;
+        flags.version = user.sessionVersion;
+        if (mode === "link") {
+            const password = readPassword(data.get("currentPassword"));
+            if (user.googleIdentity || !user.passwordHash || !password || !(await bcrypt.compare(password, user.passwordHash))) {
+                return { mode, code: "password" };
+            }
+            flags.credential = googleDigest(user.passwordHash);
+        } else {
+            const password = readPassword(data.get("newPassword"));
+            if (user.passwordHash || !user.googleIdentity || !password || password !== data.get("confirmPassword")) {
+                return { mode, code: "new-password" };
+            }
+            flags.newPasswordHash = await bcrypt.hash(password, 12);
+        }
+    } else {
+        if (sessionUser) return { mode, code: "signed-in" };
+        const rawInvite = data.get("invite");
+        if (rawInvite) {
+            flags.invite = await readPilotAuthInvite(rawInvite);
+            if (!flags.invite) return { mode, code: "invite" };
+        }
+    }
+
+    const callback = new URL(GOOGLE_FINISH_PATH, config.origin);
+    callback.searchParams.set("mode", mode);
+    if (flags.invite) callback.searchParams.set("invite", flags.invite);
+    try {
+        const destination = await signIn("google", { redirect: false, redirectTo: callback.toString() },
+            { prompt: "select_account" });
+        const url = new URL(destination);
+        const state = url.searchParams.get("state");
+        if (url.origin + url.pathname !== GOOGLE_AUTH_URL || url.searchParams.get("client_id") !== config.clientId ||
+            url.searchParams.get("redirect_uri") !== `${config.origin}/api/auth/callback/google` || !state ||
+            !(await writeGoogleIntent(flags, state))) return { mode, code: "failed" };
+        return { url: url.href, mode };
+    } catch { return { mode, code: "failed" }; }
+}
+
+export async function startGoogleAuth(data: FormData): Promise<void> {
+    const result = await authorizationUrl(data);
+    redirect(result.url ?? googleErrorPath(result.mode, result.code));
+}

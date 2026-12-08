@@ -67,6 +67,7 @@ describe.runIf(enabled)('password recovery on isolated PostgreSQL', () => {
         expect((await service.consumeRecoveryLink(db, config, secret, newPassword, newPassword)).ok).toBe(false);
         const pilot = await db.user.findUniqueOrThrow({ where: { id: pilotId } });
         const other = await db.user.findUniqueOrThrow({ where: { id: peerId } });
+        if (!pilot.passwordHash) throw new Error("Expected password after recovery");
         expect(await bcrypt.compare(newPassword, pilot.passwordHash)).toBe(true);
         expect(await bcrypt.compare(oldPassword, pilot.passwordHash)).toBe(false);
         expect(sessionVersionMatches(pilot.sessionVersion, undefined)).toBe(false);

@@ -7,7 +7,7 @@ import { Button, Input, PasswordInput, Label } from "@/components/ui";
 import { ArrowLeft, Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 
-export default function RegisterForm({ invite }: { invite?: string }) {
+export default function RegisterForm({ invite, googleButton, googleStatus }: { invite?: string; googleButton?: React.ReactNode; googleStatus?: string | null }) {
     const [error, setError] = useState<string | undefined>("");
     const [success, setSuccess] = useState<string | undefined>("");
     const [isPending, startTransition] = useTransition();
@@ -157,6 +157,8 @@ export default function RegisterForm({ invite }: { invite?: string }) {
                         {challengeId && <Button type="button" variant="outline" className="w-full" disabled={isPending}
                             onClick={() => { setChallengeId(undefined); setCode(""); setError(""); setSuccess(""); }}>Змінити пошту або почати знову</Button>}
                     </form>
+                    {googleStatus && <p role="status" className="text-sm text-slate-700">{googleStatus}</p>}
+                    {!challengeId && googleButton}
 
                     <p className="px-8 text-center text-sm text-slate-500">
                         Натискаючи, ви погоджуєтесь з нашими{" "}
