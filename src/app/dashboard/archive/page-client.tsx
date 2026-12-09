@@ -138,7 +138,9 @@ export default function ArchivePageClient({
     const pilotLayout = archiveFormPilot && activeTab === 'list61' &&
         (sanitizedSelectedCompanyIds.length === 0 ||
             (sanitizedSelectedCompanyIds.length === 1 && sanitizedSelectedCompanyIds[0] === activeCompanyId));
-    const mobileFilterPilot = pilotLayout && isMobile;
+    // Archive filters can query any selected, authorized companies. Keep the
+    // single-company gate above for the experimental list and return flow only.
+    const mobileFilterPilot = archiveFormPilot && activeTab === 'list61' && isMobile;
     const filterCurrency = mobileFilterPilot ? 'all' : desktopFilterCurrency;
     const mobileFilterValues = useMemo(() => ({
         dateFrom: filterDateFrom, dateTo: filterDateTo, customsOffice: filterCustomsOffice,

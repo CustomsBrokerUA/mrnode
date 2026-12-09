@@ -7,6 +7,8 @@ import Details from './[id]/page-client';
 
 const mocks = vi.hoisted(() => ({
     page: vi.fn(),
+    companies: vi.fn(),
+    suggestions: vi.fn(async () => ['ІМ 40 АА']),
     navigate: vi.fn<(href: string) => void>(),
     back: vi.fn<() => void>(),
     download: vi.fn(),
@@ -31,7 +33,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/actions/declarations', () => ({
     getDeclarationsPaginated: mocks.page,
     getArchiveStatistics: vi.fn(),
-    getArchiveAutocompleteSuggestions: vi.fn(async () => ['ІМ 40 АА']),
+    getArchiveAutocompleteSuggestions: mocks.suggestions,
     deleteDeclaration: vi.fn(), deleteDeclarationsByIds: vi.fn(), deleteDeclarationsByPeriod: vi.fn(),
 }));
 vi.mock('@/actions/company-settings', () => ({
@@ -39,9 +41,7 @@ vi.mock('@/actions/company-settings', () => ({
     updateArchiveStatsSettings: vi.fn(),
 }));
 vi.mock('@/actions/companies', () => ({
-    getUserCompanies: vi.fn(async () => ({
-        success: true, companies: [{ id: 'fixture-company', edrpou: '00000000', name: 'Демо' }],
-    })),
+    getUserCompanies: mocks.companies,
 }));
 vi.mock('@/components/background-sync-indicator', () => ({ BACKGROUND_SYNC_UPDATED_EVENT: 'fixture-sync' }));
 vi.mock('@/components/declaration-comments', () => ({ default: () => null }));
@@ -88,6 +88,9 @@ it('restores the filtered mobile archive after a PDF download, while a new searc
         matches: true, media, addEventListener: vi.fn(), removeEventListener: vi.fn(),
     })));
     mocks.page.mockResolvedValue({ declarations: [record], total: 45, totalPages: 3 });
+    mocks.companies.mockResolvedValue({
+        success: true, companies: [{ id: 'fixture-company', edrpou: '00000000', name: 'Демо' }],
+    });
 
     vi.stubGlobal('URL', class extends URL {
         static createObjectURL = vi.fn(() => 'blob:fixture-download');
@@ -149,4 +152,40 @@ it('restores the filtered mobile archive after a PDF download, while a new searc
 
     fireEvent.change(search(), { target: { value: 'new search' } });
     await waitFor(() => listQuery(1, { ...query, searchTerm: 'new search' }));
+}, 15000);
+
+it('keeps the mobile archive filters and scopes suggestions to the selected companies', async () => {
+    history.replaceState({}, '', archivePath);
+    vi.stubGlobal('matchMedia', vi.fn((media: string) => ({
+        matches: true, media, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    })));
+    const companyIds = ['fixture-company', 'fixture-client'];
+    mocks.companies.mockResolvedValue({
+        success: true, companies: [
+            { id: companyIds[0], edrpou: '00000000', name: 'Демо' },
+            { id: companyIds[1], edrpou: '00000001', name: 'Клієнт' },
+        ],
+    });
+    mocks.page.mockResolvedValue({ declarations: [record], total: 45, totalPages: 3 });
+
+    render(<main><Archive declarations={[record]} total={45} totalPages={3}
+        activeCompanyId={companyIds[0]} archiveFormPilot archiveReturnUserId="fixture-owner" /></main>);
+    fireEvent.click(await screen.findByRole('button', { name: /^Фільтр компаній:/ }));
+    const companies = within(screen.getByRole('dialog', { name: 'Фільтр компаній' }));
+    fireEvent.click(companies.getByRole('button', { name: 'Всі', exact: true }));
+    fireEvent.click(companies.getByRole('button', { name: 'Закрити вибір компаній' }));
+
+    fireEvent.click(screen.getByRole('button', { name: /^Фільтри/ }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Фільтри архіву' }));
+    expect(dialog.queryByText('Валюта')).not.toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: 'Митниця Усі' })).toBeVisible();
+    fireEvent.change(dialog.getByLabelText('Дата від'), { target: { value: '2026-12-01' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Тип МД Усі' }));
+    fireEvent.click(await dialog.findByRole('button', { name: 'ІМ 40 АА' }));
+    expect(mocks.suggestions).toHaveBeenLastCalledWith('declarationType', '',
+        expect.objectContaining({ dateFrom: '2026-12-01' }), companyIds, expect.any(Number), true);
+    fireEvent.click(dialog.getByRole('button', { name: 'Готово' }));
+    await waitFor(() => expect(mocks.page).toHaveBeenLastCalledWith(1, 20,
+        expect.objectContaining({ dateFrom: '2026-12-01', declarationType: 'ІМ 40 АА', currency: 'all' }),
+        null, 'asc', 'list61', companyIds));
 }, 15000);
