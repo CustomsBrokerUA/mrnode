@@ -32,6 +32,16 @@ describe('responsive archive pilot', () => {
         expect(row.registered).toMatch(/^30/);
         expect(JSON.stringify(row)).not.toContain('NOT-BOX-18');
     });
+    it('reads cached Customs clock digits without adding the Kyiv offset in winter or summer', () => {
+        for (const month of ['12', '07']) {
+            const row = pilotArchiveRow({ ...doc, summary: { ...doc.summary!, registeredDate: new Date(`2026-${month}-09T10:25:57Z`) } });
+            expect(row.registered).toContain('10:25:57');
+            expect(row.registered).not.toMatch(/12:25:57|13:25:57/);
+        }
+        const raw = pilotArchiveRow({ ...doc, summary: null, rawData: { ccd_registered: '20261209T102557' } });
+        expect(raw.registered).toContain('10:25:57');
+        expect(pilotArchiveRow({ ...doc, summary: null }).registered).not.toContain(':');
+    });
     it('renders the direct detail link, explicit participants and actions, with no preview or status UI', () => {
         const handler = setup();
         const table = within(screen.getByRole('table'));

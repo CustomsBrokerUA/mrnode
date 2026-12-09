@@ -25,11 +25,11 @@ const integer=(s:string)=>/^\d+$/.test(s);
 export function graph31Parts(declaration:Row,good:Row,read:(row:Row,key:string)=>string=(row,key)=>text(row[key])):Box31 {
   const source=read(good,'ccd_31_01');
   const invoice=hasInvoiceNotice(source)||hasPrintableInvoice(declaration,good);
-  const body=source.replace(new RegExp(invoiceReference.source,'giu'),'').trim().replace(/^1\.(?:\s+|$)/u,'').trim()
+  // Keep the description numbering supplied by Customs; never add our own point 1.
+  const description=source.replace(new RegExp(invoiceReference.source,'giu'),'').trim()
     .split(/\r\n?|\n/u).map(line=>line
       .replace(/(?<=[;:])[ \t]*(?=-[ \t]+)/gu,'\n')
       .replace(/(?<=\S)[ \t]*(?=(?:Торговельна\s+марка|Виробник|Країна\s+виробництва)\s)/gu,'\n')).join('\n');
-  const description=body?'1. '+body:invoice?'1.':'';
   const notice=invoice?invoiceNotice:'';
   const numberedRows:string[]=[];
   const totalPackages=read(declaration,'ccd_06_01');

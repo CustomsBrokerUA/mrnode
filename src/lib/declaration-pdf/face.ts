@@ -107,13 +107,19 @@ function drawGrid(doc:Doc,grid:readonly GridStroke[]) {
   for (const [x,y,x2,y2,w] of grid) doc.lineWidth(w).moveTo(x,y).lineTo(x2,y2).stroke();
 }
 
-function renderRegion(doc:Doc, region:Region, values:string[]|undefined, fontSize=7, atomicRows=false, alignment:Align=false, font=BODY, leading=fontSize*1.2): string[] {
-  if (!values?.length) return [];
+function renderRegion(doc:Doc, region:Region, values:string[]|undefined, fontSize=7, atomicRows=false, alignment:Align=false, font=BODY, leading=fontSize*1.2, continuation?:'reserve'|'suppress'): string[] {
+  const continued=continuation==='reserve';
+  if (!values?.length && !continued) return [];
   const [x,y,w,h]=region, pitch=leading;
   doc.font(font).fontSize(fontSize);
   const fit=Math.max(1,Math.floor((h-2)/pitch));
-  const {visible,remainder}=planBox(values,w-4,fit,t=>doc.widthOfString(t),atomicRows);
-  const written=remainder.length?[...visible,doc.widthOfString(seeMore)<=w-4?seeMore:'*']:visible;
+  const marker=doc.widthOfString(seeMore)<=w-4?seeMore:'*';
+  // Let the same layout pass reserve a marker line when later parties are
+  // already destined for the addendum. Never render or carry that marker twice.
+  const source=continued?[...(values??[]),marker]:values??[];
+  const {visible,remainder}=planBox(source,w-4,fit,t=>doc.widthOfString(t),atomicRows);
+  const written=remainder.length&&continuation!=='suppress'?[...visible,marker]:visible;
+  if (continued && remainder.length) remainder.pop();
   written.forEach((s,i)=>pen(doc,alignment==='right'?x+w-2-doc.widthOfString(s):alignment?x+(w-doc.widthOfString(s))/2:x+2,y+i*pitch,s,fontSize,font));
   return remainder;
 }
@@ -128,14 +134,12 @@ function renderBoxes(doc:Doc, boxes:readonly Box[], rows:PrintBoxes, columns:Pri
       const [first,...additional]=parties[id];
       if (!first) continue;
       label(doc,x+111.4,y+1.55,'№');
-      const top=renderRegion(doc,[x+147.3,y-.1,w-149,13.3],[first.top].filter(Boolean),11.5,true);
+      const top=renderRegion(doc,[x+147.3,y-.1,w-149,13.3],[first.top].filter(Boolean),11.5,true,false,BODY,undefined,'suppress');
       const size=id==='9'?NARROW_SIZE:MONO_SIZE;
       const reservedBottom=first.bottom?12:0;
-      let body=renderRegion(doc,[x+.8,y+12,w-2,h-12-reservedBottom],first.lines,size,false,false,id==='9'?NARROW:BODY,id==='9'?11.4:11.3);
-      const bottom=renderRegion(doc,[x+1.3,y+h-12,w-2,12],[first.bottom].filter(Boolean),MONO_SIZE,true);
-      if (additional.length&&!body.length&&!top.length&&!bottom.length) {
-        body=renderRegion(doc,[x+.8,y+12,w-2,h-12-reservedBottom],[...first.lines,seeMore],size).filter(s=>s!==seeMore);
-      }
+      const bottom=renderRegion(doc,[x+1.3,y+h-12,w-2,12],[first.bottom].filter(Boolean),MONO_SIZE,true,false,BODY,undefined,'suppress');
+      const body=renderRegion(doc,[x+.8,y+12,w-2,h-12-reservedBottom],first.lines,size,false,false,id==='9'?NARROW:BODY,id==='9'?11.4:11.3,
+        additional.length||top.length||bottom.length?'reserve':undefined);
       remaining=[...top,...body,...bottom,...additional.flatMap(p=>[p.top,...p.lines,p.bottom].filter(Boolean))];
     }
     else if(id==='50') remaining=[

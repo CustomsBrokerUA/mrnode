@@ -86,7 +86,7 @@ describe('Declaration PDF projection', () => {
     const raw='Обладнання:- Деталь А;- Деталь Б;Торговельна марка ТестВиробник ТОВ ТестКраїна виробництва UA';
     const result=graph31Parts({}, {ccd_31_01:raw}).description;
     expect(result).toContain(':\n- Деталь А;\n- Деталь Б;\nТорговельна марка Тест\nВиробник ТОВ Тест\nКраїна виробництва');
-    expect(result.slice(3).replace(/\s+/gu,'')).toBe(raw.replace(/\s+/gu,''));
+    expect(result.replace(/\s+/gu,'')).toBe(raw.replace(/\s+/gu,''));
   });
   it('wraps long unbroken identifiers without losing characters',()=>{
     expect(printableLines(['0000123456789'],4,s=>s.length).join('')).toBe('0000123456789');
@@ -191,6 +191,17 @@ describe('Declaration PDF projection', () => {
       {ccd_cnt_name:'TEST0000002',ccd_cnt_type:'45G1',ccd_cnt_ispart:'2'}];
     expect(graph31Parts({...head,ccd_19_01:'1'},{...example,ccd_goods_cont:containers,ccd_31_02:'2'}).numberedRows[1])
       .toBe('3. 2/TEST0000001/22G1/1 TEST0000002/45G1/2');
+  });
+  it('preserves Customs numbering verbatim without inventing point 1 on either surface',()=>{
+    for (const description of ['1.ТЕСТОВИЙ ТОВАР', '1. ТЕСТОВИЙ ТОВАР', 'ТЕСТОВИЙ ТОВАР']) {
+      const xml=sampleXml.replace(/<ccd_31_01>[^<]*<\/ccd_31_01>/u,'<ccd_31_01>'+description+'</ccd_31_01>');
+      const m=projectDeclarationPdf(xml,null)!;
+      expect(m.goods[0].boxes['31'][0]).toBe(description);
+      expect(createArchiveFormProjection(xml)?.(0)?.['31']?.[0]).toBe(description);
+    }
+    const invoice='Див. "електронний інвойс"';
+    expect(graph31Lines(graph31Parts({}, {ccd_31_01:invoice}))).toEqual([invoice]);
+    expect(graph31Lines(graph31Parts({}, {ccd_31_01:'1. '+invoice}))).toEqual(['1.',invoice]);
   });
   it('uses the same order in the archive viewer and PDF projection (including long descriptions)',async()=>{
     const xml=sampleXml.replace('<ccd_05_01>','<ccd_06_01>2</ccd_06_01><ccd_05_01>')

@@ -4,7 +4,8 @@ import React from 'react';
 import Link from 'next/link';
 import { Trash2 } from 'lucide-react';
 import type { DeclarationWithRawData, SortColumn, SortDirection, ViewMode } from '../../types';
-import { formatRegisteredDate, getMDNumber } from '../../utils';
+import { getMDNumber } from '../../utils';
+import { customsWallClockCache } from '@/lib/customs-event-times';
 import styles from './responsive-pilot-view.module.css';
 
 type Props = {
@@ -26,10 +27,11 @@ type Props = {
 
 const number = new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 2 });
 const date = new Intl.DateTimeFormat('uk-UA', {
-    timeZone: 'Europe/Kyiv', dateStyle: 'short', timeStyle: 'medium',
+    timeZone: 'UTC', dateStyle: 'short', timeStyle: 'medium',
 });
+const day = new Intl.DateTimeFormat('uk-UA', { timeZone: 'UTC', dateStyle: 'short' });
 const columns = [
-    ['registeredDate', 'Дата реєстрації'], ['mdNumber', 'Номер МД'], ['type', 'Тип'],
+    ['registeredDate', 'Дата МД'], ['mdNumber', 'Номер МД'], ['type', 'Тип'],
     ['consignor', 'Відправник'], ['consignee', 'Отримувач'],
     ['invoiceValue', 'Фактурна вартість'], ['goodsCount', 'Кількість товарів'],
 ] as const;
@@ -37,13 +39,14 @@ const columns = [
 export function pilotArchiveRow(doc: DeclarationWithRawData) {
     const raw = doc.rawData;
     const summary = doc.summary;
-    const registered = new Date(summary?.registeredDate ?? doc.date);
+    const cached = summary?.registeredDate ? new Date(summary.registeredDate) : null;
+    const registered = cached && Number.isFinite(cached.getTime()) ? cached : customsWallClockCache(raw?.ccd_registered);
+    const archiveDay = new Date(doc.date);
     const md = getMDNumber(raw, doc.mrn);
     return {
         md: md === '---' ? (doc.customsId || md) : md,
-        registered: summary?.registeredDate && Number.isFinite(registered.getTime()) ? date.format(registered) :
-            raw?.ccd_registered ? formatRegisteredDate(raw.ccd_registered) :
-            Number.isFinite(registered.getTime()) ? date.format(registered) : '—',
+        registered: registered ? date.format(registered) :
+            Number.isFinite(archiveDay.getTime()) ? day.format(archiveDay) : '—',
         type: summary?.declarationType || raw?.ccd_type || [raw?.ccd_01_01, raw?.ccd_01_02, raw?.ccd_01_03].filter(Boolean).join(' ') || '—',
         sender: summary?.senderName || '—',
         recipient: summary?.recipientName || '—',
