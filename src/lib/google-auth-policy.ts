@@ -8,6 +8,10 @@ export function isMemberFlow(mode: GoogleMode) { return mode === "link" || mode 
 export const GOOGLE_STATE_TTL = 300;
 export const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 export const GOOGLE_FINISH_PATH = "/auth/google/finish";
+export const GOOGLE_CALLBACK_PATH = "/api/auth/callback/google";
+const LEGACY_GOOGLE_ADMIN_ORIGIN = "https://mrnode.onrender.com";
+export const GOOGLE_ADMIN_CUSTOM_ORIGIN = "https://mrnode.brokerua.com";
+export const GOOGLE_ADMIN_CUSTOM_HOST = new URL(GOOGLE_ADMIN_CUSTOM_ORIGIN).host;
 export const DEMO_EMAIL = "test@gmail.com";
 export const GOOGLE_ADMIN_EMAIL = "andrii@brokerua.com";
 export type GooglePilot = { pilotEmail: string; adminPilotUserId?: string };
@@ -36,13 +40,10 @@ export function readGoogleProfile(profile: unknown) {
 }
 
 export function googleAuthConfig(env: Record<string, string | undefined> = process.env, now = Date.now()) {
-    const clientId = env.AUTH_GOOGLE_ID?.trim();
-    const clientSecret = env.AUTH_GOOGLE_SECRET;
     const secret = env.AUTH_SECRET;
     const email = emailSchema.safeParse(env.MRNODE_GOOGLE_PILOT_EMAIL);
     const rawOrigin = env.MRNODE_GOOGLE_ORIGIN;
-    if (!email.success || email.data === DEMO_EMAIL || !clientId?.endsWith(".apps.googleusercontent.com") ||
-        !clientSecret || !secret || secret.length < 32 || !rawOrigin) return null;
+    if (!email.success || email.data === DEMO_EMAIL || !secret || secret.length < 32 || !rawOrigin) return null;
     let adminPilotUserId: string | undefined;
     let adminPilotUntil: number | undefined;
     const adminModeRequested = !!(env.MRNODE_GOOGLE_ADMIN_PILOT_USER_ID || env.MRNODE_GOOGLE_ADMIN_PILOT_UNTIL);
@@ -60,7 +61,22 @@ export function googleAuthConfig(env: Record<string, string | undefined> = proce
         const url = new URL(rawOrigin);
         const local = env.NODE_ENV !== "production" && ["localhost", "127.0.0.1"].includes(url.hostname) && url.protocol === "http:";
         if (url.origin !== rawOrigin || (url.protocol !== "https:" && !local)) return null;
-        if (adminPilotUserId && env.NODE_ENV === "production" && url.origin !== "https://mrnode.onrender.com") return null;
+        const customAdminPilot = !!adminPilotUserId && env.NODE_ENV === "production" && url.origin === GOOGLE_ADMIN_CUSTOM_ORIGIN;
+        if (adminPilotUserId && env.NODE_ENV === "production") {
+            if (url.origin !== LEGACY_GOOGLE_ADMIN_ORIGIN && url.origin !== GOOGLE_ADMIN_CUSTOM_ORIGIN) return null;
+            if (customAdminPilot) {
+                // The Auth.js server action prefers AUTH_URL, then NEXTAUTH_URL.
+                // Do not start the custom-domain pilot via an inferred proxy URL or a base path.
+                const authUrl = env.AUTH_URL ?? env.NEXTAUTH_URL;
+                if (env.MRNODE_GOOGLE_BROKERUA_PILOT !== "1" ||
+                    (authUrl !== url.origin && authUrl !== `${url.origin}/`)) return null;
+            }
+        }
+        // The previous provider credentials remain untouched and are never a
+        // fallback for the opted-in custom-domain administrator pilot.
+        const clientId = (customAdminPilot ? env.MRNODE_GOOGLE_BROKERUA_ID_PENDING : env.AUTH_GOOGLE_ID)?.trim();
+        const clientSecret = customAdminPilot ? env.MRNODE_GOOGLE_BROKERUA_SECRET_PENDING : env.AUTH_GOOGLE_SECRET;
+        if (!clientId?.endsWith(".apps.googleusercontent.com") || !clientSecret?.trim()) return null;
         return { clientId, clientSecret, secret, pilotEmail: email.data, adminPilotUserId, adminPilotUntil, origin: url.origin, secure: !local };
     } catch { return null; }
 }

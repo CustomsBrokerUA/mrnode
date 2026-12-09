@@ -2,10 +2,11 @@
 
 import { auth, signIn } from "@/auth";
 import { redirect } from "next/navigation";
+import { headers } from "next/headers";
 import bcrypt from "bcryptjs";
 import { currentGoogleAccount } from "@/lib/google-auth";
 import { googleDigest, writeGoogleIntent, type GoogleIntent } from "@/lib/google-auth-intent";
-import { GOOGLE_AUTH_URL, GOOGLE_FINISH_PATH, googleAuthConfig, googleErrorPath, googleModeSchema,
+import { GOOGLE_ADMIN_CUSTOM_ORIGIN, GOOGLE_AUTH_URL, GOOGLE_CALLBACK_PATH, GOOGLE_FINISH_PATH, googleAuthConfig, googleErrorPath, googleModeSchema,
     eligibleGoogleUser, isMemberFlow, type GoogleMode } from "@/lib/google-auth-policy";
 import { readPilotAuthInvite } from "@/lib/invitation-pilot-auth";
 
@@ -19,6 +20,8 @@ async function authorizationUrl(data: FormData): Promise<{ url?: string; mode?: 
     if (!config || !parsed.success) return { code: "failed" };
     const mode = parsed.data;
     if (config.adminPilotUserId && (data.get("invite") || (mode !== "login" && mode !== "link"))) return { mode, code: "failed" };
+    if (config.adminPilotUserId && config.origin === GOOGLE_ADMIN_CUSTOM_ORIGIN
+        && (await headers()).get("origin") !== config.origin) return { mode, code: "failed" };
     const sessionUser = (await auth())?.user?.id;
     const flags: Omit<GoogleIntent, "stateHash"> = { mode };
 
@@ -59,7 +62,7 @@ async function authorizationUrl(data: FormData): Promise<{ url?: string; mode?: 
         const url = new URL(destination);
         const state = url.searchParams.get("state");
         if (url.origin + url.pathname !== GOOGLE_AUTH_URL || url.searchParams.get("client_id") !== config.clientId ||
-            url.searchParams.get("redirect_uri") !== `${config.origin}/api/auth/callback/google` || !state ||
+            url.searchParams.get("redirect_uri") !== `${config.origin}${GOOGLE_CALLBACK_PATH}` || !state ||
             !(await writeGoogleIntent(flags, state))) return { mode, code: "failed" };
         return { url: url.href, mode };
     } catch { return { mode, code: "failed" }; }

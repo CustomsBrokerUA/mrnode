@@ -1,12 +1,17 @@
 import { handlers } from "@/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { clearGoogleIntent, readGoogleIntent } from "@/lib/google-auth-intent";
-import { GOOGLE_FINISH_PATH, googleAuthConfig, googleErrorPath } from "@/lib/google-auth-policy";
+import { GOOGLE_ADMIN_CUSTOM_HOST, GOOGLE_ADMIN_CUSTOM_ORIGIN, GOOGLE_CALLBACK_PATH, GOOGLE_FINISH_PATH, googleAuthConfig, googleErrorPath } from "@/lib/google-auth-policy";
 import { googleIntentContext } from "@/lib/google-auth";
 
 export async function GET(request: NextRequest) {
-    if (request.nextUrl.pathname !== "/api/auth/callback/google") return handlers.GET(request);
+    if (request.nextUrl.pathname !== GOOGLE_CALLBACK_PATH) return handlers.GET(request);
     const config = googleAuthConfig();
+    // Do not accept a callback to the legacy host for the custom-domain pilot.
+    if (config?.adminPilotUserId && config.origin === GOOGLE_ADMIN_CUSTOM_ORIGIN
+        && request.headers.get("host") !== GOOGLE_ADMIN_CUSTOM_HOST) {
+        return NextResponse.redirect(new URL(googleErrorPath(), config.origin), 303);
+    }
     const state = request.nextUrl.searchParams.get("state");
     const intent = await readGoogleIntent(state);
     if (!intent || !config) return NextResponse.redirect(new URL(googleErrorPath(), config?.origin ?? request.nextUrl.origin), 303);
