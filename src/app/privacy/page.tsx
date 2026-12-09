@@ -1,97 +1,68 @@
+import type { Metadata } from "next";
 import { LandingHeader } from "@/components/landing/header";
 import { LandingFooter } from "@/components/landing/footer";
-import { ShieldCheck, Lock, EyeOff, UserCheck } from "lucide-react";
+
+export const metadata: Metadata = {
+    title: "Політика конфіденційності | MRNode",
+    description: "Як MRNode обробляє дані профілю, митних декларацій і входу через Google.",
+};
+
+const heading = "mb-3 text-xl font-bold text-brand-blue sm:text-2xl";
 
 export default function PrivacyPage() {
     return (
         <div className="min-h-screen bg-white">
             <LandingHeader />
-            <main className="pt-32 pb-24">
-                <div className="container mx-auto px-4">
-                    <div className="max-w-4xl mx-auto">
-                        <div className="text-center mb-16">
-                            <h1 className="text-3xl sm:text-4xl [overflow-wrap:anywhere] font-extrabold text-brand-blue mb-6">Політика конфіденційності</h1>
-                            <p className="text-xl text-slate-600">
-                                Ми цінуємо вашу довіру та забезпечуємо найвищий рівень захисту ваших даних.
-                            </p>
+            <main className="px-4 pb-20 pt-28 sm:pt-32">
+                <article className="mx-auto max-w-3xl space-y-8 text-slate-700 leading-relaxed">
+                    <header>
+                        <h1 className="mb-4 text-3xl font-extrabold text-brand-blue sm:text-4xl">Політика конфіденційності MRNode</h1>
+                        <p>MRNode допомагає синхронізувати митні декларації, вести архів, формувати звіти та експортувати дані. Володілець персональних даних користувачів MRNode: ФОП Осташевський Андрій Олексійович. З питань даних і конфіденційності пишіть на <a href="mailto:info@brokerua.com" className="text-brand-blue underline">info@brokerua.com</a>.</p>
+                    </header>
+
+                    <section id="google" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-slate-50 p-4 sm:p-6">
+                        <h2 className={heading}>1. Вхід і реєстрація через Google</h2>
+                        <div className="space-y-3">
+                            <p>Коли ви обираєте вхід, реєстрацію чи прив’язку через Google, MRNode просить лише базовий доступ для підтвердження особи (OpenID, email і профіль). MRNode використовує ідентифікатор акаунта, email, підтвердження email та, якщо Google його надає, домен Google Workspace. Під час реєстрації MRNode також використовує ім’я з профілю, якщо воно доступне. MRNode не просить доступу до листів Gmail, файлів Drive, контактів чи календаря.</p>
+                            <p>Для нового профілю ми зберігаємо ідентифікатор Google, email та ім’я, якщо воно надане. Під час підключення до наявного профілю зберігаємо зв’язок з ідентифікатором Google; не замінюємо дані профілю даними Google. MRNode не зберігає фото Google у базі. Токени Google використовуються технічно для завершення входу і не зберігаються в базі для подальшого доступу до сервісів Google.</p>
+                            <p>Ми використовуємо ці дані для ідентифікації, створення або прив’язки профілю та безпеки входу. Email може використовуватись для звірки із запрошенням до компанії та для службових листів, зокрема відновлення доступу, якщо воно доступне для профілю. Якщо ви приєднуєтесь до компанії, користувачі з доступом до списку її учасників можуть бачити ім’я та email вашого профілю MRNode. Коли ви надсилаєте запрошення, одержувач може бачити ваше ім’я або email. Ідентифікатор Google цим користувачам не показується. Для зберігання даних профілю використовуємо хостинг Render. Для надсилання службових листів передаємо адресу одержувача та необхідний вміст сервісу Resend. Ми не продаємо дані, отримані від Google, і не використовуємо їх для реклами.</p>
+                            <p>Ви можете припинити доступ у <a href="https://myaccount.google.com/connections" className="text-brand-blue underline">налаштуваннях підключень Google</a>. Це не видаляє профіль MRNode, його дані чи збережений зв’язок автоматично. Якщо хочете прибрати зв’язок з профілю MRNode, напишіть нам. Перед від’єднанням подбайте про інший спосіб входу.</p>
                         </div>
+                    </section>
 
-                        <div className="space-y-12 text-slate-700 leading-relaxed">
-                            <section className="bg-slate-50 p-8 rounded-3xl border border-slate-200">
-                                <h2 className="text-2xl font-bold text-brand-blue mb-6 flex items-center gap-3">
-                                    <ShieldCheck className="w-6 h-6 text-brand-teal" />
-                                    1. Загальні положення
-                                </h2>
-                                <p className="mb-4">
-                                    Дана Політика конфіденційності описує, як MRNode (ФОП Осташевський Андрій Олексійович) збирає, використовує та захищає персональну та комерційну інформацію під час використання нашого сервісу.
-                                </p>
-                                <p>
-                                    Ми діємо відповідно до Закону України "Про захист персональних даних" та міжнародних стандартів безпеки.
-                                </p>
-                            </section>
+                    <section>
+                        <h2 className={heading}>2. Які ще дані ми обробляємо</h2>
+                        <ul className="list-disc space-y-2 pl-6">
+                            <li><strong>Акаунт і підтримка:</strong> email, ім’я (якщо надано), налаштування, ролі, технічні записи про реєстрацію, запрошення та відновлення доступу. Якщо ви встановили пароль, зберігаємо його хеш, а не сам пароль. Якщо ви звертаєтеся в підтримку, обробляємо контактні дані й зміст звернення.</li>
+                            <li><strong>Компанія й архів:</strong> назва, ЄДРПОУ або РНОКПП, права доступу, токен Держмитслужби, декларації та пов’язані відомості з відповіді митниці. У деклараціях можуть бути дані декларантів, контрагентів чи перевізників. Використовуйте токени й відкривайте доступ до компанії лише якщо маєте на це право.</li>
+                            <li><strong>Технічні дані:</strong> журнали роботи, синхронізації та важливих дій. Необхідні cookie підтримують вхід, сеанс і захист авторизації; частина налаштувань інтерфейсу, як-от тема, зберігається у вашому браузері.</li>
+                        </ul>
+                    </section>
 
-                            <section>
-                                <h2 className="text-2xl font-bold text-brand-blue mb-6 flex items-center gap-3">
-                                    <Lock className="w-6 h-6 text-brand-teal" />
-                                    2. Збір та шифрування даних
-                                </h2>
-                                <p className="mb-4">Для надання послуг ми збираємо:</p>
-                                <ul className="list-disc pl-6 space-y-2 mb-4">
-                                    <li>Персональні дані: ПІБ, email, номер телефону.</li>
-                                    <li>Технічні дані: API-токени доступу до Держмитслужби.</li>
-                                    <li>Комерційні дані: Інформація з митних декларацій для цілей візуалізації.</li>
-                                </ul>
-                                <div className="bg-amber-50 p-4 rounded-xl border border-amber-100 italic text-amber-900">
-                                    <strong>Важливо:</strong> Ваші API-токени зберігаються виключно у зашифрованому вигляді з використанням алгоритму <strong>AES-256</strong>. Навіть адміністратори нашої системи не мають доступу до них у відкритому вигляді.
-                                </div>
-                            </section>
+                    <section>
+                        <h2 className={heading}>3. Мета та підстави обробки</h2>
+                        <p>Обробляємо дані, потрібні для надання сервісу за вашим запитом: вхід, керування доступом, синхронізація, архів, звіти, експорт і підтримка. Для добровільного входу через Google ви самі запускаєте підтвердження в Google. Ми також обробляємо необхідні дані для захисту акаунтів, розслідування збоїв і виконання вимог закону. Конкретна правова підстава залежить від мети: виконання договору або дії до його укладення, згода там, де вона необхідна, законний інтерес із урахуванням ваших прав або вимога закону.</p>
+                    </section>
 
-                            <section>
-                                <h2 className="text-2xl font-bold text-brand-blue mb-6 flex items-center gap-3">
-                                    <EyeOff className="w-6 h-6 text-brand-teal" />
-                                    3. Використання інформації
-                                </h2>
-                                <p className="mb-4">Ми використовуємо отримані дані виключно для:</p>
-                                <ul className="list-disc pl-6 space-y-2">
-                                    <li>Забезпечення роботи функцій синхронізації та аналітики.</li>
-                                    <li>Надання технічної підтримки.</li>
-                                    <li>Вдосконалення інтерфейсу та функціональних можливостей сервісу.</li>
-                                    <li>Надсилання повідомлень про статус синхронізації або термінові оновлення системи.</li>
-                                </ul>
-                                <p className="mt-4 font-bold text-red-600 uppercase text-sm tracking-wide">
-                                    Ми ніколи не продаємо та не передаємо ваші комерційні дані третім особам.
-                                </p>
-                            </section>
+                    <section>
+                        <h2 className={heading}>4. Хто може отримати доступ</h2>
+                        <p>Працівники або представники вашої компанії бачать її дані відповідно до наданих ролей. Для роботи сервісу користуємося Render (хостинг і база даних) та Resend (службові листи). Для синхронізації надсилаємо потрібні параметри запиту й наданий вами токен до API Держмитслужби. Для входу через Google перенаправляємо вас на сторінку Google; обробка у вашому акаунті Google регулюється <a href="https://policies.google.com/privacy?hl=uk" className="text-brand-blue underline">політикою Google</a>. Дані можуть оброблятися інфраструктурою постачальників за межами України з урахуванням застосовних вимог до передачі даних. Можемо розкрити інформацію органам, якщо цього вимагає закон. Ми не продаємо дані користувачів чи декларації.</p>
+                    </section>
 
-                            <section className="bg-slate-900 text-slate-300 p-8 rounded-3xl">
-                                <h2 className="text-2xl font-bold text-white mb-6 flex items-center gap-3">
-                                    <UserCheck className="w-6 h-6 text-brand-teal" />
-                                    4. Ваші права
-                                </h2>
-                                <p className="mb-6">Ви маєте повний контроль над своїми даними:</p>
-                                <ul className="space-y-4">
-                                    <li className="flex items-start gap-4">
-                                        <div className="w-6 h-6 rounded-full bg-brand-teal/20 text-brand-teal flex items-center justify-center flex-shrink-0 text-xs font-bold">1</div>
-                                        <span>Ви можете видалити свій акаунт та всі пов'язані з ним дані в будь-який момент.</span>
-                                    </li>
-                                    <li className="flex items-start gap-4">
-                                        <div className="w-6 h-6 rounded-full bg-brand-teal/20 text-brand-teal flex items-center justify-center flex-shrink-0 text-xs font-bold">2</div>
-                                        <span>Ви маєте право отримати виписку всіх даних, які зберігаються у нас.</span>
-                                    </li>
-                                    <li className="flex items-start gap-4">
-                                        <div className="w-6 h-6 rounded-full bg-brand-teal/20 text-brand-teal flex items-center justify-center flex-shrink-0 text-xs font-bold">3</div>
-                                        <span>Секретні ключі (API-токени) можуть бути видалені вами миттєво через панель налаштувань.</span>
-                                    </li>
-                                </ul>
-                            </section>
-
-                            <section className="text-sm text-slate-500 border-t border-slate-200 pt-8">
-                                <p>Дата останнього оновлення: 24 січня 2026 року.</p>
-                                <p className="mt-2">Якщо у вас виникли запитання, звертайтесь на <a href="mailto:privacy@brokerua.com" className="text-brand-blue hover:underline">info@brokerua.com</a>.</p>
-                            </section>
+                    <section>
+                        <h2 className={heading}>5. Зберігання, захист і видалення</h2>
+                        <div className="space-y-3">
+                            <p>Токени Держмитслужби зберігаємо в зашифрованому вигляді. Застосовуємо HTTPS і обмежуємо доступ до даних за ролями.</p>
+                            <p>Профіль і зв’язок з Google зберігаються, доки вони потрібні для роботи акаунта, якщо їх не видалено раніше. Вже збережені декларації не зникають лише через обмеження періоду завантаження з митниці. Видалення особистого профілю не стирає спільні архіви компаній автоматично. Технічні записи та резервні копії можуть зберігатися окремо протягом строків, потрібних для безпеки, відновлення та виконання вимог закону.</p>
+                            <p>Для видалення профілю відкрийте <strong>Налаштування → Видалення облікового запису</strong> і підтвердьте дію паролем MRNode. Якщо реєструвалися через Google без пароля, його можна створити в налаштуваннях, коли Google-вхід доступний. Якщо не можете увійти чи завершити видалення, напишіть нам. Розглянемо запит після підтвердження особи; не надсилайте пароль або токен митниці.</p>
                         </div>
-                    </div>
-                </div>
+                    </section>
+
+                    <section>
+                        <h2 className={heading}>6. Ваші права та зв’язок з нами</h2>
+                        <p>Відповідно до застосовного законодавства ви можете отримати інформацію про обробку й доступ до своїх даних, вимагати виправлення або видалення, заперечити проти обробки та відкликати згоду, коли вона є її підставою. Звертайтеся на <a href="mailto:info@brokerua.com" className="text-brand-blue underline">info@brokerua.com</a>. Ви також можете звернутися до Уповноваженого Верховної Ради України з прав людини або до суду.</p>
+                    </section>
+                </article>
             </main>
             <LandingFooter />
         </div>
