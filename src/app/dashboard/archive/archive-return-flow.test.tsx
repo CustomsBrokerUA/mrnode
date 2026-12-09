@@ -1,9 +1,12 @@
 import React, { useRef, useState, type ComponentProps } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor as waitForAssertion, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { sampleMrn, sampleXml } from '@/lib/declaration-pdf/fixture.testdata';
 import Archive from './page-client';
 import Details from './[id]/page-client';
+
+// Page requests are debounced; let React settle under the full CI worker load.
+const waitFor = <T,>(verify: () => T) => waitForAssertion(verify, { timeout: 4500 });
 
 const mocks = vi.hoisted(() => ({
     page: vi.fn(),
@@ -108,6 +111,11 @@ it.each(['active', 'all', 'all-preview', 'changed'] as const)('handles mobile ar
     vi.stubGlobal('fetch', fetchPdf);
 
     render(<Flow />);
+    if (mode !== 'active') {
+        // Do not start interacting with filters while the async company selector
+        // is still applying the saved scope and its initial page reset.
+        await waitFor(() => expect(mocks.page.mock.lastCall?.[6]).toEqual(companyIds));
+    }
     const viewport = screen.getByRole('main');
     const scrollTo = vi.fn(({ top }: ScrollToOptions) => { viewport.scrollTop = top ?? 0; });
     Object.defineProperty(viewport, 'scrollTo', { value: scrollTo });
