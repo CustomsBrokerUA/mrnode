@@ -12,20 +12,22 @@ interface QuickPreviewModalProps {
     previewDoc: DeclarationWithRawData | null;
     activeTab: 'list60' | 'list61';
     onClose: () => void;
+    onOpenDetails?: (id: string) => void;
 }
 
 /**
  * Модальне вікно для швидкого попереднього перегляду декларації.
  * Відображає основну інформацію про декларацію та дозволяє перейти до повного перегляду.
  */
-export function QuickPreviewModal({ previewDoc, activeTab, onClose }: QuickPreviewModalProps) {
+export function QuickPreviewModal({ previewDoc, activeTab, onClose, onOpenDetails }: QuickPreviewModalProps) {
     const router = useRouter();
 
     if (!previewDoc) return null;
 
     const handleOpenDetails = () => {
+        onOpenDetails?.(previewDoc.id);
         onClose();
-        router.push(`/dashboard/archive/${previewDoc.id}`);
+        router.push(`/dashboard/archive/${encodeURIComponent(previewDoc.id)}`);
     };
 
     const hasMappedData = activeTab === 'list61' && 'mappedData' in previewDoc && (previewDoc as any).mappedData;

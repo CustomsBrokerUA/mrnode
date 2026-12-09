@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useState, useMemo, useRef, useEffect } from "react";
-import { isStoredCompanySelectionEligible, rememberArchiveReturn, takeArchiveReturn, type ArchiveReturnQuery, type ArchiveReturnState } from './archive-return-state';
+import { archiveCompanySelectionKey, rememberArchiveReturn, takeArchiveReturn, type ArchiveReturnQuery, type ArchiveReturnState } from './archive-return-state';
 import ResponsivePilotView from './components/archive-views/responsive-pilot-view';
 import ExcelExportPreview from './components/archive-modals/excel-export-preview';
 import { Button, Input, cn } from "@/components/ui";
@@ -123,7 +123,8 @@ export default function ArchivePageClient({
     const [filterDeclarationType, setFilterDeclarationType] = useState<string>('');
     const [showFilters, setShowFilters] = useState(false);
     const [selectedCompanyIds, setSelectedCompanyIds] = useState<string[]>([]);
-    const companySelectionRef = useRef(activeCompanyId);
+    const companySelectionRef = useRef(archiveCompanySelectionKey(activeCompanyId, []));
+    const [companySelectionReady, setCompanySelectionReady] = useState(false);
     const archiveRoot = useRef<HTMLDivElement>(null);
     const pendingArchiveScroll = useRef<ArchiveReturnState | null>(null);
     const [isRestoringArchive, setIsRestoringArchive] = useState(false);
@@ -139,8 +140,10 @@ export default function ArchivePageClient({
         (sanitizedSelectedCompanyIds.length === 0 ||
             (sanitizedSelectedCompanyIds.length === 1 && sanitizedSelectedCompanyIds[0] === activeCompanyId));
     // Archive filters can query any selected, authorized companies. Keep the
-    // single-company gate above for the experimental list and return flow only.
+    // single-company gate above for the experimental list only.
     const mobileFilterPilot = archiveFormPilot && activeTab === 'list61' && isMobile;
+    const archiveReturnEnabled = pilotLayout || mobileFilterPilot;
+    const archiveSelectionKey = archiveCompanySelectionKey(activeCompanyId, sanitizedSelectedCompanyIds);
     const filterCurrency = mobileFilterPilot ? 'all' : desktopFilterCurrency;
     const mobileFilterValues = useMemo(() => ({
         dateFrom: filterDateFrom, dateTo: filterDateTo, customsOffice: filterCustomsOffice,
@@ -320,14 +323,11 @@ export default function ArchivePageClient({
     // On Back, requery the saved page before scrolling the dashboard's <main>.
     useEffect(() => {
         const restore = () => {
-            let selectionEligible = false;
-            try {
-                selectionEligible = pilotLayout &&
-                    isStoredCompanySelectionEligible(window.localStorage.getItem('companyFilter'), activeCompanyId);
-            } catch { /* no saved state in browsers that disallow preferences */ }
-            const scope = archiveFormPilot && archiveReturnUserId && activeCompanyId
-                ? { userId: archiveReturnUserId, companyId: activeCompanyId } : null;
-            const saved = takeArchiveReturn(window, scope, selectionEligible);
+            // Wait until the selector reconciles the saved choices with current memberships.
+            if (!companySelectionReady) return;
+            const scope = archiveReturnEnabled && archiveReturnUserId && activeCompanyId
+                ? { userId: archiveReturnUserId, companyId: activeCompanyId, selectionKey: archiveSelectionKey } : null;
+            const saved = takeArchiveReturn(window, scope);
             if (!saved) return;
             pendingArchiveScroll.current = saved;
             setIsRestoringArchive(true);
@@ -356,7 +356,7 @@ export default function ArchivePageClient({
         restore();
         window.addEventListener('popstate', restore);
         return () => window.removeEventListener('popstate', restore);
-    }, [activeCompanyId, archiveFormPilot, archiveReturnUserId, pilotLayout]);
+    }, [activeCompanyId, archiveReturnEnabled, archiveReturnUserId, archiveSelectionKey, companySelectionReady]);
 
     const readReturnQuery = (): ArchiveReturnQuery => ({
         search: searchTerm,
@@ -369,11 +369,18 @@ export default function ArchivePageClient({
         page: currentPage, pageSize: itemsPerPage, sortColumn, sortDirection,
     });
 
+    const getArchiveDetailAnchor = (id: string) =>
+        Array.from(archiveRoot.current?.querySelectorAll<HTMLElement>('[data-archive-detail]') ?? [])
+            .find(button => button.dataset.archiveDetail === id && button.getClientRects().length > 0);
+
     const onOpenPilotDetails = (id: string) => {
-        if (!pilotLayout || !archiveReturnUserId || !activeCompanyId) return;
-        const top = archiveRoot.current?.closest('main')?.scrollTop ?? window.scrollY;
-        rememberArchiveReturn(window, { userId: archiveReturnUserId, companyId: activeCompanyId }, id, {
-            query: readReturnQuery(), viewMode, groupByDate, showFilters, top,
+        if (!archiveReturnEnabled || !companySelectionReady || !archiveReturnUserId || !activeCompanyId) return;
+        const main = archiveRoot.current?.closest('main');
+        const top = main?.scrollTop ?? window.scrollY;
+        const button = getArchiveDetailAnchor(id);
+        const anchor = button ? { id, offset: button.getBoundingClientRect().top - (main?.getBoundingClientRect().top ?? 0) } : undefined;
+        rememberArchiveReturn(window, { userId: archiveReturnUserId, companyId: activeCompanyId, selectionKey: archiveSelectionKey }, id, {
+            query: readReturnQuery(), viewMode, groupByDate, showFilters, top, anchor,
         });
     };
 
@@ -432,7 +439,7 @@ export default function ArchivePageClient({
                         const totalPages = Number((result as any)?.totalPages);
 
                         const saved = pendingArchiveScroll.current;
-                        if (saved && pilotLayout && JSON.stringify(saved.query) === JSON.stringify(requested)) {
+                        if (saved && archiveReturnEnabled && JSON.stringify(saved.query) === JSON.stringify(requested)) {
                             const boundedPage = Number.isFinite(totalPages) && totalPages >= 0
                                 ? Math.min(requested.page, Math.max(totalPages, 1)) : requested.page;
                             if (boundedPage !== requested.page) {
@@ -444,8 +451,14 @@ export default function ArchivePageClient({
                                 firstFrame = window.requestAnimationFrame(() => {
                                     secondFrame = window.requestAnimationFrame(() => {
                                         const main = archiveRoot.current?.closest('main');
-                                        if (main) main.scrollTo({ top: saved.top, behavior: 'instant' });
-                                        else window.scrollTo({ top: saved.top, behavior: 'instant' });
+                                        const button = saved.anchor && getArchiveDetailAnchor(saved.anchor.id);
+                                        // Smaller/larger headers can shift the same row even when the saved pixel position is valid.
+                                        const top = button && saved.anchor
+                                            ? (main?.scrollTop ?? window.scrollY) + button.getBoundingClientRect().top
+                                                - (main?.getBoundingClientRect().top ?? 0) - saved.anchor.offset
+                                            : saved.top;
+                                        if (main) main.scrollTo({ top, behavior: 'instant' });
+                                        else window.scrollTo({ top, behavior: 'instant' });
                                     });
                                 });
                             }
@@ -497,6 +510,7 @@ export default function ArchivePageClient({
         };
     }, [
         pilotLayout,
+        archiveReturnEnabled,
         backgroundSyncVersion,
         activeTab,
         currentPage,
@@ -1192,9 +1206,9 @@ export default function ArchivePageClient({
                 <div className="flex items-center gap-2">
                     <CompanyFilter
                         enableMobileSheet={archiveFormPilot}
+                        waitForCompanyList={archiveFormPilot}
                         onFilterChange={(companyIds) => {
-                            const key = companyIds.filter(Boolean).join(',');
-                            const nextScope = key || activeCompanyId;
+                            const nextScope = archiveCompanySelectionKey(activeCompanyId, companyIds);
                             if (companySelectionRef.current !== nextScope) {
                                 companySelectionRef.current = nextScope;
                                 pendingArchiveScroll.current = null;
@@ -1204,6 +1218,7 @@ export default function ArchivePageClient({
                             setSelectedCompanyIds(previous =>
                                 previous.length === companyIds.length && previous.every((id, index) => id === companyIds[index])
                                     ? previous : companyIds);
+                            setCompanySelectionReady(true);
                         }}
                         activeCompanyId={activeCompanyId}
                     />
@@ -1635,7 +1650,7 @@ export default function ArchivePageClient({
             </p>}
             {/* Main List View */}
             <div className="bg-white rounded-lg border border-slate-200">
-                {pilotLayout && isRestoringArchive ? (
+                {archiveReturnEnabled && isRestoringArchive ? (
                     <p role="status" className="p-4 text-sm text-slate-600 dark:text-slate-300">Відновлюємо сторінку архіву…</p>
                 ) : pilotLayout ? (
                     <ResponsivePilotView viewMode={viewMode} docs={paginatedDocs}
@@ -1694,10 +1709,11 @@ export default function ArchivePageClient({
                         paginatedDocs={paginatedDocs}
                         paginatedGroupedDocs={paginatedGroupedDocs}
                         groupByDate={groupByDate}
-                        useVirtualization={useVirtualization}
+                        useVirtualization={useVirtualization && !mobileFilterPilot}
                         selectedIds={selectedIds}
                         handleSelectOne={handleSelectOne}
                         onPreview={openPreview}
+                        onOpenDetails={mobileFilterPilot ? onOpenPilotDetails : undefined}
                         declarations={declarations}
                     />
                 )}
@@ -1818,6 +1834,7 @@ export default function ArchivePageClient({
                 previewDoc={previewDoc}
                 activeTab={activeTab}
                 onClose={() => setPreviewDoc(null)}
+                onOpenDetails={mobileFilterPilot ? onOpenPilotDetails : undefined}
             />
 
             {/* Delete by Period Modal */}

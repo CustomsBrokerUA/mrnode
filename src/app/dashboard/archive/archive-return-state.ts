@@ -4,7 +4,12 @@ const archivePath = '/dashboard/archive';
 const historyKey = '__mrnodeArchiveReturn';
 const maxAge = 60 * 60 * 1000;
 
-export type ArchiveReturnScope = { userId: string; companyId: string };
+export type ArchiveReturnScope = { userId: string; companyId: string; selectionKey: string };
+
+export function archiveCompanySelectionKey(activeCompanyId: string, companyIds: readonly string[]) {
+    const ids = [...new Set(companyIds.map(id => id.trim()).filter(Boolean))].sort();
+    return JSON.stringify(ids.length > 0 ? ids : activeCompanyId ? [activeCompanyId] : []);
+}
 
 export type ArchiveReturnQuery = {
     search: string;
@@ -25,6 +30,7 @@ export type ArchiveReturnState = {
     groupByDate: boolean;
     showFilters: boolean;
     top: number;
+    anchor?: { id: string; offset: number };
 };
 
 type Stored = { token: string; detailPath: string; scope: ArchiveReturnScope; value: ArchiveReturnState; createdAt: number };
@@ -35,7 +41,7 @@ type Browser = Pick<Window, 'history' | 'location' | 'crypto'>;
 let pending: Stored | null = null;
 
 const sameScope = (a: ArchiveReturnScope, b: ArchiveReturnScope) =>
-    a.userId === b.userId && a.companyId === b.companyId;
+    a.userId === b.userId && a.companyId === b.companyId && a.selectionKey === b.selectionKey;
 const isArchive = (browser: Browser) => browser.location.pathname.replace(/\/$/, '') === archivePath;
 
 export function rememberArchiveReturn(browser: Browser, scope: ArchiveReturnScope, detailId: string, value: ArchiveReturnState) {
@@ -56,7 +62,7 @@ export function hasArchiveReturnOrigin(browser: Pick<Window, 'location'>) {
         browser.location.pathname.replace(/\/$/, '') === pending.detailPath;
 }
 
-export function takeArchiveReturn(browser: Browser, scope: ArchiveReturnScope | null, selectionEligible: boolean) {
+export function takeArchiveReturn(browser: Browser, scope: ArchiveReturnScope | null) {
     if (!isArchive(browser)) return null;
     if (pending && (!scope || !sameScope(pending.scope, scope) || Date.now() - pending.createdAt > maxAge)) {
         pending = null;
@@ -72,18 +78,5 @@ export function takeArchiveReturn(browser: Browser, scope: ArchiveReturnScope | 
     if (!pending || pending.token !== token) return null;
     const { value } = pending;
     pending = null;
-    return selectionEligible ? value : null;
-}
-
-export function isStoredCompanySelectionEligible(value: string | null, activeCompanyId: string) {
-    if (!value) return true;
-    try {
-        const parsed = JSON.parse(value);
-        if (!parsed || typeof parsed !== 'object') return false;
-        if (parsed.mode === 'active' || !parsed.mode) return true;
-        return parsed.mode === 'selected' && Array.isArray(parsed.selectedCompanyIds) &&
-            parsed.selectedCompanyIds.length === 1 && parsed.selectedCompanyIds[0] === activeCompanyId;
-    } catch {
-        return false;
-    }
+    return value;
 }
