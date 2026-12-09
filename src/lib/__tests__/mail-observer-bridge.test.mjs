@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createContext, runInContext } from 'node:vm';
 import { expect, it } from 'vitest';
+import { combinedMailBannerNotice } from '../invitation-mail-banner';
 
 const script = readFileSync(resolve('scripts/apps-script/mail-observer-bridge.js'), 'utf8');
 const base = Date.parse('2026-12-09T08:00:00Z');
@@ -11,6 +12,7 @@ const minute = 60_000;
 function fixture() {
     let now, mailbox, received, options, scans = 0;
     const alerts = [], posts = [], trashed = [];
+    let health = null;
     const props = new Map([['MRNODE_MAIL_OBSERVER_KEY', 'a'.repeat(64)], ['MRNODE_MAIL_OBSERVER_TRASH', '1']]);
     const context = createContext({
         Date: class extends Date {
@@ -30,7 +32,12 @@ function fixture() {
             getProperty: key => props.get(key), setProperty: (key, value) => props.set(key, value),
         }) },
         UrlFetchApp: { fetch(_url, request) {
-            posts.push(JSON.parse(request.payload).mailbox);
+            const { mailbox } = JSON.parse(request.payload);
+            posts.push(mailbox);
+            if ((options.http ?? 200) === 200) health = {
+                status: mailbox === 'inbox' ? 'delivered' : 'not-delivered',
+                incident: null, observedAt: new Date(now), lastDeliveredAt: null,
+            };
             return { getResponseCode: () => options.http ?? 200,
                 getContentText: () => JSON.stringify({ saved: true, cleanup: true }) };
         } },
@@ -47,7 +54,9 @@ function fixture() {
         } } },
     });
     runInContext(script, context);
-    return { alerts, posts, trashed, scans: () => scans, step(offset, status, opts = {}) {
+    return { alerts, posts, trashed, scans: () => scans,
+        banner: (offset) => combinedMailBannerNotice(null, health, true, new Date(base + offset * minute)),
+        step(offset, status, opts = {}) {
         now = base + offset * minute; mailbox = status; options = opts;
         received = base + (Math.floor(offset / 120) * 120 + (opts.deliveryMinute ?? 5)) * minute;
         runInContext('watchMail()', context);
@@ -175,5 +184,30 @@ it('shows a Gmail failure even if Gmail cannot send an alert, then clears on rec
     expect(f.posts).toEqual(['unavailable']);
     f.step(31, 'inbox');
     expect(f.posts).toEqual(['unavailable', 'inbox']);
+    expect(f.alerts).toEqual([]);
+});
+
+it('does not show a stale warning when the first trigger is before the probe guard', () => {
+    const f = fixture();
+    f.step(16, 'inbox');
+    f.step(135, 'missing'); // 10:15 skips the probe guard.
+    f.step(150, 'missing');
+    expect(f.posts).toEqual(['inbox']);
+    expect(f.banner(162)).toBeNull();
+    f.step(165, 'inbox', { deliveryMinute: 33 });
+    expect(f.posts).toEqual(['inbox', 'inbox']);
+    expect(f.alerts).toEqual([]);
+});
+
+it('leaves an extra trigger tick of headroom when a recheck is just under 15 minutes', () => {
+    const f = fixture();
+    f.step(16, 'inbox');
+    f.step(135, 'missing');
+    f.step(150, 'missing');
+    f.step(164.99, 'inbox', { deliveryMinute: 33 });
+    expect(f.posts).toEqual(['inbox']);
+    expect(f.banner(179)).toBeNull();
+    f.step(180, 'inbox', { deliveryMinute: 33 });
+    expect(f.posts).toEqual(['inbox', 'inbox']);
     expect(f.alerts).toEqual([]);
 });

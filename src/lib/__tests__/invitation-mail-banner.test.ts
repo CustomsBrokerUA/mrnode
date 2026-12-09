@@ -28,13 +28,13 @@ describe('automatic observer confirmation window', () => {
     const at = (minutes: number) => new Date(now.getTime() + minutes * 60_000);
     it('does not show a stale warning during a normal recheck window', () => {
         expect(combinedMailBannerNotice(null, health, true, at(135))).toBeNull();
-        expect(combinedMailBannerNotice(null, health, true, at(145))).toBeNull();
-        expect(combinedMailBannerNotice(null, health, true, at(146))?.level).toBe('warning');
+        expect(combinedMailBannerNotice(null, health, true, at(175))).toBeNull();
+        expect(combinedMailBannerNotice(null, health, true, at(176))?.level).toBe('warning');
     });
     it('keeps a confirmed failure red while waiting for the next confirmation', () => {
         const failure = { ...health, status: 'not-delivered', incident: 'not-delivered' };
         expect(combinedMailBannerNotice(null, failure, true, at(135))?.level).toBe('alert');
-        expect(combinedMailBannerNotice(null, failure, true, at(146))?.level).toBe('warning');
+        expect(combinedMailBannerNotice(null, failure, true, at(176))?.level).toBe('warning');
     });
     it('preserves the manual freshness rule and warning for an unavailable Gmail check', () => {
         expect(combinedMailBannerNotice({ ...health, lastDeliveredAt: now }, null, false, at(131))?.level).toBe('warning');

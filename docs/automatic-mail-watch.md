@@ -42,7 +42,10 @@ The Node CLI above remains an alternative observer; do not schedule both.
   same slot. Late delivery clears the incident on recheck. A confirmed Inbox hit
   ends searches for that slot; status publication and cleanup can still retry.
   A failed Gmail alert is retried without blocking the admin status update.
-  The trigger and Resend probe schedule remain unchanged.
+  The trigger and Resend probe schedule remain unchanged. The automatic admin
+  status is stale after 175 minutes, allowing the two-hour cadence, one late
+  initial tick, up to two confirmation ticks, and ten minutes of reporting grace.
+  The manual-check freshness rule is unchanged.
 - To verify this logic offline, run
   `npx vitest run src/lib/__tests__/mail-observer-bridge.test.mjs`.
 - Rollback: remove the Apps Script cleanup flag immediately, then remove
