@@ -6,6 +6,7 @@ import { isReportDatesFiltersPilot } from "@/lib/report-dates-filters-pilot";
 import { getArchiveDayBound } from "@/lib/report-periods";
 import { getArchivePartySummaryFilters } from "@/lib/archive-party-filters";
 import { Prisma } from "@prisma/client";
+import { multiCompanyHydrationFilter, readMultiCompanyArchivePage, readMultiCompanyArchiveStatistics } from "@/lib/multi-company-archive";
 import { revalidatePath } from "next/cache";
 import iconv from "iconv-lite";
 import crypto from "crypto";
@@ -382,38 +383,47 @@ export async function getDeclarationsPaginated(
     ];
     const skip = (page - 1) * pageSize;
 
-    // Get total count and declarations in parallel
-    const [total, declarations] = await Promise.all([
-        db.declaration.count({ where }),
-        db.declaration.findMany({
-            where,
-            skip,
-            take: pageSize,
-            orderBy: stableOrderBy,
+    const select = {
+        id: true,
+        customsId: true,
+        mrn: true,
+        status: true,
+        date: true,
+        updatedAt: true,
+        companyId: true,
+        // xmlData is heavy; we need it mostly for list60 parsing.
+        xmlData: activeTab === 'list60',
+        summary: activeTab === 'list61' || !!filters.customsOffice || !!filters.currency ||
+            !!filters.consignor || !!filters.consignee || !!filters.representative || !!filters.carrier || !!filters.bank ||
+            !!filters.contractHolder || !!filters.declarationType ||
+            sortColumn === 'type' || sortColumn === 'consignor' ||
+            sortColumn === 'consignee' || sortColumn === 'invoiceValue' ||
+            sortColumn === 'goodsCount' || sortColumn === 'registeredDate',
+        hsCodes: activeTab === 'list61' || !!filters.hsCode ? {
             select: {
-                id: true,
-                customsId: true,
-                mrn: true,
-                status: true,
-                date: true,
-                updatedAt: true,
-                companyId: true,
-                // xmlData is heavy; we need it mostly for list60 parsing.
-                xmlData: activeTab === 'list60',
-                summary: activeTab === 'list61' || !!filters.customsOffice || !!filters.currency ||
-                    !!filters.consignor || !!filters.consignee || !!filters.representative || !!filters.carrier || !!filters.bank ||
-                    !!filters.contractHolder || !!filters.declarationType ||
-                    sortColumn === 'type' || sortColumn === 'consignor' ||
-                    sortColumn === 'consignee' || sortColumn === 'invoiceValue' ||
-                    sortColumn === 'goodsCount' || sortColumn === 'registeredDate',
-                hsCodes: activeTab === 'list61' || !!filters.hsCode ? {
-                    select: {
-                        hsCode: true
-                    }
-                } : false,
+                hsCode: true
             }
-        })
-    ]);
+        } : false,
+    } satisfies Prisma.DeclarationSelect;
+    const multi = new Set(targetCompanyIds).size > 1
+        ? { companyIds: targetCompanyIds, activeCompanyId: effectiveCompanyId, email: session.user.email, showEeDeclarations }
+        : null;
+    let total: number;
+    let declarations;
+    if (multi) {
+        const result = await readMultiCompanyArchivePage(multi, filters, fixedCalendar, sortColumn, sortDirection, skip, pageSize);
+        total = result.total;
+        const rows = result.ids.length > 0 ? await db.declaration.findMany({
+            where: { ...multiCompanyHydrationFilter(multi), id: { in: result.ids } }, select,
+        }) : [];
+        const byId = new Map(rows.map(row => [row.id, row]));
+        declarations = result.ids.flatMap(id => byId.has(id) ? [byId.get(id)!] : []);
+    } else {
+        [total, declarations] = await Promise.all([
+            db.declaration.count({ where }),
+            db.declaration.findMany({ where, skip, take: pageSize, orderBy: stableOrderBy, select }),
+        ]);
+    }
 
     const totalPages = Math.ceil(total / pageSize);
 
@@ -514,6 +524,13 @@ export async function getArchiveStatistics(
 
     // Date range filter
     const fixedCalendar = Boolean((filters.dateFrom || filters.dateTo) && await isReportDatesFiltersPilot(targetCompanyIds));
+    if (new Set(targetCompanyIds).size > 1) {
+        // Do not reuse the legacy statistics cache for delegated access.
+        return readMultiCompanyArchiveStatistics({
+            companyIds: targetCompanyIds, activeCompanyId: access.companyId,
+            email: session.user.email, showEeDeclarations,
+        }, filters, fixedCalendar);
+    }
     if (filters.dateFrom || filters.dateTo) {
         const dateFilter: any = {};
         const summaryDateFilter: any = {};

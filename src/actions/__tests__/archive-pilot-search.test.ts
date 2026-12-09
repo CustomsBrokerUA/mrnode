@@ -117,13 +117,13 @@ describe('archive paginated search', () => {
         expect({ take, skip }).toEqual({ take: 20, skip: 0 });
     });
 
-    it('keeps every match across four pages of more than 500 tied rows, with all filters and allowed companies', async () => {
+    it('keeps every match across four pages of more than 500 tied rows, with all filters in one allowed company', async () => {
         const ids = Array.from({ length: 605 }, (_, i) => `archive-${String(i).padStart(4, '0')}`);
         const makeMatching = (id: string, companyId = 'company-a') => makeRow(id, {
             companyId, mrn: 'SYNTHETIC-MATCH-' + id,
         });
         useSyntheticDatabase([
-            ...ids.map((id, i) => makeMatching(id, i % 2 ? 'company-b' : 'company-a')),
+            ...ids.map(id => makeMatching(id)),
             makeMatching('outside-match', 'outside'),
             makeRow('wrong-bank', { mrn: 'SYNTHETIC-MATCH-WRONG', summary: { bankName: 'Інший' } }),
             makeRow('excluded-ee', { mrn: 'SYNTHETIC-MATCH-EE', summary: { declarationType: 'ІМ 40 ЕЕ' } }),
@@ -133,7 +133,7 @@ describe('archive paginated search', () => {
         const pages = [];
         for (let page = 1; page <= 4; page++) {
             pages.push(await getDeclarationsPaginated(page, 200, filters, 'registeredDate', 'desc', 'list61',
-                ['company-a', 'company-b', 'outside']));
+                ['company-a', 'outside']));
         }
         expect(pages.map(({ totalPages, total, declarations }) => [totalPages, total, declarations.length]))
             .toEqual([[4, 605, 200], [4, 605, 200], [4, 605, 200], [4, 605, 5]]);

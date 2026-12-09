@@ -2,6 +2,7 @@
 
 import { db } from "@/lib/db";
 import type { Prisma } from "@prisma/client";
+import { readMultiCompanyDashboardRows, readMultiCompanyPeriodTotals, type MultiCompanyArchiveScope } from "@/lib/multi-company-archive";
 import { auth } from "@/auth";
 import { isReportDatesFiltersPilot } from "@/lib/report-dates-filters-pilot";
 import { getReportPresetDates, getReportTrends, isReportDayKey, isReportPreset, type ReportPreset } from "@/lib/report-periods";
@@ -38,6 +39,7 @@ export async function getDeclarationById(id: string) {
             company: {
                 userCompanies: {
                     some: {
+                        isActive: true,
                         user: {
                             email: session.user.email
                         }
@@ -132,28 +134,51 @@ export async function getDashboardAnalytics(params?: {
         })),
     };
 
-    // OPTIMIZATION: Use Aggregate for main metrics
-    const [statsAggregate, totalCount] = await Promise.all([
-        db.declarationSummary.aggregate({
-            _sum: {
-                customsValue: true,
-                invoiceValueUah: true,
-                totalItems: true,
-            },
-            where: {
-                declaration: where
-            }
-        }),
-        db.declaration.count({ where })
-    ]);
+    const multi = new Set(targetCompanyIds).size > 1
+        ? { companyIds: targetCompanyIds, activeCompanyId: access.companyId, email: session.user.email, showEeDeclarations }
+        : null;
+    const multiRows = multi ? await readMultiCompanyDashboardRows(multi, {
+        from: dateFrom ? new Date(dateFrom) : undefined,
+        to: dateTo ? new Date(dateTo) : undefined,
+    }) : null;
+
+    // Use the same winning declaration for totals, trends and top lists.
+    // Preserve the existing single-company database aggregate.
+    const [statsAggregate, totalCount] = multiRows
+        ? [{
+            _sum: multiRows.reduce((totals, row) => ({
+                customsValue: totals.customsValue + (row.customsValue ?? 0),
+                invoiceValueUah: totals.invoiceValueUah + (row.invoiceValueUah ?? 0),
+                totalItems: totals.totalItems + (row.totalItems ?? 0),
+            }), { customsValue: 0, invoiceValueUah: 0, totalItems: 0 }),
+        }, multiRows.length]
+        : await Promise.all([
+            db.declarationSummary.aggregate({
+                _sum: {
+                    customsValue: true,
+                    invoiceValueUah: true,
+                    totalItems: true,
+                },
+                where: {
+                    declaration: where
+                }
+            }),
+            db.declaration.count({ where })
+        ]);
 
     const totalCustomsValue = statsAggregate._sum.customsValue || 0;
     const totalInvoiceValueUah = statsAggregate._sum.invoiceValueUah || 0;
     const totalItems = statsAggregate._sum.totalItems || 0;
     const avgCustomsValue = totalCount > 0 ? totalCustomsValue / totalCount : 0;
 
-    // Fetch minimal data for trends and top lists to avoid heavy load
-    const declarations = await db.declaration.findMany({
+    const declarations = multiRows ? multiRows.map(row => ({
+        id: row.id, date: row.date, senderName: row.headerSender, recipientName: row.headerRecipient,
+        summary: {
+            customsOffice: row.customsOffice, declarationType: row.declarationType,
+            registeredDate: row.registeredDate, customsValue: row.customsValue,
+            senderName: row.senderName, recipientName: row.recipientName,
+        },
+    })) : await db.declaration.findMany({
         where,
         select: {
             id: true,
@@ -187,7 +212,7 @@ export async function getDashboardAnalytics(params?: {
     const currentStats = { count: totalCount, value: totalCustomsValue };
     const comparison = comparisonPilot
         ? await calculateLikeForLikeComparison(currentStats, selectionScope, dateFrom, dateTo, dateOnly)
-        : await calculateLegacyComparison(currentStats, dateFrom, dateTo, targetCompanyIds);
+        : await calculateLegacyComparison(currentStats, dateFrom, dateTo, targetCompanyIds, multi);
 
     const analytics = {
         total: totalCount,
@@ -388,7 +413,8 @@ async function calculateLegacyComparison(
     currentStats: { count: number; value: number },
     dateFrom?: string,
     dateTo?: string,
-    targetCompanyIds: string[] = []
+    targetCompanyIds: string[] = [],
+    multi: MultiCompanyArchiveScope | null = null,
 ) {
     const end = dateTo ? new Date(dateTo) : new Date();
     const start = dateFrom ? new Date(dateFrom) : new Date(new Date().setDate(end.getDate() - 30));
@@ -400,23 +426,29 @@ async function calculateLegacyComparison(
     const prevStart = new Date(prevEnd.getTime() - diffTime);
 
     // OPTIMIZATION: Use aggregate for previous period too
-    const prevStats = await db.declarationSummary.aggregate({
-        _count: true,
-        _sum: {
-            customsValue: true
-        },
-        where: {
-            declaration: {
-                companyId: targetCompanyIds.length === 1
-                    ? targetCompanyIds[0]
-                    : { in: targetCompanyIds }
+    const priorMulti = multi ? await readMultiCompanyPeriodTotals(
+        { ...multi, showEeDeclarations: true },
+        { from: prevStart, to: prevEnd, registeredOnly: true },
+    ) : null;
+    const prevStats = priorMulti
+        ? { _count: priorMulti.total, _sum: { customsValue: priorMulti.totalCustomsValue } }
+        : await db.declarationSummary.aggregate({
+            _count: true,
+            _sum: {
+                customsValue: true
             },
-            registeredDate: {
-                gte: prevStart,
-                lte: prevEnd,
+            where: {
+                declaration: {
+                    companyId: targetCompanyIds.length === 1
+                        ? targetCompanyIds[0]
+                        : { in: targetCompanyIds }
+                },
+                registeredDate: {
+                    gte: prevStart,
+                    lte: prevEnd,
+                }
             }
-        }
-    });
+        });
 
     const thisPeriodCount = currentStats.count;
     const lastPeriodCount = prevStats._count || 0;

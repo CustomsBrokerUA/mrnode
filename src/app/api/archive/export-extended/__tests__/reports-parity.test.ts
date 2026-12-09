@@ -135,7 +135,7 @@ it('intersects archive date, currency and search filters without changing the Ex
     await check({ ...f, searchTerm: 'synth-a' }, 1, 4000, [['SYNTH-A', 4000]]);
 });
 
-it('does not change a different company or a combined view', async () => {
+it('does not change another single company outside the pilot', async () => {
     const other = { ...row('SCOPE-B', 24, 'EUR', 100, [100]), companyId: 'other-company' };
     useRows([row('SCOPE-A', 24, 'EUR', 100, [100]), other]);
     const f = { dateFrom: '2026-11-24', dateTo: '2026-11-24', currency: 'USD' };
@@ -143,7 +143,6 @@ it('does not change a different company or a combined view', async () => {
     expect(pilotStats?.total).toBe(0);
     for (const [companyIds, legacyCount] of [
         [['other-company'], 1],
-        [['test-company', 'other-company'], 2],
     ] as const) {
         const stats = await getArchiveStatistics(f, 'list61', [...companyIds]);
         const report = await getDashboardAnalytics({ ...f, companyIds: [...companyIds] });

@@ -1,3 +1,5 @@
+import type { Prisma } from "@prisma/client";
+import { multiCompanyHydrationFilter, readMultiCompanyExportIds } from "@/lib/multi-company-archive";
 import { auth } from '@/auth';
 import { db } from '@/lib/db';
 import { getArchivePartySummaryFilters, readArchivePartyQueryParams } from '@/lib/archive-party-filters';
@@ -477,6 +479,31 @@ export async function GET(req: Request) {
 
   const where = buildWhere({ companyIds: targetCompanyIds, showEeDeclarations, filters, fixedCalendar: reportPilot });
 
+  const multi = new Set(targetCompanyIds).size > 1
+    ? { companyIds: targetCompanyIds, activeCompanyId: access.companyId, email: session.user.email, showEeDeclarations }
+    : null;
+  // Keep the same winning IDs for the two workbook passes. Query only IDs
+  // up front and hydrate each batch with current company access constraints.
+  const multiIds = multi ? await readMultiCompanyExportIds(multi, filters, reportPilot) : null;
+  async function readBatch<Select extends Prisma.DeclarationSelect>(
+    select: Select, cursor: string | null, offset: number, limit: number,
+  ): Promise<Prisma.DeclarationGetPayload<{ select: Select }>[]> {
+    if (!multi || !multiIds) {
+      return db.declaration.findMany({
+        where, take: limit, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        orderBy: [{ date: 'desc' }, { id: 'desc' }], select,
+      });
+    }
+    const ids = multiIds.slice(offset, offset + limit);
+    if (!ids.length) return [];
+    const rows = await db.declaration.findMany({
+      where: { ...multiCompanyHydrationFilter(multi), id: { in: ids } },
+      select: { ...select, id: true } as Select,
+    });
+    const byId = new Map(rows.map(row => [(row as { id: string }).id, row]));
+    return ids.flatMap(id => byId.has(id) ? [byId.get(id)!] : []);
+  }
+
   const paymentCodes = new Set<string>();
 
   const usdRateCache = new Map<string, number>();
@@ -488,28 +515,19 @@ export async function GET(req: Request) {
 
   // First pass: preview counts or collect payment codes for the workbook.
   let cursorId: string | null = null;
+  let scanOffset = 0;
   const batchSize = 200;
 
   // eslint-disable-next-line no-constant-condition
   while (true) {
     if (req.signal.aborted) return new Response(null, { status: 499 });
-    const batch: DeclPaymentScanRow[] = await db.declaration.findMany({
-      where,
-      take: batchSize,
-      ...(cursorId
-        ? {
-            cursor: { id: cursorId },
-            skip: 1,
-          }
-        : {}),
-      orderBy: [{ date: 'desc' }, { id: 'desc' }],
-      select: {
-        id: true,
-        xmlData: true,
-      },
-    });
-
-    if (batch.length === 0) break;
+    if (multiIds && scanOffset >= multiIds.length) break;
+    const batch: DeclPaymentScanRow[] = await readBatch({ id: true, xmlData: true }, cursorId, scanOffset, batchSize);
+    scanOffset += batchSize;
+    if (!batch.length) {
+      if (multiIds) continue;
+      break;
+    }
 
     for (const d of batch) {
       const mapped = readExportDetails(d.xmlData);
@@ -574,29 +592,19 @@ export async function GET(req: Request) {
       ws.addRow(headers).commit();
 
       let writeCursorId: string | null = null;
+      let writeOffset = 0;
 
       // eslint-disable-next-line no-constant-condition
       while (true) {
-        const batch: DeclWriteRow[] = await db.declaration.findMany({
-          where,
-          take: batchSize,
-          ...(writeCursorId
-            ? {
-                cursor: { id: writeCursorId },
-                skip: 1,
-              }
-            : {}),
-          orderBy: [{ date: 'desc' }, { id: 'desc' }],
-          select: {
-            id: true,
-            customsId: true,
-            mrn: true,
-            status: true,
-            xmlData: true,
-          },
-        });
-
-        if (batch.length === 0) break;
+        if (req.signal.aborted || (multiIds && writeOffset >= multiIds.length)) break;
+        const batch: DeclWriteRow[] = await readBatch(
+          { id: true, customsId: true, mrn: true, status: true, xmlData: true }, writeCursorId, writeOffset, batchSize,
+        );
+        writeOffset += batchSize;
+        if (!batch.length) {
+          if (multiIds) continue;
+          break;
+        }
 
         for (const d of batch) {
           const mapped: any = readExportDetails(d.xmlData);
