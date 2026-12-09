@@ -19,6 +19,7 @@ interface CompactViewProps {
     selectedIds: Set<string>;
     handleSelectOne: (id: string, checked: boolean) => void;
     onPreview: (doc: DeclarationWithRawData) => void;
+    onOpenDetails?: (id: string) => void;
     pilotLayout?: boolean;
     declarations: (DeclarationWithRawData | Declaration)[];
 }
@@ -37,6 +38,7 @@ export default function CompactView({
     selectedIds,
     handleSelectOne,
     onPreview,
+    onOpenDetails,
     pilotLayout = false,
     declarations,
 }: CompactViewProps) {
@@ -58,10 +60,10 @@ export default function CompactView({
         return (
             <div
                 key={doc.id}
-                className={`px-4 py-2 hover:bg-slate-50 transition-colors cursor-pointer flex items-center justify-between ${pilotLayout ? 'gap-2' : 'gap-4'}`}
+                className={`px-4 py-2 hover:bg-slate-50 transition-colors cursor-pointer flex items-center justify-between ${pilotLayout || onOpenDetails ? 'gap-2' : 'gap-4'}`}
                 onClick={() => onPreview(doc)}
             >
-                <div className={`flex items-center flex-1 min-w-0 ${pilotLayout ? 'flex-wrap gap-x-2 gap-y-1 md:flex-nowrap md:gap-3' : 'gap-3'}`}>
+                <div className={`flex items-center flex-1 min-w-0 ${pilotLayout || onOpenDetails ? 'flex-wrap gap-x-2 gap-y-1 md:flex-nowrap md:gap-3' : 'gap-3'}`}>
                     <div className="hidden md:block">
                         <input
                             type="checkbox"
@@ -74,7 +76,7 @@ export default function CompactView({
                             onClick={(e) => e.stopPropagation()}
                         />
                     </div>
-                    <span className={`text-brand-blue font-medium text-sm font-mono ${pilotLayout ? 'w-full break-all md:w-auto md:shrink-0' : 'flex-shrink-0'}`}>
+                    <span className={`text-brand-blue font-medium text-sm font-mono ${pilotLayout || onOpenDetails ? 'w-full break-all md:w-auto md:shrink-0' : 'flex-shrink-0'}`}>
                         {mdNumber}
                     </span>
                     <span className="text-xs text-slate-500 flex-shrink-0">{registeredDate}</span>
@@ -110,11 +112,13 @@ export default function CompactView({
                         size="sm"
                         onClick={(e) => {
                             e.stopPropagation();
-                            router.push(`/dashboard/archive/${doc.id}`);
+                            onOpenDetails?.(doc.id);
+                            router.push(`/dashboard/archive/${encodeURIComponent(doc.id)}`);
                         }}
-                        className={pilotLayout ? "hidden md:inline-flex gap-1 h-8 px-2" : "gap-1 h-8 px-2"}
+                        data-archive-detail={onOpenDetails ? doc.id : undefined}
+                        className={onOpenDetails ? "h-11 border border-slate-300 px-2" : pilotLayout ? "hidden md:inline-flex gap-1 h-8 px-2" : "gap-1 h-8 px-2"}
                     >
-                        <span className="hidden sm:inline">Деталі</span>
+                        <span className={onOpenDetails ? undefined : "hidden sm:inline"}>Деталі</span>
                     </Button>
                 </div>
             </div>

@@ -1,9 +1,12 @@
 import React, { useRef, useState, type ComponentProps } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor as waitForAssertion, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { sampleMrn, sampleXml } from '@/lib/declaration-pdf/fixture.testdata';
 import Archive from './page-client';
 import Details from './[id]/page-client';
+
+// Page requests are debounced; let React settle under the full CI worker load.
+const waitFor = <T,>(verify: () => T) => waitForAssertion(verify, { timeout: 4500 });
 
 const mocks = vi.hoisted(() => ({
     page: vi.fn(),
@@ -82,15 +85,17 @@ afterEach(() => {
     localStorage.clear();
 });
 
-it('restores the filtered mobile archive after a PDF download, while a new search still starts on page 1', async () => {
+it.each(['active', 'all', 'all-preview', 'changed'] as const)('handles mobile archive return after PDF (%s)', async mode => {
     history.replaceState({}, '', archivePath);
     vi.stubGlobal('matchMedia', vi.fn((media: string) => ({
         matches: true, media, addEventListener: vi.fn(), removeEventListener: vi.fn(),
     })));
     mocks.page.mockResolvedValue({ declarations: [record], total: 45, totalPages: 3 });
-    mocks.companies.mockResolvedValue({
-        success: true, companies: [{ id: 'fixture-company', edrpou: '00000000', name: 'Демо' }],
-    });
+    const active = { id: 'fixture-company', edrpou: '00000000', name: 'Демо' };
+    const other = { id: 'fixture-client', edrpou: '00000001', name: 'Клієнт' };
+    const companyIds = mode === 'active' ? [active.id] : [active.id, other.id];
+    mocks.companies.mockResolvedValue({ success: true, companies: mode === 'active' ? [active] : [active, other] });
+    if (mode !== 'active') localStorage.setItem('companyFilter', JSON.stringify({ mode: 'all', selectedCompanyIds: companyIds }));
 
     vi.stubGlobal('URL', class extends URL {
         static createObjectURL = vi.fn(() => 'blob:fixture-download');
@@ -106,6 +111,11 @@ it('restores the filtered mobile archive after a PDF download, while a new searc
     vi.stubGlobal('fetch', fetchPdf);
 
     render(<Flow />);
+    if (mode !== 'active') {
+        // Do not start interacting with filters while the async company selector
+        // is still applying the saved scope and its initial page reset.
+        await waitFor(() => expect(mocks.page.mock.lastCall?.[6]).toEqual(companyIds));
+    }
     const viewport = screen.getByRole('main');
     const scrollTo = vi.fn(({ top }: ScrollToOptions) => { viewport.scrollTop = top ?? 0; });
     Object.defineProperty(viewport, 'scrollTo', { value: scrollTo });
@@ -122,13 +132,20 @@ it('restores the filtered mobile archive after a PDF download, while a new searc
     fireEvent.click(filters.getByRole('button', { name: 'Готово' }));
 
     const listQuery = (page: number, value = query) => expect(mocks.page).toHaveBeenLastCalledWith(
-        page, 20, expect.objectContaining(value), null, 'asc', 'list61', ['fixture-company'],
+        page, 20, expect.objectContaining(value), null, 'asc', 'list61', companyIds,
     );
     await waitFor(() => listQuery(1));
     fireEvent.click(screen.getByRole('button', { name: 'Наступна сторінка' }));
     await waitFor(() => listQuery(2));
     viewport.scrollTop = 285;
-    fireEvent.click(screen.getAllByRole('link', { name: 'Деталі' }).at(-1)!);
+    const detail = screen.getAllByRole(mode === 'active' ? 'link' : 'button', { name: 'Деталі' }).at(-1)!;
+    expect(detail).toBeVisible();
+    if (mode === 'all-preview') {
+        fireEvent.click(screen.getAllByRole('button', { name: 'Перегляд декларації' }).at(-1)!);
+        fireEvent.click(screen.getByRole('button', { name: 'Відкрити повні деталі' }));
+    } else {
+        fireEvent.click(detail);
+    }
     expect(location.pathname).toBe(`${archivePath}/fixture`);
     expect(await screen.findByRole('heading', { name: 'Бланк МД' })).toBeVisible();
 
@@ -139,9 +156,20 @@ it('restores the filtered mobile archive after a PDF download, while a new searc
 
     viewport.scrollTop = 0;
     const beforeReturn = mocks.page.mock.calls.length;
+    if (mode === 'changed') mocks.companies.mockResolvedValue({ success: true, companies: [active] });
     fireEvent.click(screen.getByRole('button', { name: 'До архіву' }));
     expect(mocks.back).toHaveBeenCalledOnce();
-    expect(search()).toHaveValue(query.searchTerm);
+    if (mode === 'changed') {
+        await waitFor(() => expect(mocks.page).toHaveBeenLastCalledWith(
+            1, 20, expect.objectContaining({ searchTerm: '' }), null, 'asc', 'list61', [active.id],
+        ));
+        expect(search()).toHaveValue('');
+        expect(screen.getByText('Сторінка 1 із 3')).toBeVisible();
+        expect(scrollTo).not.toHaveBeenCalled();
+        expect(mocks.page.mock.calls.slice(beforeReturn).every(call => call[2]?.searchTerm !== query.searchTerm)).toBe(true);
+        return;
+    }
+    await waitFor(() => expect(search()).toHaveValue(query.searchTerm));
     await waitFor(() => expect(mocks.page.mock.calls.length).toBeGreaterThan(beforeReturn));
     await waitFor(() => {
         listQuery(2);

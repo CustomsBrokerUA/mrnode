@@ -27,10 +27,12 @@ interface CompanyFilterProps {
     onFilterChange: (companyIds: string[]) => void;
     activeCompanyId: string;
     enableMobileSheet?: boolean;
+    waitForCompanyList?: boolean;
 }
 
-export default function CompanyFilter({ onFilterChange, activeCompanyId, enableMobileSheet = false }: CompanyFilterProps) {
+export default function CompanyFilter({ onFilterChange, activeCompanyId, enableMobileSheet = false, waitForCompanyList = false }: CompanyFilterProps) {
     const [companies, setCompanies] = useState<Company[]>([]);
+    const [companiesLoaded, setCompaniesLoaded] = useState(false);
     const [selectedCompanyIds, setSelectedCompanyIds] = useState<string[]>([]);
     const [isOpen, setIsOpen] = useState(false);
     const [filterMode, setFilterMode] = useState<'active' | 'selected' | 'all'>('active');
@@ -68,6 +70,7 @@ export default function CompanyFilter({ onFilterChange, activeCompanyId, enableM
             } catch {
                 // Storage can be unavailable; the active company is the default.
             }
+            setCompaniesLoaded(true);
         }).catch(() => {});
         return () => { mounted = false; };
     }, []);
@@ -93,6 +96,7 @@ export default function CompanyFilter({ onFilterChange, activeCompanyId, enableM
     }, [isOpen, useSheet]);
 
     useEffect(() => {
+        if (waitForCompanyList && !companiesLoaded) return;
         const selected = filterMode === 'all' ? companies.map(company => company.id) :
             filterMode === 'selected' ? selectedCompanyIds : [];
         const allowed = new Set(companies.map(company => company.id));
@@ -102,7 +106,7 @@ export default function CompanyFilter({ onFilterChange, activeCompanyId, enableM
         if (lastEmitted.current === key) return;
         lastEmitted.current = key;
         notify.current(next);
-    }, [activeCompanyId, companies, filterMode, selectedCompanyIds]);
+    }, [activeCompanyId, companies, companiesLoaded, filterMode, selectedCompanyIds, waitForCompanyList]);
 
     const saveFilterToStorage = (ids: string[], mode: 'active' | 'selected' | 'all') => {
         try {

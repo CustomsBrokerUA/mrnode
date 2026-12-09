@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
     hasArchiveReturnOrigin,
-    isStoredCompanySelectionEligible,
+    archiveCompanySelectionKey,
     rememberArchiveReturn,
     takeArchiveReturn,
     type ArchiveReturnState,
 } from './archive-return-state';
 
-const scope = { userId: 'account-1', companyId: 'company-1' };
+const scope = { userId: 'account-1', companyId: 'company-1', selectionKey: archiveCompanySelectionKey('company-1', []) };
 const saved: ArchiveReturnState = {
     query: {
         search: '26UA-EXAMPLE-042',
@@ -52,45 +52,46 @@ describe('archive Details → Back state', () => {
         view.location.pathname = archive + '/record%2F1';
         history.state = { __NA: true, __PRIVATE_NEXTJS_INTERNALS_TREE: ['details'] };
         expect(hasArchiveReturnOrigin(view)).toBe(true);
-        expect(takeArchiveReturn(view, scope, true)).toBeNull();
+        expect(takeArchiveReturn(view, scope)).toBeNull();
         view.location.pathname = archive;
         history.state = snapshotEntry;
-        expect(takeArchiveReturn(view, scope, true)).toEqual(saved);
+        expect(takeArchiveReturn(view, scope)).toEqual(saved);
         expect(history.state).toEqual(nextState);
-        expect(takeArchiveReturn(view, scope, true)).toBeNull();
+        expect(takeArchiveReturn(view, scope)).toBeNull();
     });
 
     it('ordinary fresh archive visit does not restore; ordinary Details link to another record is not an archive return', () => {
         const { view } = tab();
         rememberArchiveReturn(view, scope, 'intended-record', saved);
         const fresh = tab();
-        expect(takeArchiveReturn(fresh.view, scope, true)).toBeNull();
+        expect(takeArchiveReturn(fresh.view, scope)).toBeNull();
         fresh.view.location.pathname = archive + '/other-record';
         expect(hasArchiveReturnOrigin(fresh.view)).toBe(false);
     });
 
     it.each([
-        { userId: 'account-2', companyId: scope.companyId },
-        { userId: scope.userId, companyId: 'company-2' },
+        { ...scope, userId: 'account-2' },
+        { ...scope, companyId: 'company-2' },
+        { ...scope, selectionKey: archiveCompanySelectionKey(scope.companyId, ['company-1','company-2']) },
         null,
     ])('never restores outside the original user and company, including disabled pilot (%j)', other => {
         const { view, nextState, history } = tab();
         rememberArchiveReturn(view, scope, 'record-1', saved);
-        expect(takeArchiveReturn(view, other, true)).toBeNull();
+        expect(takeArchiveReturn(view, other)).toBeNull();
         expect(history.state).toEqual(nextState);
-        expect(takeArchiveReturn(view, scope, true)).toBeNull();
+        expect(takeArchiveReturn(view, scope)).toBeNull();
     });
 
-    it('never applies pilot archive state to a multi-company filter', () => {
-        const { view } = tab();
-        rememberArchiveReturn(view, scope, 'record-1', saved);
-        expect(takeArchiveReturn(view, scope, false)).toBeNull();
-        expect(takeArchiveReturn(view, scope, true)).toBeNull();
-        expect(isStoredCompanySelectionEligible(null, scope.companyId)).toBe(true);
-        expect(isStoredCompanySelectionEligible('{"mode":"active"}', scope.companyId)).toBe(true);
-        expect(isStoredCompanySelectionEligible('{"mode":"selected","selectedCompanyIds":["company-1"]}', scope.companyId)).toBe(true);
-        expect(isStoredCompanySelectionEligible('{"mode":"all"}', scope.companyId)).toBe(false);
-        expect(isStoredCompanySelectionEligible('{"mode":"selected","selectedCompanyIds":["company-1","company-2"]}', scope.companyId)).toBe(false);
+    it('restores the same multi-company set regardless of order, but never a changed set', () => {
+        const { view, history } = tab();
+        const combined = { ...scope, selectionKey: archiveCompanySelectionKey(scope.companyId, ['company-1', 'company-2']) };
+        const reordered = { ...scope, selectionKey: archiveCompanySelectionKey(scope.companyId, ['company-2', 'company-1', 'company-2']) };
+        rememberArchiveReturn(view, combined, 'record-1', saved);
+        expect(JSON.stringify(history.state)).not.toContain('company-2');
+        expect(takeArchiveReturn(view, reordered)).toEqual(saved);
+        rememberArchiveReturn(view, combined, 'record-1', saved);
+        expect(takeArchiveReturn(view, scope)).toBeNull();
+        expect(takeArchiveReturn(view, combined)).toBeNull();
     });
 
     it('discards an old return ticket', () => {
@@ -98,6 +99,6 @@ describe('archive Details → Back state', () => {
         const clock = vi.spyOn(Date, 'now').mockReturnValue(0);
         rememberArchiveReturn(view, scope, 'record-1', saved);
         clock.mockReturnValue(3_600_001);
-        expect(takeArchiveReturn(view, scope, true)).toBeNull();
+        expect(takeArchiveReturn(view, scope)).toBeNull();
     });
 });
