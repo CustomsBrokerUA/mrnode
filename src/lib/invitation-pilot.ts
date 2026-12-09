@@ -33,3 +33,16 @@ export function usesRegistrationEmailVerification(email: string, fromSecureInvit
         isInvitationPilotRecipient(email, env, now) ||
         (fromSecureInvite && env.MRNODE_INVITE_EMAIL_VERIFICATION_ENABLED === '1');
 }
+
+type InvitationAuthRecord = { companyId: string; email: string; requiresEmailConfirmation: boolean; targetUserId?: string | null };
+
+export function invitationAuthMode(invitation: InvitationAuthRecord, env: PilotEnv = process.env, now = new Date()) {
+    const { companyId, email, requiresEmailConfirmation, targetUserId } = invitation;
+    if (requiresEmailConfirmation) {
+        return usesInvitationEmailVerification(companyId, email, env, now) ? 'code' : 'reissue';
+    }
+    if (matchesInvitationPilot(companyId, email, env, now)) return 'reissue';
+    // An ordinary invitation already bound to an account preserves its existing workflow.
+    // An unbound invitation is explicitly verified by the invited mailbox.
+    return targetUserId ? 'account' : 'code';
+}

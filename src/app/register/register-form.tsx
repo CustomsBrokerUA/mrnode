@@ -7,7 +7,7 @@ import { Button, Input, PasswordInput, Label } from "@/components/ui";
 import { ArrowLeft, Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 
-export default function RegisterForm({ invite, googleButton, googleStatus }: { invite?: string; googleButton?: React.ReactNode; googleStatus?: string | null }) {
+export default function RegisterForm({ invite, inviteUnavailable = false, googleButton, googleStatus }: { invite?: string; inviteUnavailable?: boolean; googleButton?: React.ReactNode; googleStatus?: string | null }) {
     const [error, setError] = useState<string | undefined>("");
     const [success, setSuccess] = useState<string | undefined>("");
     const [isPending, startTransition] = useTransition();
@@ -113,6 +113,7 @@ export default function RegisterForm({ invite, googleButton, googleStatus }: { i
                         </p>
                     </div>
 
+                    {inviteUnavailable && <p role="status" className="text-sm text-amber-800 dark:text-amber-300">Посилання на запрошення більше не діє. Попросіть власника надіслати нове. Ви все ще можете увійти або створити акаунт.</p>}
                     {invite && <p className="text-sm text-slate-600">Використайте пошту, на яку вас запросили. Після входу ви повернетеся до запрошення.</p>}
                     <form method="post" onSubmit={onSubmit} className="space-y-4">
                         {challengeId ? (

@@ -105,6 +105,57 @@ describe.skipIf(!configured)('email confirmation using the registration and invi
         expect(mailbox).toHaveLength(1);
     });
 
+    it('continues registration from a standard invitation and proves the email once', async () => {
+        vi.stubEnv('MRNODE_INVITE_EMAIL_VERIFICATION_ENABLED', '0');
+        vi.stubEnv('MRNODE_REGISTRATION_EMAIL_VERIFICATION_ENABLED', '0');
+        try {
+            const email = address('ordinary-invite');
+            const seed = await invitation(email);
+            const link = await db.companyInvitation.update({ where: { id: seed.id }, data: { requiresEmailConfirmation: false } });
+            expect((await inv.getInvitationByToken(link.token)).invitation).toMatchObject({ mode: 'guest', needsEmailCode: true });
+            const reader = await import('@/lib/invitation-pilot-auth');
+            expect(await reader.readCompanyAuthInvite(link.token)).toBe(link.token);
+            expect(await reader.readPilotAuthInvite(link.token)).toBeUndefined();
+            const start = await reg.beginRegistration(email, link.token, password);
+            expect(start.challengeId).toBeTruthy();
+            expect(await reg.confirmRegistration(start.challengeId!, take(email), password))
+                .toMatchObject({ success: true, invite: link.token });
+            const user = await db.user.findUniqueOrThrow({ where: { email } });
+            expect(await db.userCompany.count({ where: { userId: user.id } })).toBe(0);
+            mocks.auth.mockResolvedValue({ user: { id: user.id, email } });
+            expect(await inv.acceptInvitation(link.token, undefined, true)).toEqual({ success: true });
+            expect((await db.user.findUnique({ where: { email } }))?.activeCompanyId).toBe(companyId);
+            expect(mailbox).toHaveLength(1);
+        } finally {
+            vi.stubEnv('MRNODE_INVITE_EMAIL_VERIFICATION_ENABLED', '1');
+            vi.stubEnv('MRNODE_REGISTRATION_EMAIL_VERIFICATION_ENABLED', '1');
+        }
+    });
+
+    it('lets only the owner cancel a pending link and closes unused invitations on revocation', async () => {
+        const email = address('revocation');
+        const target = await db.user.create({ data: { email, passwordHash: 'unused' } });
+        await db.userCompany.upsert({ where: { userId_companyId: { userId: operator, companyId } },
+            create: { userId: operator, companyId, role: 'OWNER', isActive: true }, update: {} });
+        await db.userCompany.create({ data: { userId: target.id, companyId, role: 'VIEWER', isActive: true } });
+        const first = await invitation(email, target.id);
+        const second = await invitation(email);
+        mocks.auth.mockResolvedValue({ user: { id: target.id, email } });
+        expect((await inv.getInvitations(companyId)).error).toBeTruthy();
+        expect((await inv.cancelInvitation(companyId, first.id)).error).toBeTruthy();
+
+        mocks.auth.mockResolvedValue({ user: { id: operator, email: address('owner') } });
+        expect(await inv.cancelInvitation(companyId, first.id)).toEqual({ success: true });
+        expect((await inv.getInvitations(companyId)).invitations).toEqual(expect.arrayContaining([
+            expect.objectContaining({ id: first.id, status: 'CANCELLED' }),
+            expect.objectContaining({ id: second.id, status: 'PENDING' }),
+        ]));
+        expect(await inv.removeCompanyMember(companyId, target.id)).toEqual({ success: true });
+        expect((await db.companyInvitation.findUniqueOrThrow({ where: { id: second.id } })).status).toBe('CANCELLED');
+        expect(await db.userCompany.findUnique({ where: { userId_companyId: { userId: target.id, companyId } } })).toBeNull();
+        expect(mailbox).toHaveLength(0);
+    });
+
     it('uses a new six-digit code for an existing signed-in user and rejects other accounts', async () => {
         const email = address('existing');
         const user = await db.user.create({ data: { email, passwordHash: 'unused' } });
