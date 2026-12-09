@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import CompanyFilter from './company-filter';
 
@@ -45,6 +45,7 @@ it('does not emit an unavailable company from saved selections', async () => {
     const change = vi.fn();
     render(<CompanyFilter activeCompanyId="a" onFilterChange={change} enableMobileSheet />);
     await screen.findByRole('button', { name: /Вибрано: 1/ });
+    // The label can render before the effect reports the restored selection.
+    await waitFor(() => expect(change).toHaveBeenLastCalledWith(['b']));
     expect(change.mock.calls.flat(2)).not.toContain('stale-id');
-    expect(change).toHaveBeenLastCalledWith(['b']);
 });
