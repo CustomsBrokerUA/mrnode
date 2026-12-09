@@ -1,7 +1,9 @@
 'use server';
 
 import { signOut } from "@/auth";
+import { redirect } from "next/navigation";
 
 export async function logout() {
-    await signOut({ redirectTo: "/" });
+    await signOut({ redirectTo: "/", redirect: false });
+    redirect("/");
 }

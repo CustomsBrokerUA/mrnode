@@ -2,8 +2,10 @@
 
 import { signIn } from '@/auth';
 import { AuthError } from 'next-auth';
+import { redirect } from 'next/navigation';
 import { z } from 'zod';
 import { LoginSchema } from '@/schemas';
+import { isExpectedAuthReturn } from '@/lib/auth-return-path';
 import { db } from '@/lib/db';
 
 export const login = async (values: z.infer<typeof LoginSchema>) => {
@@ -15,6 +17,7 @@ export const login = async (values: z.infer<typeof LoginSchema>) => {
 
     const { email, password } = validatedFields.data;
 
+    let redirectPath: "/dashboard" | "/onboarding";
     try {
         // Check if user has a company before redirecting
         const user = await db.user.findUnique({
@@ -30,13 +33,15 @@ export const login = async (values: z.infer<typeof LoginSchema>) => {
         });
 
         const hasCompany = user?.companyId || user?.activeCompanyId || (user?.companies && user.companies.length > 0);
-        const redirectPath = hasCompany ? "/dashboard" : "/onboarding";
+        redirectPath = hasCompany ? "/dashboard" : "/onboarding";
 
-        await signIn("credentials", {
+        const destination = await signIn("credentials", {
             email,
             password,
             redirectTo: redirectPath,
+            redirect: false,
         });
+        if (!isExpectedAuthReturn(destination, redirectPath)) return { error: "Something went wrong!" };
     } catch (error) {
         if (error instanceof AuthError) {
             switch (error.type) {
@@ -48,19 +53,26 @@ export const login = async (values: z.infer<typeof LoginSchema>) => {
         }
         throw error;
     }
+
+    // Auth.js still sets the session cookie, but its absolute redirect uses AUTH_URL.
+    // Navigate within the origin where the browser submitted this form.
+    redirect(redirectPath);
 };
 
 export const loginAsDemo = async () => {
     try {
-        await signIn("credentials", {
+        const destination = await signIn("credentials", {
             email: "test@gmail.com",
             password: "123456",
             redirectTo: "/dashboard",
+            redirect: false,
         });
+        if (!isExpectedAuthReturn(destination, "/dashboard")) return { error: "Демо-доступ тимчасово недоступний." };
     } catch (error) {
         if (error instanceof AuthError) {
             return { error: "Демо-доступ тимчасово недоступний." };
         }
         throw error;
     }
+    redirect("/dashboard");
 };
