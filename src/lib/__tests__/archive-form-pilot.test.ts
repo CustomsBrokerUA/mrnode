@@ -18,7 +18,7 @@ describe('pilot first sheet', () => {
         const result = extractArchiveFormBoxes(JSON.stringify({ data61_1: xml, data60_1: { privateOnly: true } }));
         expect(result).toMatchObject({
             A: ['26UA-FAKE'], '2': ['Фіктивний відправник', '00001234'], '22': ['EUR · 0.00'],
-            '31': ['1. Перша позиція'], '33': ['0101100000'], '47': ['020 · Сума: 0.00 · СП: 01'],
+            '31': ['Перша позиція'], '33': ['0101100000'], '47': ['020 · Сума: 0.00 · СП: 01'],
             B: ['028 · 750.00'],
         });
         expect(result?.['35']).toBeUndefined();
