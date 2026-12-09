@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import DeclarationDetailsClient from './page-client';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ back: vi.fn() }), usePathname: () => '/dashboard/archive/declaration-demo' }));
@@ -41,6 +41,24 @@ describe('details pilot entry point', () => {
         expect(screen.getByRole('button', { name: 'JSON (DEBUG)' })).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'XML' })).toBeInTheDocument();
         expect(screen.getByText('Коментарі тесту')).toBeInTheDocument();
+    });
+    it('shows distinct Customs registration and completion from pr_date, not server reception', async () => {
+        const proc = (n: number, label: string, local: string, server = local) =>
+            `<ccd_proc><pr_code>${n}</pr_code><proc_name>${label}</proc_name><pr_date>${local}</pr_date><pr_srv_date>${server}</pr_srv_date></ccd_proc>`;
+        const xmlData = fixture.xmlData.replace('</ccd>', [
+            '<ccd_registered>20261209T102557</ccd_registered>',
+            proc(12, 'Реєстрація митної декларації', '20261209T100206'),
+            proc(4, 'Перевірка правильності нарахування митних платежів', '20261209T102136'),
+            proc(5, 'Завершення митного оформлення', '20261209T102557', '20261209T102558'),
+            '</ccd>',
+        ].join(''));
+        await act(async () => {render(<DeclarationDetailsClient formPilot pdfPilot declaration={{ ...fixture, xmlData }} />);});
+        const times = within(screen.getByLabelText('Час подій митниці за Києвом'));
+        expect(times.getByText('Зареєстровано')).toBeInTheDocument();
+        expect(times.getByText('Оформлено')).toBeInTheDocument();
+        expect(times.getByText('09.12.2026 10:02:06')).toBeInTheDocument();
+        expect(times.getByText('09.12.2026 10:25:57')).toBeInTheDocument();
+        expect(times.queryByText(/10:25:58|12:25:57|10:21:36/)).not.toBeInTheDocument();
     });
     it('shows the full projected graph 50 when the export driver overflows the paper cell', async () => {
         const driver = 'Тестовий Водій Паспорт UA № TEST000';

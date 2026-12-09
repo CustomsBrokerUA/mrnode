@@ -1,5 +1,6 @@
 'use client';
 
+import { declarationEventTimes } from '@/lib/customs-event-times';
 import * as React from "react";
 import { customsInspectionPlace } from "@/lib/customs-inspection-place";
 import { regionalCustomsOfficeName } from "@/lib/customs-regional-offices";
@@ -209,6 +210,7 @@ export default function DeclarationDetailsClient({ declaration, formPilot = fals
     }
 
     const { header, goods, taxes, generalPayments, protocol, documents, banks, clients, paymentDocs, invoiceCosts, dccCosts, licenses, backContent, obligations, transports } = mappedData;
+    const customsTimes = formPilot ? declarationEventTimes(protocol) : null;
     const formBoxes = formPilot ? projectForm?.(goods.length ? currentGoodIndex : undefined) : null;
     const currentFormGood = goods[currentGoodIndex];
     const printedGood = currentFormGood && printForm?.goods.find(g => Number(g.number) === currentFormGood.index);
@@ -342,6 +344,12 @@ export default function DeclarationDetailsClient({ declaration, formPilot = fals
                     </div>
                 </div>
                 {pdfPilot && <DownloadDeclarationPdf id={declaration.id} prominent={printWorkspace} />}
+                {customsTimes && (customsTimes.registered || customsTimes.cleared) && (
+                    <dl aria-label="Час подій митниці за Києвом" className="basis-full flex flex-wrap gap-x-5 gap-y-2 text-xs text-slate-700 dark:text-slate-300">
+                        {customsTimes.registered && <div><dt className="font-semibold">Зареєстровано</dt><dd>{customsTimes.registered}</dd></div>}
+                        {customsTimes.cleared && <div><dt className="font-semibold">Оформлено</dt><dd>{customsTimes.cleared}</dd></div>}
+                    </dl>
+                )}
                 <div className={cn("flex gap-2 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg", (formPilot || pdfPilot) && "min-w-0 flex-wrap", printWorkspace && "basis-full")}>
                     {formPilot && <TabControl active={activeTab === 'form'} onClick={() => setActiveTab('form')} label="Бланк МД" />}
                     <TabControl active={activeTab === 'structured'} onClick={() => setActiveTab('structured')} label="ТАБЛИЦЯ ГРАФ" />
