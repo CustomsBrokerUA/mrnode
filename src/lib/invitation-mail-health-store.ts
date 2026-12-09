@@ -1,6 +1,7 @@
 import 'server-only';
 import { db } from '@/lib/db';
 import { Prisma } from '@prisma/client';
+import { AUTO_MAIL_HEALTH_KEY, observerStatus, type ObserverResult } from "./invite-mail-observer";
 import { decideInviteMailHealth } from '../../scripts/lib/invite-mail-health.mjs';
 
 export const MAIL_HEALTH_KEY = 'invite-mail';
@@ -74,5 +75,37 @@ export async function recordProbeMailbox(subject: string, mailbox: MailboxOutcom
             },
         });
         return { result: 'recorded' as const, notify: outcome.notify };
+    });
+}
+
+export function readAutomaticMailHealth() {
+    return db.inviteMailHealth.findUnique({ where: { id: AUTO_MAIL_HEALTH_KEY } });
+}
+
+export async function recordAutomaticMailHealth(input: ObserverResult, now = new Date()) {
+    return transaction(async tx => {
+        const id = AUTO_MAIL_HEALTH_KEY;
+        const row = await tx.inviteMailHealth.findUnique({ where: { id } });
+        if (row?.probeStartedAt && row.probeStartedAt > input.started) return { saved: false, cleanup: false };
+        const status = observerStatus(input.mailbox);
+        if (row?.probeStartedAt?.getTime() === input.started.getTime() && row.status === 'delivered') {
+            return { saved: true, cleanup: status === 'delivered' &&
+                !!input.received && row.lastDeliveredAt?.getTime() === input.received.getTime() };
+        }
+        if (row && row.observedAt > now) return { saved: false, cleanup: false };
+        // Do not let an unavailable retry erase evidence of a mail problem for this slot.
+        if (row?.probeStartedAt?.getTime() === input.started.getTime() &&
+            ['spam', 'not-delivered'].includes(row.status) && status === 'check-unavailable') {
+            return { saved: false, cleanup: false };
+        }
+        const data = {
+            probeStartedAt: input.started,
+            observedAt: now,
+            status,
+            incident: status === 'delivered' ? null : status,
+            lastDeliveredAt: status === 'delivered' ? input.received : row?.lastDeliveredAt ?? null,
+        };
+        await tx.inviteMailHealth.upsert({ where: { id }, create: { id, ...data }, update: data });
+        return { saved: true, cleanup: status === 'delivered' };
     });
 }

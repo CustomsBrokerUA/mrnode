@@ -1,12 +1,11 @@
 import 'server-only';
 import { runInvitationMailProbe } from './invitation-email';
+import { automaticMailProbeCadence } from './invite-mail-observer';
 
 const TICK_MS = 60_000;
 type Cadence = 1 | 2;
 
-export function automaticMailProbeCadence(value: string | undefined): Cadence | null {
-    return value === '1' ? 1 : value === '2' ? 2 : null;
-}
+export { automaticMailProbeCadence } from './invite-mail-observer';
 
 export function automaticMailProbeSlot(now: Date, cadence: Cadence): string | null {
     const hour = now.getUTCHours();
