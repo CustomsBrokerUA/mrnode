@@ -21,7 +21,7 @@ const geometry = new Map<string, readonly number[]>([...fields, ...Object.entrie
 
 export function PrintFace({ data, good, metric, selected, select, rateLoading }: {
   data: DeclarationPrintData; good: PrintedGood; metric: string | null; selected: string | null;
-  select: (graph: string, target: SVGElement) => void; rateLoading: boolean;
+  select: (graph: string, target: SVGElement, pointerClick?: boolean) => void; rateLoading: boolean;
 }) {
   const measure = useFontMeasurement();
   const printed = useMemo(() => composeScreenFace(data, good, measure), [data, good, measure]);
@@ -43,7 +43,7 @@ export function PrintFace({ data, good, metric, selected, select, rateLoading }:
       if (!bounds) return null;
       const [x,y,w,h]=bounds;
       return <g className={styles.field} key={key} tabIndex={0} role="button" aria-pressed={selected===key}
-          aria-label={`Графа ${key}: ${label}`} onClick={e=>select(key,e.currentTarget)}
+          aria-label={`Графа ${key}: ${label}`} onClick={e=>select(key,e.currentTarget,e.detail>0)}
           onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select(key,e.currentTarget);}}}>
         <title>{`Графа ${key} · ${label}`}</title>
         <rect className={styles.fieldBorder} x={x} y={y} width={w} height={h} />

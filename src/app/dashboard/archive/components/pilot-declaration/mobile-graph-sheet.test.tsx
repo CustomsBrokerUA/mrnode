@@ -75,6 +75,31 @@ describe('pilot mobile graph sheet', () => {
         expect(paper.isConnected).toBe(true);
     });
 
+    it('preserves the mobile print position from before native SVG pointer focus', async () => {
+        const data = projectDeclarationPdf(JSON.stringify({ data61_1: sampleXml }), null)!;
+        render(<main style={{ overflow: 'auto' }}><DeclarationPaper boxes={boxes} controls={control}
+            mobileGraphSheet printFace={{ data, good: data.goods[1] }} /></main>);
+        const main = screen.getByRole('main');
+        const graph = screen.getByRole('button', { name: /Графа 31:/ });
+        const rect = graph.querySelector('rect')!;
+        main.scrollTop = 30;
+        main.scrollLeft = 8;
+        fireEvent(rect, new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+        expect(fireEvent.mouseDown(rect, { button: 0 })).toBe(false);
+        // Browser default focus can scroll the SVG into view before React gets click.
+        main.scrollTop = 337;
+        main.scrollLeft = 0;
+        fireEvent.click(rect, { detail: 1 });
+        const sheet = screen.getByRole('dialog', { name: /Графа 31/ });
+        expect(main.scrollTop).toBe(30);
+        expect(main.scrollLeft).toBe(8);
+        expect(within(sheet).getByRole('button', { name: 'Закрити панель' })).toHaveFocus();
+        fireEvent.click(within(sheet).getByRole('button', { name: 'До бланка' }));
+        await waitFor(() => expect(graph).toHaveFocus());
+        expect(main.scrollTop).toBe(30);
+        expect(main.scrollLeft).toBe(8);
+    });
+
     it('does not alter desktop selection behavior', () => {
         render(<main><DeclarationPaper boxes={boxes} controls={control} /></main>);
         fireEvent.click(screen.getByRole('button', { name: /Графа 47:/ }));

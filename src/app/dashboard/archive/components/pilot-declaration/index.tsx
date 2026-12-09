@@ -70,6 +70,26 @@ const usdFormat = new Intl.NumberFormat('uk-UA', { minimumFractionDigits: 4, max
 const goodsGraph = new Set(['31', '32', '33', '34', '35', '36', '37', '38', '39', '40', '41', '42', '43', '44', '45', '46', '47']);
 type PaperPosition = { target: HTMLElement | SVGElement; main: HTMLElement | null; top: number; left: number; x: number; y: number };
 
+function capturePaperPosition(target: HTMLElement | SVGElement): PaperPosition {
+    const main = target.closest('main');
+    return { target, main, top: main?.scrollTop ?? 0, left: main?.scrollLeft ?? 0,
+        x: window.scrollX, y: window.scrollY };
+}
+
+function restorePaperScroll(position: PaperPosition) {
+    const { main, top, left, x, y } = position;
+    if (main?.isConnected) {
+        if (main.scrollTop !== top) main.scrollTop = top;
+        if (main.scrollLeft !== left) main.scrollLeft = left;
+    }
+    if (window.scrollX !== x || window.scrollY !== y) window.scrollTo(x, y);
+}
+
+function findSvgGraph(target: EventTarget) {
+    const graph = target instanceof Element ? target.closest('[role="button"]') : null;
+    return graph instanceof SVGElement ? graph : null;
+}
+
 type PrintSelection = { data: DeclarationPrintData; good: PrintedGood };
 
 function detailedRows({ data, good }: PrintSelection, key: string): string[] {
@@ -95,6 +115,7 @@ export function DeclarationPaper({ boxes, controls, mobileGraphSheet = false, pr
     const [selected, setSelected] = useState<string | null>(null);
     const [graphOpen, setGraphOpen] = useState(false);
     const paperPosition = useRef<PaperPosition | null>(null);
+    const pointerPaperPosition = useRef<PaperPosition | null>(null);
     const closeFrame = useRef<number | null>(null);
     const selectedField = FORM_FIELDS.find(([key]) => key === selected);
     const projectedRows = selected && printFace ? detailedRows(printFace, selected) : [];
@@ -126,14 +147,17 @@ export function DeclarationPaper({ boxes, controls, mobileGraphSheet = false, pr
         if (closeFrame.current !== null) cancelAnimationFrame(closeFrame.current);
     }, []);
 
-    function select(key: string, trigger: HTMLElement | SVGElement) {
+    useEffect(() => {
+        if (graphOpen && paperPosition.current) restorePaperScroll(paperPosition.current);
+    }, [graphOpen]);
+
+    function select(key: string, trigger: HTMLElement | SVGElement, pointerClick = false) {
         selectionOrigin.current = trigger;
         if (graphPanel) {
-            const main = trigger.closest('main');
-            paperPosition.current = {
-                target: trigger, main, top: main?.scrollTop ?? 0, left: main?.scrollLeft ?? 0,
-                x: window.scrollX, y: window.scrollY,
-            };
+            const initial = pointerPaperPosition.current;
+            pointerPaperPosition.current = null;
+            paperPosition.current = pointerClick && initial?.target === trigger
+                ? initial : capturePaperPosition(trigger);
             setSelected(key);
             setGraphOpen(true);
         } else if (selected === key) dialogHeading.current?.focus();
@@ -151,11 +175,7 @@ export function DeclarationPaper({ boxes, controls, mobileGraphSheet = false, pr
             closeFrame.current = null;
             if (before?.target.isConnected) {
                 before.target.focus({ preventScroll: true });
-                if (before.main?.isConnected) {
-                    before.main.scrollTop = before.top;
-                    before.main.scrollLeft = before.left;
-                }
-                if (window.scrollX !== before.x || window.scrollY !== before.y) window.scrollTo(before.x, before.y);
+                restorePaperScroll(before);
             }
             afterClose?.();
         });
@@ -172,7 +192,17 @@ export function DeclarationPaper({ boxes, controls, mobileGraphSheet = false, pr
     }
 
     return (
-        <section className={["space-y-4",mobileGraphSheet && styles.graphMobile,printFace && styles.printWorkspace].filter(Boolean).join(' ')} aria-label="Графи першої сторінки">
+        <section className={["space-y-4",mobileGraphSheet && styles.graphMobile,printFace && styles.printWorkspace].filter(Boolean).join(' ')} aria-label="Графи першої сторінки"
+            onPointerDownCapture={event => {
+                const graph = mobileGraphSheet && event.button === 0 ? findSvgGraph(event.target) : null;
+                pointerPaperPosition.current = graph ? capturePaperPosition(graph) : null;
+            }}
+            onPointerCancelCapture={() => { pointerPaperPosition.current = null; }}
+            onMouseDownCapture={event => {
+                // A touch-generated mousedown can focus the SVG group and scroll the
+                // entire paper before click. The sheet takes focus on open instead.
+                if (mobileGraphSheet && event.button === 0 && findSvgGraph(event.target)) event.preventDefault();
+            }}>
             <div>
                 <h3 className={printFace ? "sr-only" : "text-lg font-semibold"}>Перша сторінка митної декларації</h3>
                 <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Виберіть графу на бланку або у списку, щоб прочитати її значення.</p>
@@ -258,7 +288,7 @@ export function DeclarationPaper({ boxes, controls, mobileGraphSheet = false, pr
                     const rows = boxRows(boxes, key).flatMap((row) => row.split(/\r?\n/)).slice(0, Math.max(1, Math.floor((height - (key === '47' ? 32 : 19)) / 16)));
                     return (
                         <g key={key} className={styles.field} tabIndex={0} role="button" aria-pressed={selected === key}
-                            aria-label={`Графа ${key}: ${label}`} onClick={(event) => select(key, event.currentTarget)}
+                            aria-label={`Графа ${key}: ${label}`} onClick={(event) => select(key, event.currentTarget, event.detail > 0)}
                             onKeyDown={(event) => openByKeyboard(event, key)}>
                             <title>{`Графа ${key} · ${label}`}</title>
                             <rect className={styles.fieldBorder} x={x} y={y} width={width} height={height} />
