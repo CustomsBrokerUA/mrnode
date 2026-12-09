@@ -1,6 +1,11 @@
 import { getUserProfile } from "@/actions/user";
 import DashboardLayoutClient from "./layout-client";
+import { getArchiveFormPilotContext } from "@/lib/archive-form-pilot-access";
 import { SyncStatusProvider } from "@/contexts/sync-status-context";
+
+import { AdminInviteMailBanner } from "@/components/admin-invite-mail-banner";
+import { INVITE_MAIL_ADMIN_EMAIL, isInviteMailMonitorOperator } from "@/lib/invitation-mail-monitor-access";
+import { getInviteMailBanner } from "./admin/mail-check/actions";
 
 let lastExchangeRatesSyncDayKey: string | null = null;
 
@@ -9,7 +14,13 @@ export default async function DashboardLayout({
 }: {
     children: React.ReactNode;
 }) {
-    const userProfile = await getUserProfile();
+    const [userProfile, mobilePilot] = await Promise.all([
+        getUserProfile(),
+        getArchiveFormPilotContext(),
+    ]);
+    const mobilePilotCompanyId = mobilePilot?.companyId === userProfile?.activeCompanyId
+        ? mobilePilot?.companyId
+        : undefined;
 
     if (userProfile) {
         const now = new Date();
@@ -27,9 +38,15 @@ export default async function DashboardLayout({
         }
     }
 
+    const mailAdmin = userProfile?.email?.toLowerCase() === INVITE_MAIL_ADMIN_EMAIL &&
+        await isInviteMailMonitorOperator();
+
     return (
         <SyncStatusProvider>
-            <DashboardLayoutClient userProfile={userProfile}>{children}</DashboardLayoutClient>
+            <DashboardLayoutClient userProfile={userProfile} mobilePilotCompanyId={mobilePilotCompanyId}>
+                {mailAdmin && <AdminInviteMailBanner initial={await getInviteMailBanner()} />}
+                {children}
+            </DashboardLayoutClient>
         </SyncStatusProvider>
     );
 }

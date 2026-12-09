@@ -1,16 +1,20 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useId } from 'react';
 import { X, Calendar, TrendingUp, Loader2 } from 'lucide-react';
 import { Button, Input } from '@/components/ui';
+import { lockDialogBackground } from '@/lib/dialog-scroll-lock';
 import { getExchangeRatesForDate, ExchangeRateData } from '@/actions/exchange-rates';
 
 interface ExchangeRatesModalProps {
     isOpen: boolean;
+    mobilePilot?: boolean;
     onClose: () => void;
 }
 
-export default function ExchangeRatesModal({ isOpen, onClose }: ExchangeRatesModalProps) {
+export default function ExchangeRatesModal({ isOpen, onClose, mobilePilot = false }: ExchangeRatesModalProps) {
+    const id = useId();
+    useEffect(() => { if (isOpen && mobilePilot) return lockDialogBackground(); }, [isOpen, mobilePilot]);
     const [selectedDate, setSelectedDate] = useState<string>(() => {
         const today = new Date();
         return today.toISOString().split('T')[0];
@@ -59,43 +63,48 @@ export default function ExchangeRatesModal({ isOpen, onClose }: ExchangeRatesMod
             onClick={onClose}
         >
             <div 
-                className="bg-white rounded-lg shadow-xl max-w-4xl w-full m-4 max-h-[90vh] flex flex-col animate-in zoom-in-95 duration-200"
+                role="dialog" aria-modal="true" aria-labelledby={`${id}-title`}
+                className={`bg-white rounded-lg shadow-xl max-w-4xl w-full m-4 max-h-[90dvh] flex min-w-0 flex-col animate-in zoom-in-95 duration-200 ${mobilePilot ? 'max-w-[calc(100%-2rem)]' : ''}` }
                 onClick={(e) => e.stopPropagation()}
             >
                 {/* Header */}
-                <div className="flex items-center justify-between p-6 border-b border-slate-200">
+                <div className={`flex shrink-0 items-center justify-between border-b border-slate-200 ${mobilePilot ? "p-3" : "p-6"}`}>
                     <div className="flex items-center gap-3">
                         <TrendingUp className="w-6 h-6 text-brand-blue" />
-                        <h2 className="text-xl font-bold text-slate-900">Курси валют</h2>
+                        <h2 id={`${id}-title`} className="text-xl font-bold text-slate-900">Курси валют</h2>
                     </div>
                     <button
+                        type="button"
+                        aria-label="Закрити курси валют"
                         onClick={onClose}
-                        className="p-2 text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
+                        className="min-h-11 min-w-11 p-2 text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
                     >
                         <X className="w-5 h-5" />
                     </button>
                 </div>
 
                 {/* Content */}
-                <div className="flex-1 overflow-auto p-6">
+                <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain ${mobilePilot ? "p-3" : "p-6"}`}>
                     {/* Date Selector */}
-                    <div className="mb-6 flex items-center gap-4">
+                    <div className={`mb-6 flex gap-3 ${mobilePilot ? "min-w-0 flex-col items-stretch" : "items-center"}`}>
                         <div className="flex items-center gap-2">
                             <Calendar className="w-5 h-5 text-slate-500" />
-                            <label className="text-sm font-medium text-slate-700">
+                            <label htmlFor={`${id}-date`} className="text-sm font-medium text-slate-700">
                                 Дата:
                             </label>
                         </div>
                         <Input
+                            id={`${id}-date`}
                             type="date"
                             value={selectedDate}
                             onChange={handleDateChange}
-                            className="w-48"
+                            className={mobilePilot ? "w-full min-w-0 min-h-11 text-base" : "w-48"}
                             max={new Date().toISOString().split('T')[0]}
                         />
                         <Button
                             onClick={loadExchangeRates}
                             disabled={loading}
+                            className={mobilePilot ? "min-h-11 w-full" : undefined}
                             size="sm"
                             variant="outline"
                         >
@@ -126,6 +135,18 @@ export default function ExchangeRatesModal({ isOpen, onClose }: ExchangeRatesMod
                         <div className="text-center py-12 text-slate-500">
                             Курси валют на вибрану дату не знайдено
                         </div>
+                    ) : mobilePilot ? (
+                        <ul aria-label="Курси валют у гривнях" className="divide-y divide-slate-200">
+                            {rates.map((rate, index) => (
+                                <li key={`${rate.currencyCode}-${index}`} className="flex min-w-0 items-start justify-between gap-2 py-2">
+                                    <div className="min-w-0 text-sm [overflow-wrap:anywhere]">
+                                        <strong>{rate.currencyCode}</strong>
+                                        <p className="text-slate-600">{rate.currencyName}</p>
+                                    </div>
+                                    <span className="shrink-0 text-right font-mono text-sm">{rate.rate.toFixed(4)} грн</span>
+                                </li>
+                            ))}
+                        </ul>
                     ) : (
                         <div className="overflow-x-auto">
                             <table className="w-full border-collapse">
@@ -166,7 +187,7 @@ export default function ExchangeRatesModal({ isOpen, onClose }: ExchangeRatesMod
                 </div>
 
                 {/* Footer */}
-                <div className="p-6 border-t border-slate-200 flex items-center justify-end">
+                <div className={`flex shrink-0 items-center justify-end border-t border-slate-200 ${mobilePilot ? "p-3" : "p-6"}`}>
                     <Button onClick={onClose} variant="outline">
                         Закрити
                     </Button>

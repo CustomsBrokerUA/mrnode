@@ -1,0 +1,300 @@
+// @vitest-environment node
+import { createHash } from 'node:crypto';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+let db: typeof import('../db').db;
+let worker: typeof import('../background-sync-worker');
+
+const gateway = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn() }));
+vi.mock('server-only', () => ({}));
+vi.mock('../background-sync-customs', () => ({
+    loadBackgroundSyncList: gateway.list,
+    loadBackgroundSyncDetail: gateway.detail,
+}));
+
+// Run only against an explicitly provisioned, throwaway local PostgreSQL instance.
+const url = new URL(process.env.DATABASE_URL ?? 'postgresql://localhost:1/disabled');
+const enabled = process.env.MRNODE_BACKGROUND_SYNC_TEST_DB === '1'
+    && (url.hostname === '127.0.0.1' || url.hostname === 'localhost') && url.pathname === '/mrnode_bg_test';
+const companyId = 'mrnode-background-synthetic-company';
+const otherCompanyId = 'mrnode-background-other-synthetic-company';
+const fakeToken = 'test-only-encrypted-token-placeholder';
+const allowedCode = '0123456789';
+const zeroCounts = { received: 0, added: 0, updated: 0, skippedDeleted: 0 };
+
+async function storeGuids(guids: string[]) {
+    await db.declaration.createMany({ data: guids.map((guid) => ({
+        companyId, customsId: guid, mrn: guid + '-MRN', date: new Date('2026-12-06T11:00:00Z'),
+    })) });
+}
+
+describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
+    beforeAll(async () => {
+        ({ db } = await import('../db'));
+        worker = await import('../background-sync-worker');
+    });
+    beforeEach(async () => {
+        vi.useRealTimers();
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_ENABLED', '1');
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_IDS', companyId);
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_CODES', undefined);
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_PILOT_UNTIL', undefined);
+        vi.resetAllMocks();
+        await db.backgroundSyncGate.deleteMany({ where: { id: 'customs' } });
+        await db.declaration.deleteMany({ where: { companyId } });
+        await db.backgroundSyncActivity.deleteMany({ where: { companyId: { in: [companyId, otherCompanyId] } } });
+        await db.company.deleteMany({ where: { id: { in: [companyId, otherCompanyId] } } });
+        await db.company.create({ data: { id: companyId, name: 'Synthetic', edrpou: allowedCode, customsToken: fakeToken } });
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date('2026-12-06T12:00:00Z'));
+    });
+
+    afterEach(() => vi.unstubAllEnvs());
+
+    afterAll(async () => {
+        vi.useRealTimers();
+        await db.$disconnect();
+    });
+
+    it('does not create state or select durable jobs when the allowlist is absent or empty', async () => {
+        await worker.recordBackgroundSyncPresence(companyId, fakeToken);
+        const before = await db.backgroundSyncState.findUnique({ where: { companyId } });
+        expect(before?.nextRunAt).not.toBeNull();
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_IDS', ' , ');
+        await worker.recordBackgroundSyncPresence(companyId, 'another-test-only-token');
+        await worker.runBackgroundSyncTick();
+        expect(await worker.getBackgroundSyncStatus(companyId)).toEqual({ enabled: false });
+        expect(gateway.list).not.toHaveBeenCalled();
+        expect(gateway.detail).not.toHaveBeenCalled();
+        expect(await db.backgroundSyncGate.count()).toBe(0);
+        expect(await db.backgroundSyncState.findUnique({ where: { companyId } })).toEqual(before);
+    });
+
+    it.each(['id', 'code'])('selects the exact pilot company by %s even if a non-pilot durable job is due earlier', async (mode) => {
+        if (mode === 'code') {
+            vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_IDS', undefined);
+            vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_CODES', `* , ${allowedCode}`);
+        }
+        const older = new Date(Date.now() - 60_000);
+        await db.company.create({ data: { id: otherCompanyId, name: 'Other Synthetic', edrpou: '99999998', customsToken: fakeToken } });
+        await worker.recordBackgroundSyncPresence(otherCompanyId, fakeToken);
+        expect(await db.backgroundSyncState.findUnique({ where: { companyId: otherCompanyId } })).toBeNull();
+        await db.backgroundSyncState.create({ data: {
+            companyId: otherCompanyId,
+            lastSeenAt: older,
+            nextRunAt: older,
+            credentialVersion: createHash('sha256').update(fakeToken).digest('hex'),
+        } });
+        const otherBefore = await db.backgroundSyncState.findUnique({ where: { companyId: otherCompanyId } });
+        gateway.list.mockResolvedValue({ ok: true, guids: [], counts: zeroCounts });
+        await worker.recordBackgroundSyncPresence(companyId, fakeToken);
+        await worker.runBackgroundSyncTick();
+        expect(gateway.list).toHaveBeenCalledExactlyOnceWith(companyId, '2026-11-30', '2026-12-06');
+        expect(await db.backgroundSyncState.findUnique({ where: { companyId: otherCompanyId } })).toEqual(otherBefore);
+        expect(await worker.getBackgroundSyncStatus(otherCompanyId)).toEqual({ enabled: false });
+        expect(await db.backgroundSyncDay.count({ where: { companyId: otherCompanyId } })).toBe(0);
+    });
+
+    it('expires at the pilot deadline without claiming an existing due job', async () => {
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_IDS', undefined);
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_CODES', allowedCode);
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_PILOT_UNTIL', '2026-12-06T12:00:01.000Z');
+        await worker.recordBackgroundSyncPresence(companyId, fakeToken);
+        const before = await db.backgroundSyncState.findUnique({ where: { companyId } });
+        expect(before?.nextRunAt).not.toBeNull();
+
+        vi.setSystemTime(new Date('2026-12-06T12:00:01Z'));
+        await worker.runBackgroundSyncTick();
+        expect(gateway.list).not.toHaveBeenCalled();
+        expect(gateway.detail).not.toHaveBeenCalled();
+        expect(await db.backgroundSyncGate.count()).toBe(0);
+        expect(await db.backgroundSyncState.findUnique({ where: { companyId } })).toEqual(before);
+        expect(await worker.getBackgroundSyncStatus(companyId)).toEqual({ enabled: false });
+    });
+
+    it('skips a matching code if the company becomes inactive or deleted', async () => {
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_IDS', undefined);
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_CODES', allowedCode);
+        await worker.recordBackgroundSyncPresence(companyId, fakeToken);
+        expect(await db.backgroundSyncState.count({ where: { companyId } })).toBe(1);
+        for (const data of [{ isActive: false }, { isActive: true, deletedAt: new Date() }]) {
+            await db.company.update({ where: { id: companyId }, data });
+            await worker.runBackgroundSyncTick();
+            expect(await worker.getBackgroundSyncStatus(companyId)).toEqual({ enabled: false });
+        }
+        expect(gateway.list).not.toHaveBeenCalled();
+        expect(gateway.detail).not.toHaveBeenCalled();
+        expect(await db.backgroundSyncGate.count()).toBe(0);
+    });
+
+    it('deduplicates browser presence, persists the first week and resumes missing details after an expired lease', async () => {
+        await storeGuids(['SYNTH-GUID']);
+        gateway.list.mockResolvedValue({ ok: true, guids: ['SYNTH-GUID', 'SYNTH-GUID'], counts: { ...zeroCounts, received: 2, added: 1 } });
+        gateway.detail.mockResolvedValue({ ok: true, outcome: 'stored' });
+        await Promise.all([
+            worker.recordBackgroundSyncPresence(companyId, fakeToken),
+            worker.recordBackgroundSyncPresence(companyId, fakeToken),
+        ]);
+        expect(gateway.list).not.toHaveBeenCalled();
+        await Promise.all([worker.runBackgroundSyncTick(), worker.runBackgroundSyncTick()]);
+        expect(gateway.list).toHaveBeenCalledExactlyOnceWith(companyId, '2026-11-30', '2026-12-06');
+        expect(await db.backgroundSyncDay.count({ where: { companyId, verifiedAt: { not: null } } })).toBe(7);
+        expect(await db.backgroundSyncDetail.count({ where: { companyId } })).toBe(1);
+        await db.backgroundSyncGate.update({
+            where: { id: 'customs' },
+            data: { leaseId: 'terminated-worker', leaseUntil: new Date('2026-12-06T12:01:30Z'), activeCompanyId: companyId },
+        });
+        await worker.runBackgroundSyncTick();
+        expect(gateway.detail).not.toHaveBeenCalled();
+        vi.setSystemTime(new Date('2026-12-06T12:01:31Z'));
+        await worker.runBackgroundSyncTick();
+        expect(gateway.detail).toHaveBeenCalledExactlyOnceWith(companyId, 'SYNTH-GUID');
+        expect(await db.backgroundSyncDetail.count({ where: { companyId } })).toBe(0);
+        expect(await worker.getBackgroundSyncStatus(companyId)).toMatchObject({
+            lastCompletedAt: new Date('2026-12-06T12:01:31Z'),
+            lastSuccessfulCheckAt: new Date('2026-12-06T12:00:00Z'),
+            activity: [{ fromDay: '2026-11-30', toDay: '2026-12-06', checkedAt: new Date('2026-12-06T12:00:00Z'),
+                received: 2, added: 1, updated: 0, skippedDeleted: 0 }],
+        });
+    });
+
+    it('uses persisted backoff after throttling, then checkpoints an empty successful range', async () => {
+        gateway.list.mockResolvedValueOnce({ ok: false, failure: { status: 429, code: 'RATE_LIMIT', retryAfter: 1200 } })
+            .mockResolvedValueOnce({ ok: true, guids: [], counts: zeroCounts });
+        await worker.recordBackgroundSyncPresence(companyId, fakeToken);
+        await worker.runBackgroundSyncTick();
+        expect(await db.backgroundSyncDay.count({ where: { companyId, verifiedAt: { not: null } } })).toBe(0);
+        expect(await worker.getBackgroundSyncStatus(companyId)).toMatchObject({ lastSuccessfulCheckAt: null, activity: [] });
+        expect((await db.backgroundSyncGate.findUnique({ where: { id: 'customs' } }))?.nextRequestAt?.toISOString()).toBe('2026-12-06T12:20:00.000Z');
+        vi.setSystemTime(new Date('2026-12-06T12:19:59Z'));
+        await worker.runBackgroundSyncTick();
+        expect(gateway.list).toHaveBeenCalledTimes(1);
+        vi.setSystemTime(new Date('2026-12-06T12:20:01Z'));
+        await worker.runBackgroundSyncTick();
+        expect(gateway.list).toHaveBeenCalledTimes(2);
+        expect(await db.backgroundSyncDay.count({ where: { companyId, verifiedAt: { not: null } } })).toBe(7);
+        expect(await worker.getBackgroundSyncStatus(companyId)).toMatchObject({
+            lastSuccessfulCheckAt: new Date('2026-12-06T12:20:01Z'),
+            activity: [{ fromDay: '2026-11-30', toDay: '2026-12-06', checkedAt: new Date('2026-12-06T12:20:01Z'), ...zeroCounts }],
+        });
+    });
+
+    it('retains prior coverage after a failed late-arrival recheck, obeys budget, then queues newly found details', async () => {
+        const now = new Date('2026-12-06T12:00:00Z');
+        const priorVerifiedAt = new Date('2026-12-03T11:00:00Z');
+        const olderDay = '2026-11-28';
+        await storeGuids(['SYNTH-LATE-GUID']);
+        await worker.recordBackgroundSyncPresence(companyId, fakeToken);
+        await db.backgroundSyncState.update({
+            where: { companyId },
+            data: { lastSeenAt: new Date('2026-12-06T11:00:00Z'), lastRecentAt: now, lastListKind: 'history' },
+        });
+        const days = ['2026-12-06', '2026-12-05', '2026-12-04', '2026-12-03', '2026-12-02', '2026-12-01', '2026-11-30'];
+        await db.backgroundSyncDay.createMany({ data: [
+            ...days.map((day, index) => ({ companyId, day, closed: index > 0, verifiedAt: now })),
+            { companyId, day: olderDay, closed: true, verifiedAt: priorVerifiedAt },
+        ] });
+        gateway.list.mockResolvedValueOnce({ ok: false, failure: { status: 500, code: 'TRANSIENT' } })
+            .mockResolvedValueOnce({ ok: true, guids: [], counts: zeroCounts })
+            .mockResolvedValueOnce({ ok: true, guids: ['SYNTH-LATE-GUID'], counts: { ...zeroCounts, received: 1, added: 1 } });
+        const before = await worker.getBackgroundSyncStatus(companyId);
+        await worker.runBackgroundSyncTick();
+        expect(gateway.list).toHaveBeenCalledExactlyOnceWith(companyId, olderDay, olderDay);
+        const where = { companyId_day: { companyId, day: olderDay } };
+        expect(await db.backgroundSyncDay.findUnique({ where })).toMatchObject({
+            verifiedAt: priorVerifiedAt, closed: true, attempts: 1, retryAt: new Date('2026-12-06T12:01:00Z'),
+        });
+        expect(await worker.getBackgroundSyncStatus(companyId)).toMatchObject({
+            pendingDays: 'pendingDays' in before ? before.pendingDays : undefined, refreshRetryDays: 1,
+        });
+        vi.setSystemTime(new Date('2026-12-06T12:01:01Z'));
+        await worker.runBackgroundSyncTick();
+        expect(gateway.list).toHaveBeenCalledTimes(1);
+        vi.setSystemTime(new Date('2026-12-06T12:15:01Z'));
+        await worker.runBackgroundSyncTick();
+        expect(gateway.list).toHaveBeenCalledTimes(2);
+        vi.setSystemTime(new Date('2026-12-06T12:30:02Z'));
+        await worker.runBackgroundSyncTick();
+        expect(gateway.list).toHaveBeenNthCalledWith(3, companyId, olderDay, olderDay);
+        expect(await db.backgroundSyncDay.findUnique({ where })).toMatchObject({
+            verifiedAt: new Date('2026-12-06T12:30:02Z'), closed: true, attempts: 0, retryAt: null,
+        });
+        expect(await db.backgroundSyncDetail.count({ where: { companyId, guid: 'SYNTH-LATE-GUID' } })).toBe(1);
+        expect(await worker.getBackgroundSyncStatus(companyId)).toMatchObject({ refreshRetryDays: 0 });
+    });
+
+    it('keeps the latest 100 journal entries and exposes metadata for only the pilot company', async () => {
+        const checkedAt = new Date('2026-12-05T12:00:00Z');
+        const fixture = { fromDay: '2026-12-05', toDay: '2026-12-05', checkedAt, ...zeroCounts };
+        await db.company.create({ data: { id: otherCompanyId, name: 'Other Synthetic', edrpou: '99999998', customsToken: fakeToken } });
+        await db.backgroundSyncActivity.createMany({ data: [
+            ...Array.from({ length: 101 }, (_, i) => ({ ...fixture, companyId, id: 'synthetic-activity-' + String(i).padStart(3, '0') })),
+            { ...fixture, companyId: otherCompanyId, id: 'other-activity', received: 100 },
+        ] });
+        gateway.list.mockResolvedValueOnce({ ok: true, guids: [], counts: { received: 3, added: 1, updated: 1, skippedDeleted: 1 } })
+            .mockResolvedValueOnce({ ok: false, failure: { status: 500, code: 'TRANSIENT' } });
+        await worker.recordBackgroundSyncPresence(companyId, fakeToken);
+        await worker.runBackgroundSyncTick();
+        expect(await db.backgroundSyncActivity.count({ where: { companyId } })).toBe(100);
+        expect(await db.backgroundSyncActivity.count({ where: { companyId: otherCompanyId } })).toBe(1);
+        const before = await worker.getBackgroundSyncStatus(companyId);
+        expect(before.activity).toHaveLength(12);
+        expect(before.activity?.[0]).toEqual({
+            fromDay: '2026-11-30', toDay: '2026-12-06', checkedAt: new Date('2026-12-06T12:00:00Z'),
+            received: 3, added: 1, updated: 1, skippedDeleted: 1,
+        });
+        expect(before.activity?.slice(1).every((item) => item.received === 0 && !('id' in item) && !('companyId' in item))).toBe(true);
+        vi.setSystemTime(new Date('2026-12-06T12:15:01Z'));
+        await worker.runBackgroundSyncTick();
+        expect(gateway.list).toHaveBeenCalledTimes(2);
+        expect(await worker.getBackgroundSyncStatus(companyId)).toMatchObject({
+            activity: before.activity, lastSuccessfulCheckAt: before.lastSuccessfulCheckAt,
+        });
+    });
+
+    it('does not requeue a removed GUID or declarations with either kind of normalized deletion marker', async () => {
+        await storeGuids(['SYNTH-REMOVED', 'SYNTH-KEEP', 'SYNTH-BLOCK-GUID', 'SYNTH-BLOCK-MRN']);
+        gateway.list.mockImplementationOnce(async () => {
+            await db.declaration.deleteMany({ where: { companyId, customsId: 'SYNTH-REMOVED' } });
+            const marker = { companyId, archiveDate: new Date('2026-12-06T11:00:00Z'), deletedBy: 'synthetic-user' };
+            await db.deletedDeclaration.createMany({ data: [
+                { ...marker, customsId: 'synth-block-guid' },
+                { ...marker, mrn: 'SYNTH-BLOCK-MRN-MRN' },
+            ] });
+            return { ok: true, guids: ['SYNTH-REMOVED', 'SYNTH-KEEP', 'SYNTH-BLOCK-GUID', 'SYNTH-BLOCK-MRN'],
+                counts: { ...zeroCounts, received: 4 } };
+        });
+        await worker.recordBackgroundSyncPresence(companyId, fakeToken);
+        await worker.runBackgroundSyncTick();
+        expect(await db.backgroundSyncDetail.findMany({ where: { companyId }, select: { guid: true } }))
+            .toEqual([{ guid: 'SYNTH-KEEP' }]);
+    });
+
+    it('distinguishes a failed details request from an untouched pending one', async () => {
+        await storeGuids(['SYNTH-A', 'SYNTH-B']);
+        gateway.list.mockResolvedValue({ ok: true, guids: ['SYNTH-A', 'SYNTH-B'], counts: { ...zeroCounts, received: 2, added: 2 } });
+        gateway.detail.mockResolvedValue({ ok: false, failure: { status: 403, code: 'ACCESS_DENIED' } });
+        await worker.recordBackgroundSyncPresence(companyId, fakeToken);
+        await worker.runBackgroundSyncTick();
+        expect(await worker.getBackgroundSyncStatus(companyId)).toMatchObject({ pendingDetails: 2, failedDetails: 0 });
+        vi.setSystemTime(new Date('2026-12-06T12:01:00Z'));
+        await worker.runBackgroundSyncTick();
+        expect(await worker.getBackgroundSyncStatus(companyId)).toMatchObject({
+            status: 'blocked', pendingDetails: 2, failedDetails: 1,
+            lastSuccessfulCheckAt: new Date('2026-12-06T12:00:00Z'),
+        });
+    });
+
+    it('does not retry denied credentials and never deletes a saved declaration beyond the import floor', async () => {
+        await db.declaration.create({ data: { companyId, mrn: 'SYNTH-OLD', date: new Date('2016-02-01T12:00:00Z') } });
+        gateway.list.mockResolvedValue({ ok: false, failure: { status: 403, code: 'ACCESS_DENIED' } });
+        await worker.recordBackgroundSyncPresence(companyId, fakeToken);
+        await worker.runBackgroundSyncTick();
+        vi.setSystemTime(new Date('2027-01-01T12:00:00Z'));
+        await worker.recordBackgroundSyncPresence(companyId, fakeToken);
+        await worker.runBackgroundSyncTick();
+        expect(gateway.list).toHaveBeenCalledTimes(1);
+        expect((await worker.getBackgroundSyncStatus(companyId)).status).toBe('blocked');
+        expect(await db.declaration.count({ where: { companyId, mrn: 'SYNTH-OLD' } })).toBe(1);
+    });
+});

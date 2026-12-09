@@ -2,6 +2,7 @@ import axios from 'axios';
 import https from 'https';
 import AdmZip from 'adm-zip';
 import iconv from 'iconv-lite';
+import { XMLValidator } from 'fast-xml-parser';
 
 // Create a relaxed agent to bypass SSL errors
 const httpsAgent = new https.Agent({
@@ -11,10 +12,34 @@ const httpsAgent = new https.Agent({
 
 const API_ENDPOINT = 'https://sw4.customs.gov.ua/AskCustomsR2';
 
+export type CustomsFailure = { status?: number; code: string; retryAfter?: string | number };
+
+type CustomsServiceOptions = { background?: boolean; detailTimeoutMs?: number };
+type CustomsCivilRange = { fromDay: string; toDay: string };
+
+function retryAfterHeader(error: any): string | number | undefined {
+    const header = error?.response?.headers?.['retry-after'];
+    const value = Array.isArray(header) ? header[0] : header;
+    return typeof value === 'string' || typeof value === 'number' ? value : undefined;
+}
+
+function requestFailure(error: any, rateLimited: boolean): CustomsFailure {
+    const status = typeof error?.response?.status === 'number' ? error.response.status : undefined;
+    const code = rateLimited ? 'RATE_LIMIT'
+        : status === 401 ? 'AUTH'
+        : status === 403 ? 'ACCESS_DENIED'
+        : status === undefined || status === 408 || status >= 500 ? 'TRANSIENT'
+        : 'INVALID_REQUEST';
+    return { status, code, retryAfter: retryAfterHeader(error) };
+}
+
+const silentLogger = { log() {}, warn() {}, error() {} };
+
 export interface CustomsResponse {
     success: boolean;
     data?: any;
     error?: string;
+    failure?: CustomsFailure;
 }
 
 export class CustomsService {
@@ -25,9 +50,13 @@ export class CustomsService {
     private static nextAllowedAtMs = 0;
     private static consecutiveRateLimitHits = 0;
 
-    constructor(token: string, edrpou: string) {
+    constructor(token: string, edrpou: string, private readonly options: CustomsServiceOptions = {}) {
         this.token = token;
         this.edrpou = edrpou;
+    }
+
+    private get logger() {
+        return this.options.background ? silentLogger : console;
     }
 
     /**
@@ -45,6 +74,14 @@ export class CustomsService {
      * ```
      */
     private getTimestamp(date: Date = new Date()): string {
+        if (this.options.background) {
+            const parts = new Intl.DateTimeFormat('en-GB', {
+                timeZone: 'Europe/Kyiv', year: 'numeric', month: '2-digit', day: '2-digit',
+                hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+            }).formatToParts(date);
+            const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(value => value.type === type)?.value ?? '';
+            return `${part('year')}${part('month')}${part('day')}T${part('hour')}${part('minute')}${part('second')}`;
+        }
         const pad = (num: number) => String(num).padStart(2, '0');
         const year = date.getFullYear();
         const month = pad(date.getMonth() + 1);
@@ -327,7 +364,7 @@ export class CustomsService {
             
             return items;
         } catch (error) {
-            console.error("XMLParser error, falling back to regex:", error);
+            this.logger.error("XMLParser error, falling back to regex:", error);
             // Fallback to regex parsing
         const items: any[] = [];
         const mdRegex = /<md>([\s\S]*?)<\/md>/g;
@@ -418,7 +455,7 @@ export class CustomsService {
      * }
      * ```
      */
-    async getDeclarationsList(dateFrom: Date, dateTo: Date): Promise<CustomsResponse> {
+    async getDeclarationsList(dateFrom: Date, dateTo: Date, civilRange?: CustomsCivilRange): Promise<CustomsResponse> {
         const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
         const parseRetryAfterMs = (v: any) => {
             if (!v) return 0;
@@ -431,12 +468,16 @@ export class CustomsService {
             return 0;
         };
 
-        const maxAttempts = 6;
+        const maxAttempts = this.options.background ? 1 : 6;
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
             try {
                 const now = Date.now();
                 if (now < CustomsService.nextAllowedAtMs) {
-                    await sleep(CustomsService.nextAllowedAtMs - now);
+                    const waitMs = CustomsService.nextAllowedAtMs - now;
+                    if (this.options.background) {
+                        return { success: false, failure: { code: 'RATE_LIMIT', status: 429, retryAfter: Math.ceil(waitMs / 1000) } };
+                    }
+                    await sleep(waitMs);
                 }
 
                 // 1. Construct XML Body
@@ -449,8 +490,8 @@ export class CustomsService {
                 endOfDay.setHours(23, 59, 59, 999);
 
                 const creationDate = this.getTimestamp();
-                const dateBegin = this.getTimestamp(startOfDay);
-                const dateEnd = this.getTimestamp(endOfDay);
+                const dateBegin = civilRange ? civilRange.fromDay.replaceAll('-', '') + 'T000000' : this.getTimestamp(startOfDay);
+                const dateEnd = civilRange ? civilRange.toDay.replaceAll('-', '') + 'T235959' : this.getTimestamp(endOfDay);
 
                 // XML Body matching working n8n example (with status field)
                 const xmlBody = `<UA.SFS.REQ.60.1><creation_date>${creationDate}</creation_date><cli_code>${this.edrpou}</cli_code><date_begin>${dateBegin}</date_begin><date_end>${dateEnd}</date_end><date_type>1</date_type><status>R</status></UA.SFS.REQ.60.1>`;
@@ -464,11 +505,11 @@ export class CustomsService {
 
 
                 // 3. Send Request
-                console.log("📤 Sending 60.1 Request:");
-                console.log("  - Date From:", dateBegin);
-                console.log("  - Date To:", dateEnd);
-                console.log("  - EDRPOU:", this.edrpou);
-                console.log("  - XML Body:", xmlBody);
+                this.logger.log("📤 Sending 60.1 Request:");
+                this.logger.log("  - Date From:", dateBegin);
+                this.logger.log("  - Date To:", dateEnd);
+                this.logger.log("  - EDRPOU:", this.edrpou);
+                this.logger.log("  - XML Body:", xmlBody);
                 
                 const response = await axios.post(API_ENDPOINT, payload, {
                     headers: {
@@ -481,27 +522,27 @@ export class CustomsService {
                 CustomsService.consecutiveRateLimitHits = 0;
                 CustomsService.nextAllowedAtMs = 0;
 
-            console.log("📥 Received 60.1 Response:");
-            console.log("  - Status:", response.status);
-            console.log("  - Response Data Type:", typeof response.data);
-            console.log("  - Response Data Keys:", response.data ? Object.keys(response.data) : "null");
+            this.logger.log("📥 Received 60.1 Response:");
+            this.logger.log("  - Status:", response.status);
+            this.logger.log("  - Response Data Type:", typeof response.data);
+            this.logger.log("  - Response Data Keys:", response.data ? Object.keys(response.data) : "null");
             if (response.data) {
-                console.log("  - Has messageBody:", 'messageBody' in response.data);
-                console.log("  - messageBody Type:", typeof response.data.messageBody);
+                this.logger.log("  - Has messageBody:", 'messageBody' in response.data);
+                this.logger.log("  - messageBody Type:", typeof response.data.messageBody);
                 if (response.data.messageBody) {
-                    console.log("  - messageBody Length:", response.data.messageBody.length);
-                    console.log("  - messageBody Preview (first 200 chars):", response.data.messageBody.substring(0, 200));
+                    this.logger.log("  - messageBody Length:", response.data.messageBody.length);
+                    this.logger.log("  - messageBody Preview (first 200 chars):", response.data.messageBody.substring(0, 200));
                 }
                 // Log all top-level keys and their types
                 for (const key in response.data) {
-                    console.log(`  - response.data.${key}:`, typeof response.data[key], 
+                    this.logger.log(`  - response.data.${key}:`, typeof response.data[key],
                         typeof response.data[key] === 'string' ? `(length: ${response.data[key].length})` : '');
                 }
             }
 
             // Handle 204 No Content - API returns this when there's no data for the period
-            if (response.status === 204 || (typeof response.data === 'string' && response.data === '')) {
-                console.log("ℹ️ API returned 204 No Content - no data available for this period");
+            if (response.status === 204 || (!this.options.background && typeof response.data === 'string' && response.data === '')) {
+                this.logger.log("ℹ️ API returned 204 No Content - no data available for this period");
                 return {
                     success: true,
                     data: {
@@ -522,7 +563,7 @@ export class CustomsService {
                     const zipEntries = zip.getEntries();
 
                     if (zipEntries.length === 0) {
-                        console.error("ZIP archive is empty");
+                        this.logger.error("ZIP archive is empty");
                         return { success: false, error: "Empty ZIP response" };
                     }
 
@@ -537,7 +578,16 @@ export class CustomsService {
                     const xmlContent = this.decodeBuffer(xmlBuffer);
 
                     // Parse XML to extract declarations
+                    if (this.options.background && XMLValidator.validate(xmlContent) !== true) {
+                        return { success: false, failure: { code: 'INVALID_RESPONSE' } };
+                    }
+
                     const parsedData = this.parseXmlDeclarations(xmlContent);
+                    // Only an explicit empty list response can mark a range as covered.
+                    if (this.options.background && parsedData.length === 0 &&
+                        !/<(?:UA\.SFS\.RSP\.60\.1|response)(?:\s[^<>]*)?\s*(?:\/>|>\s*(?:<md\s*\/>\s*)?<\/(?:UA\.SFS\.RSP\.60\.1|response)\s*>)/i.test(xmlContent)) {
+                        return { success: false, failure: { code: 'INVALID_RESPONSE' } };
+                    }
 
                     return {
                         success: true,
@@ -546,26 +596,26 @@ export class CustomsService {
                         }
                     };
                 } catch (decodeError: any) {
-                    console.error("Error decoding/extracting response:", decodeError);
+                    this.logger.error("Error decoding/extracting response:", decodeError);
                     return { success: false, error: "Failed to decode response: " + decodeError.message };
                 }
             }
 
-            console.warn("⚠️ Unexpected API Response format (60.1)");
-            console.log("📋 Response Details:");
-            console.log("  - Status Code:", response.status);
-            console.log("  - Status Text:", response.statusText);
-            console.log("  - Headers:", JSON.stringify(response.headers, null, 2));
-            console.log("  - Data Type:", typeof response.data);
-            console.log("  - Data Is Buffer:", Buffer.isBuffer(response.data));
+            this.logger.warn("⚠️ Unexpected API Response format (60.1)");
+            this.logger.log("📋 Response Details:");
+            this.logger.log("  - Status Code:", response.status);
+            this.logger.log("  - Status Text:", response.statusText);
+            this.logger.log("  - Headers:", JSON.stringify(response.headers, null, 2));
+            this.logger.log("  - Data Type:", typeof response.data);
+            this.logger.log("  - Data Is Buffer:", Buffer.isBuffer(response.data));
             if (Buffer.isBuffer(response.data)) {
-                console.log("  - Buffer Length:", response.data.length);
-                console.log("  - Buffer Preview (first 500 bytes):", response.data.slice(0, 500).toString('utf8'));
-                console.log("  - Buffer Hex (first 100 bytes):", response.data.slice(0, 100).toString('hex'));
+                this.logger.log("  - Buffer Length:", response.data.length);
+                this.logger.log("  - Buffer Preview (first 500 bytes):", response.data.slice(0, 500).toString('utf8'));
+                this.logger.log("  - Buffer Hex (first 100 bytes):", response.data.slice(0, 100).toString('hex'));
             } else {
-                console.log("  - Data Preview:", JSON.stringify(response.data, null, 2).substring(0, 1000));
+                this.logger.log("  - Data Preview:", JSON.stringify(response.data, null, 2).substring(0, 1000));
             }
-            console.log("  - Full Response Object Keys:", Object.keys(response));
+            this.logger.log("  - Full Response Object Keys:", Object.keys(response));
             return { success: false, error: "Invalid Response Structure" };
 
             } catch (error: any) {
@@ -574,27 +624,33 @@ export class CustomsService {
                 const responseDataStr = typeof responseData === 'string' ? responseData : '';
                 const isTooManyRequests400 = status === 400 && responseDataStr.trim() === 'TOO_MANY_REQUESTS';
 
-                if ((status === 429 || isTooManyRequests400) && attempt < maxAttempts) {
+                const rateLimited = status === 429 || isTooManyRequests400;
+                if (rateLimited && (this.options.background || attempt < maxAttempts)) {
                     const retryAfterMs = parseRetryAfterMs(error?.response?.headers?.['retry-after']);
                     CustomsService.consecutiveRateLimitHits = Math.min(20, CustomsService.consecutiveRateLimitHits + 1);
                     const cooldownMs = Math.min(120000, 5000 * Math.pow(2, CustomsService.consecutiveRateLimitHits - 1));
                     CustomsService.nextAllowedAtMs = Date.now() + Math.max(retryAfterMs, cooldownMs);
 
+                    if (this.options.background) {
+                        return { success: false, failure: { ...requestFailure(error, true), retryAfter: Math.ceil(Math.max(retryAfterMs, cooldownMs) / 1000) } };
+                    }
+
                     const backoffMs = Math.min(60000, 1000 * Math.pow(2, attempt - 1));
                     const jitterMs = Math.floor(Math.random() * 250);
                     const waitMs = Math.max(retryAfterMs, backoffMs + jitterMs);
-                    console.warn(`⚠️ 60.1 rate limited (${status}). Retry ${attempt}/${maxAttempts} in ${waitMs}ms`);
+                    this.logger.warn(`⚠️ 60.1 rate limited (${status}). Retry ${attempt}/${maxAttempts} in ${waitMs}ms`);
                     await sleep(waitMs);
                     continue;
                 }
 
-                console.error("❌ API ERROR (60.1):");
-                console.error("Message:", error.message);
+                if (this.options.background) return { success: false, failure: requestFailure(error, rateLimited) };
+                this.logger.error("❌ API ERROR (60.1):");
+                this.logger.error("Message:", error.message);
                 if (error.response) {
-                    console.error("Status:", error.response.status);
-                    console.error("Status Text:", error.response.statusText);
-                    console.error("Response Data:", JSON.stringify(error.response.data, null, 2));
-                    console.error("Response Headers:", error.response.headers);
+                    this.logger.error("Status:", error.response.status);
+                    this.logger.error("Status Text:", error.response.statusText);
+                    this.logger.error("Response Data:", JSON.stringify(error.response.data, null, 2));
+                    this.logger.error("Response Headers:", error.response.headers);
                     
                     // Handle 500 Internal Server Error - often means period is too old or data unavailable
                     if (error.response.status === 500) {
@@ -642,7 +698,10 @@ export class CustomsService {
      * }
      * ```
      */
-    async getDeclarationDetails(guid: string): Promise<CustomsResponse> {
+    async getDeclarationDetails(guid: string, referenceType: 'guid' | 'MRN' = 'guid'): Promise<CustomsResponse> {
+        // Restores may have only an MRN. Never insert unvalidated text as XML.
+        const valid = referenceType === 'MRN' ? /^[A-Z0-9]{18}$/.test(guid) : /^[\w.:/\-]{1,128}$/.test(guid);
+        if (!valid) return { success: false, failure: { code: 'INVALID_REQUEST' } };
         const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
         const parseRetryAfterMs = (v: any) => {
             if (!v) return 0;
@@ -655,18 +714,22 @@ export class CustomsService {
             return 0;
         };
 
-        const maxAttempts = 6;
+        const maxAttempts = this.options.background ? 1 : 6;
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
             try {
                 const now = Date.now();
                 if (now < CustomsService.nextAllowedAtMs) {
-                    await sleep(CustomsService.nextAllowedAtMs - now);
+                    const waitMs = CustomsService.nextAllowedAtMs - now;
+                    if (this.options.background) {
+                        return { success: false, failure: { code: 'RATE_LIMIT', status: 429, retryAfter: Math.ceil(waitMs / 1000) } };
+                    }
+                    await sleep(waitMs);
                 }
 
                 // 1. Construct XML Body for 61.1
                 const creationDate = this.getTimestamp();
 
-                const xmlBody = `<UA.SFS.REQ.61.1><creation_date>${creationDate}</creation_date><cli_code>${this.edrpou}</cli_code><guid>${guid}</guid></UA.SFS.REQ.61.1>`;
+                const xmlBody = `<UA.SFS.REQ.61.1><creation_date>${creationDate}</creation_date><cli_code>${this.edrpou}</cli_code><${referenceType}>${guid}</${referenceType}></UA.SFS.REQ.61.1>`;
 
                 // 2. Construct Payload
                 const payload = {
@@ -682,7 +745,7 @@ export class CustomsService {
                         'Content-Type': 'application/json'
                     },
                     httpsAgent: httpsAgent,
-                    timeout: 60000 // Increased to 60 seconds for 61.1 requests (details can be large)
+                    timeout: this.options.detailTimeoutMs ?? 60_000 // Details can be large
                 });
 
                 CustomsService.consecutiveRateLimitHits = 0;
@@ -716,58 +779,65 @@ export class CustomsService {
                         }
                     };
                 } catch (decodeError: any) {
-                    console.error("Error decoding/extracting response:", decodeError);
+                    this.logger.error("Error decoding/extracting response:", decodeError);
                     return { success: false, error: "Failed to decode response: " + decodeError.message };
                 }
             }
 
-            console.warn("⚠️ Unexpected API Response format (61.1)");
-            console.log("📋 Response Details (61.1):");
-            console.log("  - Status Code:", response.status);
-            console.log("  - Status Text:", response.statusText);
-            console.log("  - Headers:", JSON.stringify(response.headers, null, 2));
-            console.log("  - Data Type:", typeof response.data);
-            console.log("  - Data Is Buffer:", Buffer.isBuffer(response.data));
+            this.logger.warn("⚠️ Unexpected API Response format (61.1)");
+            this.logger.log("📋 Response Details (61.1):");
+            this.logger.log("  - Status Code:", response.status);
+            this.logger.log("  - Status Text:", response.statusText);
+            this.logger.log("  - Headers:", JSON.stringify(response.headers, null, 2));
+            this.logger.log("  - Data Type:", typeof response.data);
+            this.logger.log("  - Data Is Buffer:", Buffer.isBuffer(response.data));
             if (Buffer.isBuffer(response.data)) {
-                console.log("  - Buffer Length:", response.data.length);
-                console.log("  - Buffer Preview (first 500 bytes):", response.data.slice(0, 500).toString('utf8'));
-                console.log("  - Buffer Hex (first 100 bytes):", response.data.slice(0, 100).toString('hex'));
+                this.logger.log("  - Buffer Length:", response.data.length);
+                this.logger.log("  - Buffer Preview (first 500 bytes):", response.data.slice(0, 500).toString('utf8'));
+                this.logger.log("  - Buffer Hex (first 100 bytes):", response.data.slice(0, 100).toString('hex'));
             } else {
-                console.log("  - Data Preview:", JSON.stringify(response.data, null, 2).substring(0, 1000));
+                this.logger.log("  - Data Preview:", JSON.stringify(response.data, null, 2).substring(0, 1000));
             }
-            console.log("  - Full Response Object Keys:", Object.keys(response));
+            this.logger.log("  - Full Response Object Keys:", Object.keys(response));
             return { success: false, error: "Invalid Response Structure" };
 
             } catch (error: any) {
                 const status = error?.response?.status;
-                if (status === 429 && attempt < maxAttempts) {
+                const rateLimited = status === 429 || (status === 400 && typeof error?.response?.data === 'string' &&
+                    error.response.data.trim() === 'TOO_MANY_REQUESTS');
+                if (rateLimited && (this.options.background || (status === 429 && attempt < maxAttempts))) {
                     const retryAfterMs = parseRetryAfterMs(error?.response?.headers?.['retry-after']);
                     CustomsService.consecutiveRateLimitHits = Math.min(20, CustomsService.consecutiveRateLimitHits + 1);
                     const cooldownMs = Math.min(120000, 5000 * Math.pow(2, CustomsService.consecutiveRateLimitHits - 1));
                     CustomsService.nextAllowedAtMs = Date.now() + Math.max(retryAfterMs, cooldownMs);
 
+                    if (this.options.background) {
+                        return { success: false, failure: { ...requestFailure(error, true), retryAfter: Math.ceil(Math.max(retryAfterMs, cooldownMs) / 1000) } };
+                    }
+
                     const backoffMs = Math.min(60000, 1000 * Math.pow(2, attempt - 1));
                     const jitterMs = Math.floor(Math.random() * 250);
                     const waitMs = Math.max(retryAfterMs, backoffMs + jitterMs);
-                    console.warn(`⚠️ 61.1 rate limited (429). Retry ${attempt}/${maxAttempts} in ${waitMs}ms`);
+                    this.logger.warn(`⚠️ 61.1 rate limited (429). Retry ${attempt}/${maxAttempts} in ${waitMs}ms`);
                     await sleep(waitMs);
                     continue;
                 }
 
-                console.error("❌ API ERROR (61.1):");
-                console.error("Message:", error.message);
-                console.error("Stack:", error.stack);
+                if (this.options.background) return { success: false, failure: requestFailure(error, rateLimited) };
+                this.logger.error("❌ API ERROR (61.1):");
+                this.logger.error("Message:", error.message);
+                this.logger.error("Stack:", error.stack);
                 if (error.response) {
-                    console.error("Status:", error.response.status);
-                    console.error("Status Text:", error.response.statusText);
-                    console.error("Headers:", JSON.stringify(error.response.headers, null, 2));
+                    this.logger.error("Status:", error.response.status);
+                    this.logger.error("Status Text:", error.response.statusText);
+                    this.logger.error("Headers:", JSON.stringify(error.response.headers, null, 2));
                     if (Buffer.isBuffer(error.response.data)) {
-                        console.error("Response Data (Buffer):");
-                        console.error("  - Length:", error.response.data.length);
-                        console.error("  - Preview (first 500 bytes):", error.response.data.slice(0, 500).toString('utf8'));
-                        console.error("  - Hex (first 100 bytes):", error.response.data.slice(0, 100).toString('hex'));
+                        this.logger.error("Response Data (Buffer):");
+                        this.logger.error("  - Length:", error.response.data.length);
+                        this.logger.error("  - Preview (first 500 bytes):", error.response.data.slice(0, 500).toString('utf8'));
+                        this.logger.error("  - Hex (first 100 bytes):", error.response.data.slice(0, 100).toString('hex'));
                     } else {
-                        console.error("Response Data:", JSON.stringify(error.response.data, null, 2));
+                        this.logger.error("Response Data:", JSON.stringify(error.response.data, null, 2));
                     }
                 }
                 return { success: false, error: error.message };

@@ -4,6 +4,12 @@ import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { revalidatePath } from "next/cache";
 import { randomBytes } from "crypto";
+import { COMPANY_IDENTIFIER_ERROR, normalizeCompanyIdentifier } from "@/lib/company-identifier";
+import { readInviteToken } from "@/lib/invitation-token";
+import { invitationAuthMode, matchesInvitationPilot, usesInvitationEmailVerification } from "@/lib/invitation-pilot";
+import { getInvitationMailer, secureInvitationCodeHash, isInvitationCodeValid, newInvitationCode,
+  INVITE_EMAIL_CODE_MS, INVITE_EMAIL_RESEND_MS } from "@/lib/invitation-email";
+import { EMAIL_CODE_MAX_ATTEMPTS, EMAIL_CODE_MAX_SENDS, hasEmailCodeSecret } from "@/lib/email-verification-code";
 
 /**
  * Отримати всі компанії користувача
@@ -206,80 +212,23 @@ export async function createCompany(data: { name: string; edrpou: string; custom
       return { error: "Неавторизований доступ" };
     }
 
-    const { name, edrpou, customsToken } = data;
+    const { name, customsToken } = data;
 
-    if (!name || !edrpou || !customsToken) {
-      return { error: "Всі поля є обов'язковими" };
+    if (!name || !customsToken) {
+      return { error: "Вкажіть назву компанії й токен Держмитслужби" };
     }
 
-    // Валідація EDRPOU (тільки цифри, 8 символів)
-    if (!/^\d{8}$/.test(edrpou)) {
-      return { error: "EDRPOU має містити рівно 8 цифр" };
-    }
+    const edrpou = normalizeCompanyIdentifier(data.edrpou);
+    if (!edrpou) return { error: COMPANY_IDENTIFIER_ERROR };
 
-    // Перевірити чи компанія вже існує
+    // Creation never restores an existing tenant or changes its membership.
     const existingCompany = await db.company.findUnique({
       where: { edrpou },
-      select: { id: true, deletedAt: true },
+      select: { id: true },
     });
 
     if (existingCompany) {
-      // Якщо компанія видалена, можна відновити
-      if (existingCompany.deletedAt) {
-        // Перевірити чи користувач вже має доступ
-        const { checkCompanyAccess } = await import("@/lib/company-access");
-        const access = await checkCompanyAccess(existingCompany.id, { allowDeleted: true });
-        if (access.success) {
-          return { error: "Ви вже є учасником цієї компанії" };
-        }
-
-        // Відновити компанію
-        const { encrypt } = await import("@/lib/crypto");
-        const encryptedToken = await encrypt(customsToken);
-
-        await db.company.update({
-          where: { id: existingCompany.id },
-          data: {
-            name,
-            customsToken: encryptedToken,
-            deletedAt: null,
-            isActive: true,
-          }
-        });
-
-        // Додати користувача як власника
-        await db.userCompany.create({
-          data: {
-            userId: session.user.id,
-            companyId: existingCompany.id,
-            role: "OWNER",
-            isActive: true,
-          }
-        });
-
-        // Встановити як активну компанію
-        await db.user.update({
-          where: { id: session.user.id },
-          data: { activeCompanyId: existingCompany.id },
-        });
-
-        // Записати в аудит
-        await db.companyAuditLog.create({
-          data: {
-            companyId: existingCompany.id,
-            userId: session.user.id,
-            userName: session.user.name || session.user.email,
-            action: "RESTORE_COMPANY",
-            details: `Компанію відновлено користувачем`,
-          }
-        });
-
-        revalidatePath("/dashboard");
-        return { success: true, companyId: existingCompany.id };
-      } else {
-        // Компанія існує і не видалена
-        return { error: "Компанія з таким EDRPOU вже існує. Використайте функцію приєднання." };
-      }
+      return { error: "Не вдалося додати компанію. Якщо вас запросили, відкрийте запрошення. Свою видалену компанію можна відновити в розділі «Мої компанії»." };
     }
 
     // Створити нову компанію
@@ -600,17 +549,21 @@ export async function inviteUser(companyId: string, email: string, role: 'MEMBER
       select: { name: true }
     });
 
+    if (typeof email !== 'string' || (role !== 'MEMBER' && role !== 'VIEWER')) {
+      return { error: "Невірна адреса або роль" };
+    }
+    email = email.trim().toLowerCase();
     // Валідація email
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return { error: "Невірний формат email" };
     }
 
     // Перевірити чи користувач вже учасник
-    const existingUser = await db.user.findUnique({
-      where: { email },
+    const existingUser = await db.user.findFirst({
+      where: { email: { equals: email, mode: "insensitive" } },
       include: {
         companies: {
-          where: { companyId: companyId },
+          where: { companyId: companyId, isActive: true },
         }
       }
     });
@@ -619,10 +572,15 @@ export async function inviteUser(companyId: string, email: string, role: 'MEMBER
       return { error: "Користувач вже є учасником цієї компанії" };
     }
 
-    // Генерувати унікальний токен
+    const now = new Date();
+    const pilot = matchesInvitationPilot(companyId, email, process.env, now);
+    // A configured pilot cannot fall back to a no-code link when the mailer is unavailable.
+    const secure = usesInvitationEmailVerification(companyId, email, process.env, now);
+    if (secure && (!getInvitationMailer() || !hasEmailCodeSecret())) {
+      return { error: "Пілотне запрошення ще не налаштовано. Зверніться до адміністратора." };
+    }
     const token = randomBytes(32).toString('hex');
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + 7); // 7 днів
+    const expiresAt = new Date(Math.min(now.getTime() + 7 * 86_400_000, pilot?.ends.getTime() ?? Infinity));
 
     // Підготувати дані
     const invitationData: any = {
@@ -633,10 +591,9 @@ export async function inviteUser(companyId: string, email: string, role: 'MEMBER
       invitedBy: userId,
       status: "PENDING",
       expiresAt: expiresAt,
+      requiresEmailConfirmation: secure,
     };
-    if (existingUser) {
-      invitationData.targetUserId = existingUser.id;
-    }
+    if (existingUser) invitationData.targetUserId = existingUser.id;
 
     let notificationCreated = false;
 
@@ -646,7 +603,7 @@ export async function inviteUser(companyId: string, email: string, role: 'MEMBER
         data: invitationData
       });
 
-      if (existingUser) {
+      if (existingUser && !secure) {
         await tx.notification.create({
           data: {
             userId: existingUser.id,
@@ -674,7 +631,7 @@ export async function inviteUser(companyId: string, email: string, role: 'MEMBER
           action: "INVITE_USER",
           targetUserName: email,
           targetUserId: existingUser ? existingUser.id : null,
-          newValue: JSON.stringify({ email, role, method: existingUser ? 'NOTIFICATION' : 'LINK' }),
+          newValue: JSON.stringify({ email, role, method: existingUser && !secure ? 'NOTIFICATION' : 'LINK' }),
           details: `Запрошення надіслано користувачу ${email} з роллю ${role}`,
         }
       });
@@ -687,7 +644,7 @@ export async function inviteUser(companyId: string, email: string, role: 'MEMBER
     if (notificationCreated) {
       return { success: true, method: 'NOTIFICATION', message: 'Користувача сповіщено про запрошення.' };
     } else {
-      return { success: true, method: 'LINK', invitationId: result.id, token: token };
+      return { success: true, method: 'LINK', invitationId: result.id, token, pilotLink: secure };
     }
   } catch (error: any) {
     console.error("Error inviting user:", error);
@@ -716,44 +673,21 @@ export async function getInvitations(companyId: string) {
       return { error: "Доступ заборонено. Тільки власник може переглядати запрошення." };
     }
 
-    const invitations = await db.companyInvitation.findMany({
-      where: {
-        companyId: companyId,
-        status: { in: ["PENDING", "EXPIRED"] },
-      },
-      orderBy: {
-        createdAt: 'desc',
-      }
-    });
-
-    // Оновити статус протермінованих запрошень
     const now = new Date();
-    for (const inv of invitations) {
-      if (inv.status === "PENDING" && inv.expiresAt < now) {
-        await db.companyInvitation.update({
-          where: { id: inv.id },
-          data: { status: "EXPIRED" },
-        });
-      }
-    }
-
-    // Отримати оновлений список
-    const updatedInvitations = await db.companyInvitation.findMany({
-      where: {
-        companyId: companyId,
-      },
-      orderBy: {
-        createdAt: 'desc',
-      }
-    });
-
+    // Keep active entries visible regardless of historical volume. No writes on reads.
+    const pending = { status: "PENDING", expiresAt: { gt: now } };
+    const [active, history] = await Promise.all([
+      db.companyInvitation.findMany({ where: { companyId, ...pending }, orderBy: { createdAt: 'desc' } }),
+      db.companyInvitation.findMany({ where: { companyId, NOT: pending }, orderBy: { createdAt: 'desc' }, take: 30 }),
+    ]);
+    const updatedInvitations = [...active, ...history];
     return {
       success: true,
       invitations: updatedInvitations.map(inv => ({
         id: inv.id,
         email: inv.email,
         role: inv.role,
-        status: inv.status,
+        status: inv.status === "PENDING" && inv.expiresAt <= now ? "EXPIRED" : inv.status,
         expiresAt: inv.expiresAt,
         createdAt: inv.createdAt,
         acceptedAt: inv.acceptedAt,
@@ -793,21 +727,20 @@ export async function cancelInvitation(companyId: string, invitationId: string) 
       return { error: "Можна скасувати тільки активні запрошення" };
     }
 
-    await db.companyInvitation.delete({
-      where: { id: invitationId },
+    const now = new Date();
+    const cancelled = await db.$transaction(async tx => {
+      const result = await tx.companyInvitation.updateMany({
+        where: { id: invitationId, companyId, status: "PENDING", expiresAt: { gt: now } },
+        data: { status: "CANCELLED", emailCodeHash: null, emailCodeExpiresAt: null, registrationVerifiedUserId: null },
+      });
+      if (!result.count) return false;
+      await tx.companyAuditLog.create({
+        data: { companyId, userId: session.user.id!, userName: session.user.name || session.user.email,
+          action: "CANCEL_INVITATION", targetUserName: invitation.email, details: "Запрошення скасовано власником." },
+      });
+      return true;
     });
-
-    // Записати в аудит
-    await db.companyAuditLog.create({
-      data: {
-        companyId: companyId,
-        userId: session.user.id,
-        userName: session.user.name || session.user.email,
-        action: "CANCEL_INVITATION",
-        targetUserName: invitation.email,
-        details: `Запрошення для ${invitation.email} скасовано`,
-      }
-    });
+    if (!cancelled) return { error: "Запрошення вже не активне. Оновіть список." };
 
     revalidatePath("/dashboard/companies");
     return { success: true };
@@ -1073,24 +1006,27 @@ export async function removeCompanyMember(companyId: string, userId: string) {
       return { error: "Не можна видалити власника" };
     }
 
-    await db.userCompany.delete({
-      where: { id: targetUserCompany.id }
-    });
-
     const targetUser = await db.user.findUnique({ where: { id: userId }, select: { email: true, fullName: true } });
-
-    // Audit log
-    await db.companyAuditLog.create({
-      data: {
-        companyId: companyId,
-        userId: session.user.id,
-        userName: session.user.name || session.user.email,
-        action: "REMOVE_MEMBER",
-        targetUserId: userId,
-        targetUserName: targetUser?.fullName || targetUser?.email,
-        details: `Учасника видалено з компанії`,
-      }
-    });
+    const removed = await db.$transaction(async tx => {
+      const result = await tx.userCompany.deleteMany({
+        where: { id: targetUserCompany.id, companyId, userId, isActive: true, role: { not: 'OWNER' } },
+      });
+      if (!result.count) return false;
+      await tx.companyInvitation.updateMany({
+        where: { companyId, status: 'PENDING', OR: [
+          { targetUserId: userId },
+          ...(targetUser?.email ? [{ email: { equals: targetUser.email, mode: 'insensitive' as const } }] : []),
+        ] },
+        data: { status: 'CANCELLED', emailCodeHash: null, emailCodeExpiresAt: null, registrationVerifiedUserId: null },
+      });
+      await tx.companyAuditLog.create({
+        data: { companyId, userId: session.user.id!, userName: session.user.name || session.user.email,
+          action: 'REMOVE_MEMBER', targetUserId: userId, targetUserName: targetUser?.fullName || targetUser?.email,
+          details: 'Доступ учасника відкликано; невикористані запрошення скасовано.' },
+      });
+      return true;
+    }, { isolationLevel: 'Serializable' });
+    if (!removed) return { error: "Учасника вже видалено або його роль змінилася. Оновіть список." };
 
     revalidatePath("/dashboard/companies");
     return { success: true };
@@ -1103,177 +1039,212 @@ export async function removeCompanyMember(companyId: string, userId: string) {
 /**
  * Отримати дані про запрошення по токену
  */
+const invalidInvite = "Запрошення недійсне або строк його дії минув.";
+const wrongInviteAccount = "Це запрошення призначене для іншої електронної адреси.";
+const inviteSignInRequired = "Увійдіть в акаунт, щоб продовжити.";
+const codeRequired = "Підтвердьте пошту кодом з листа. Якщо код прострочився, надішліть новий.";
+const pilotEnded = "Строк пілотного запрошення минув. Попросіть власника створити нове посилання.";
+
+function validInvitation(invitation: {
+  status: string; expiresAt: Date; role: string; company: { isActive: boolean; deletedAt: Date | null };
+}, now: Date) {
+  return invitation.status === "PENDING" && invitation.expiresAt > now &&
+    (invitation.role === "MEMBER" || invitation.role === "VIEWER") &&
+    invitation.company.isActive && !invitation.company.deletedAt;
+}
+
+function matchesInvitationAccount(invitation: { email: string; targetUserId: string | null }, account: {
+  id?: string; email?: string | null;
+}) {
+  return account.email?.toLowerCase() === invitation.email.toLowerCase() &&
+    (!invitation.targetUserId || invitation.targetUserId === account.id);
+}
+
 export async function getInvitationByToken(token: string) {
+  if (!readInviteToken(token)) return { error: "Запрошення не знайдено" };
   try {
-    const invitation = await db.companyInvitation.findUnique({
-      where: { token: token },
-      include: {
-        company: {
-          select: {
-            id: true,
-            name: true,
-          }
-        }
-      }
-    });
+    const [invitation, session] = await Promise.all([
+      db.companyInvitation.findUnique({
+        where: { token },
+        include: { company: { select: { name: true, isActive: true, deletedAt: true } } },
+      }),
+      auth(),
+    ]);
+    if (!invitation) return { error: "Запрошення не знайдено" };
+    if (invitation.status === "ACCEPTED") return { error: "Це запрошення вже прийнято." };
+    const now = new Date();
+    if (!validInvitation(invitation, now)) return { error: invalidInvite };
+    const status = invitationAuthMode(invitation, process.env, now);
+    if (status === 'reissue') return { error: pilotEnded };
 
-    if (!invitation) {
-      return { error: "Запрошення не знайдено" };
-    }
-
-    if (invitation.status !== "PENDING") {
-      return { error: `Запрошення вже ${invitation.status === 'ACCEPTED' ? 'прийнято' : 'використано або скасовано'}` };
-    }
-
-    if (invitation.expiresAt < new Date()) {
-      // Позначити як протерміноване
-      await db.companyInvitation.update({
-        where: { id: invitation.id },
-        data: { status: "EXPIRED" }
-      });
-      return { error: "Термін дії запрошення вичерпано" };
-    }
-
-    // Отримати ім'я того хто запросив
-    let inviterName = "Адміністратор";
-    if (invitation.invitedBy) {
-      const inviter = await db.user.findUnique({
-        where: { id: invitation.invitedBy },
-        select: { fullName: true, email: true }
-      });
-      if (inviter) {
-        inviterName = inviter.fullName || inviter.email;
-      }
-    }
-
-    return {
-      success: true,
-      invitation: {
-        id: invitation.id,
-        companyName: invitation.company.name,
-        inviterName: inviterName,
-        email: invitation.email,
-        role: invitation.role,
-      }
-    };
-  } catch (error: any) {
-    console.error("Error getting invitation:", error);
-    return { error: "Помилка перевірки запрошення" };
+    return { invitation: {
+      companyName: invitation.company.name,
+      role: invitation.role,
+      needsEmailCode: status === "code",
+      verifiedDuringRegistration: !!session?.user?.id && matchesInvitationAccount(invitation, session.user) &&
+        invitation.registrationVerifiedUserId === session.user.id,
+      legacyCodeInFlight: !!session?.user?.id && matchesInvitationAccount(invitation, session.user) &&
+        !!invitation.emailCodeHash && !invitation.emailCodeHash.startsWith("v2:") &&
+        !!invitation.emailCodeExpiresAt && invitation.emailCodeExpiresAt > now,
+      mode: !session?.user?.id ? "guest" : matchesInvitationAccount(invitation, session.user) ? "recipient" : "other",
+    } as const };
+  } catch {
+    return { error: "Не вдалося перевірити запрошення." };
   }
 }
 
-/**
- * Прийняти запрошення
- */
-export async function acceptInvitation(token: string) {
+export async function sendInvitationEmailCode(token: string) {
+  if (!readInviteToken(token)) return { error: invalidInvite };
+  const account = (await auth())?.user;
+  if (!account?.id || !account.email) return { error: inviteSignInRequired };
+  const mail = getInvitationMailer();
+  if (!mail || !hasEmailCodeSecret()) return { error: "Підтвердження пошти тимчасово недоступне. Спробуйте пізніше." };
+
   try {
-    const session = await auth();
-
-    if (!session?.user?.id || !session.user.email) {
-      return { error: "Необхідно увійти в систему" };
+    const now = new Date();
+    const invitation = await db.companyInvitation.findUnique({
+      where: { token },
+      include: { company: { select: { isActive: true, deletedAt: true } } },
+    });
+    if (!invitation || !validInvitation(invitation, now) || invitationAuthMode(invitation, process.env, now) !== "code") {
+      return { error: invalidInvite };
     }
+    if (!matchesInvitationAccount(invitation, account)) return { error: wrongInviteAccount };
 
-    const userId = session.user.id;
-    const userEmail = session.user.email;
-    const userName = session.user.name || userEmail || "Unknown";
+    if (invitation.registrationVerifiedUserId === account.id) return { error: "Пошту вже підтверджено." };
+    const activeWindow = !!invitation.emailCodeExpiresAt && invitation.emailCodeExpiresAt > now;
+    if (activeWindow && (invitation.emailCodeAttempts >= EMAIL_CODE_MAX_ATTEMPTS ||
+        invitation.emailCodeSends >= EMAIL_CODE_MAX_SENDS)) {
+      return { error: "Вичерпано ліміт. Спробуйте знову, коли код прострочиться." };
+    }
+    let code = newInvitationCode();
+    let emailCodeHash = secureInvitationCodeHash(invitation.id, account.id, code);
+    while (emailCodeHash === invitation.emailCodeHash) {
+      code = newInvitationCode();
+      emailCodeHash = secureInvitationCodeHash(invitation.id, account.id, code);
+    }
+    const emailCodeExpiresAt = new Date(now.getTime() + INVITE_EMAIL_CODE_MS);
+    const reserved = await db.companyInvitation.updateMany({
+      where: {
+        id: invitation.id, status: "PENDING", expiresAt: { gt: now },
+        emailCodeHash: invitation.emailCodeHash, emailCodeExpiresAt: invitation.emailCodeExpiresAt,
+        emailCodeAttempts: invitation.emailCodeAttempts, emailCodeSends: invitation.emailCodeSends,
+        registrationVerifiedUserId: invitation.registrationVerifiedUserId,
+        OR: [
+          { emailCodeExpiresAt: null },
+          { emailCodeExpiresAt: { lte: new Date(emailCodeExpiresAt.getTime() - INVITE_EMAIL_RESEND_MS) } },
+        ],
+      },
+      data: { emailCodeHash, emailCodeExpiresAt,
+        emailCodeAttempts: activeWindow ? invitation.emailCodeAttempts : 0,
+        emailCodeSends: activeWindow ? invitation.emailCodeSends + 1 : 1 },
+    });
+    if (!reserved.count) return { error: "Зачекайте хвилину перед повторним надсиланням." };
 
-    // Транзакція для атомарності
-    return await db.$transaction(async (tx) => {
+    try {
+      await mail(invitation.email, code);
+    } catch {
+      // Only clear the same reservation; a newer code or acceptance must not be overwritten.
+      await db.companyInvitation.updateMany({
+        where: { id: invitation.id, emailCodeHash, status: "PENDING" },
+        data: { emailCodeHash: null },
+      });
+      return { error: "Не вдалося надіслати код. Спробуйте ще раз." };
+    }
+    return { success: true };
+  } catch {
+    return { error: "Не вдалося надіслати код. Спробуйте пізніше." };
+  }
+}
+
+export async function acceptInvitation(token: string, code?: string, openCompany = false) {
+  if (!readInviteToken(token)) return { error: invalidInvite };
+  const account = (await auth())?.user;
+  if (!account?.id || !account.email) return { error: inviteSignInRequired };
+  const userId = account.id;
+
+  try {
+    const result = await db.$transaction(async tx => {
+      const now = new Date();
       const invitation = await tx.companyInvitation.findUnique({
-        where: { token: token },
+        where: { token },
+        include: { company: { select: { isActive: true, deletedAt: true } } },
       });
-
-      if (!invitation || invitation.status !== "PENDING") {
-        throw new Error("Запрошення недійсне");
-      }
-
-      if (invitation.expiresAt < new Date()) {
-        await tx.companyInvitation.update({
-          where: { id: invitation.id },
-          data: { status: "EXPIRED" }
-        });
-        throw new Error("Термін дії запрошення вичерпано");
-      }
-
-      // Перевірка email
-      if (userEmail.toLowerCase() !== invitation.email.toLowerCase()) {
-        throw new Error(`Це запрошення призначене для ${invitation.email}. Ви увійшли як ${userEmail}.`);
-      }
-
-      // Перевірити чи користувач вже учасник
-      const existingMember = await tx.userCompany.findUnique({
-        where: {
-          userId_companyId: {
-            userId: userId,
-            companyId: invitation.companyId
+      if (!invitation || !validInvitation(invitation, now)) return { error: invalidInvite };
+      if (!matchesInvitationAccount(invitation, account)) return { error: wrongInviteAccount };
+      const status = invitationAuthMode(invitation, process.env, now);
+      if (status === 'reissue') return { error: pilotEnded };
+      const requiresCode = status === "code" && invitation.registrationVerifiedUserId !== userId;
+      if (requiresCode) {
+        if (invitation.emailCodeAttempts >= EMAIL_CODE_MAX_ATTEMPTS) {
+          return { error: "Забагато спроб. Запросіть новий код після завершення строку дії поточного." };
+        }
+        if (!isInvitationCodeValid(invitation, userId, code, now)) {
+          if (invitation.emailCodeHash && invitation.emailCodeExpiresAt && invitation.emailCodeExpiresAt > now &&
+            typeof code === "string" && code.trim()) {
+            await tx.companyInvitation.updateMany({
+              where: { id: invitation.id, status: "PENDING", emailCodeHash: invitation.emailCodeHash,
+                emailCodeExpiresAt: { gt: now }, emailCodeAttempts: { lt: EMAIL_CODE_MAX_ATTEMPTS } },
+              data: { emailCodeAttempts: { increment: 1 } },
+            });
           }
+          return { error: codeRequired };
         }
-      });
-
-      if (existingMember) {
-        await tx.companyInvitation.update({
-          where: { id: invitation.id },
-          data: { status: "ACCEPTED", acceptedAt: new Date() }
-        });
-        return { success: true, message: "Ви вже є учасником цієї компанії" };
       }
 
-      // Додати користувача до компанії
-      await tx.userCompany.create({
-        data: {
-          userId: userId,
-          companyId: invitation.companyId,
-          role: invitation.role,
-          isActive: true,
-        }
+      const claimed = await tx.companyInvitation.updateMany({
+        where: { id: invitation.id, status: "PENDING", expiresAt: { gt: now }, emailCodeHash: invitation.emailCodeHash,
+          company: { isActive: true, deletedAt: null },
+          ...(requiresCode ? { emailCodeExpiresAt: { gt: now }, emailCodeAttempts: { lt: EMAIL_CODE_MAX_ATTEMPTS } } : {}),
+          ...(status === "code" && !requiresCode ? { registrationVerifiedUserId: userId } : {}),
+        },
+        data: { status: "ACCEPTED", acceptedAt: now, emailCodeHash: null, emailCodeExpiresAt: null },
       });
+      if (!claimed.count) return { error: invalidInvite };
 
-      // Оновити статус запрошення
-      await tx.companyInvitation.update({
-        where: { id: invitation.id },
-        data: { status: "ACCEPTED", acceptedAt: new Date() }
-      });
-
-      // Записати в аудит
+      const memberKey = { userId_companyId: { userId, companyId: invitation.companyId } };
+      const existing = await tx.userCompany.findUnique({ where: memberKey });
+      if (!existing) {
+        await tx.userCompany.create({
+          data: { userId, companyId: invitation.companyId, role: invitation.role, isActive: true },
+        });
+      } else if (!existing.isActive) {
+        await tx.userCompany.updateMany({
+          where: { userId, companyId: invitation.companyId, isActive: false },
+          data: { isActive: true, role: invitation.role },
+        });
+      }
+      if (openCompany) {
+        await tx.user.update({ where: { id: userId }, data: { activeCompanyId: invitation.companyId } });
+      }
       await tx.companyAuditLog.create({
         data: {
-          companyId: invitation.companyId,
-          userId: userId,
-          userName: userName,
-          action: "JOIN_COMPANY",
-          details: `Користувач приєднався до компанії за запрошенням`,
-        }
+          companyId: invitation.companyId, userId, userName: account.name || invitation.email,
+          action: "JOIN_COMPANY", details: "Користувач прийняв запрошення до компанії.",
+        },
       });
-
       return { success: true };
     });
-  } catch (error: any) {
-    console.error("Error accepting invitation:", error);
-    return { error: error.message || "Помилка прийняття запрошення" };
+    if (result.success) revalidatePath("/dashboard", "layout");
+    return result;
+  } catch {
+    return { error: "Не вдалося прийняти запрошення. Спробуйте ще раз." };
   }
 }
 
-/**
- * Відхилити запрошення
- */
 export async function rejectInvitation(token: string) {
+  if (!readInviteToken(token)) return { error: invalidInvite };
+  const account = (await auth())?.user;
+  if (!account?.id || !account.email) return { error: inviteSignInRequired };
   try {
-    const invitation = await db.companyInvitation.findUnique({
-      where: { token: token }
+    const changed = await db.companyInvitation.updateMany({
+      where: { token, requiresEmailConfirmation: false, email: { equals: account.email, mode: "insensitive" },
+        OR: [{ targetUserId: account.id }, { targetUserId: null }],
+        status: "PENDING", expiresAt: { gt: new Date() } },
+      data: { status: "REJECTED", emailCodeHash: null, emailCodeExpiresAt: null },
     });
-
-    if (!invitation || invitation.status !== "PENDING") {
-      return { error: "Запрошення недійсне" };
-    }
-
-    await db.companyInvitation.update({
-      where: { id: invitation.id },
-      data: { status: "REJECTED" }
-    });
-
-    return { success: true };
-  } catch (error: any) {
-    console.error("Error rejecting invitation:", error);
-    return { error: "Помилка відхилення запрошення" };
+    return changed.count ? { success: true } : { error: invalidInvite };
+  } catch {
+    return { error: "Не вдалося відхилити запрошення." };
   }
 }

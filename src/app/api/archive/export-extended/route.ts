@@ -1,6 +1,11 @@
+import type { Prisma } from "@prisma/client";
+import { multiCompanyHydrationFilter, readMultiCompanyExportIds } from "@/lib/multi-company-archive";
 import { auth } from '@/auth';
 import { db } from '@/lib/db';
+import { getArchivePartySummaryFilters, readArchivePartyQueryParams } from '@/lib/archive-party-filters';
 import { filterAllowedCompanyIds, getActiveCompanyWithAccess } from '@/lib/company-access';
+import { isReportDatesFiltersPilot } from '@/lib/report-dates-filters-pilot';
+import { getArchiveDayBound } from '@/lib/report-periods';
 import { mapXmlToDeclaration } from '@/lib/xml-mapper';
 import { getUSDExchangeRateForDate } from '@/lib/nbu-api';
 import ExcelJS from 'exceljs';
@@ -161,6 +166,16 @@ function getXmlData61_1(xmlData: string | null | undefined): string | null {
   return null;
 }
 
+function readExportDetails(xmlData: string | null) {
+  const xml61 = getXmlData61_1(xmlData);
+  if (!xml61) return null;
+  try {
+    return mapXmlToDeclaration(xml61);
+  } catch {
+    return null;
+  }
+}
+
 function formatDateForExport(value: unknown): string {
   if (!value) return '---';
   try {
@@ -209,7 +224,8 @@ async function getShowEeDeclarationsForCompany(companyId: string): Promise<boole
 function buildWhere(params: {
   companyIds: string[];
   showEeDeclarations: boolean;
-  filters: {
+  fixedCalendar: boolean;
+  filters: ReturnType<typeof readArchivePartyQueryParams> & {
     dateFrom?: string;
     dateTo?: string;
     customsOffice?: string;
@@ -222,7 +238,7 @@ function buildWhere(params: {
     searchTerm?: string;
   };
 }): any {
-  const { companyIds, showEeDeclarations, filters } = params;
+  const { companyIds, showEeDeclarations, filters, fixedCalendar } = params;
 
   const where: any = {
     companyId: companyIds.length === 1 ? companyIds[0] : { in: companyIds },
@@ -247,15 +263,13 @@ function buildWhere(params: {
     const summaryDateFilter: any = {};
 
     if (filters.dateFrom) {
-      const fromDate = new Date(filters.dateFrom);
-      fromDate.setHours(0, 0, 0, 0);
+      const fromDate = getArchiveDayBound(filters.dateFrom, 'start', fixedCalendar);
       dateFilter.gte = fromDate;
       summaryDateFilter.gte = fromDate;
     }
 
     if (filters.dateTo) {
-      const toDate = new Date(filters.dateTo);
-      toDate.setHours(23, 59, 59, 999);
+      const toDate = getArchiveDayBound(filters.dateTo, 'end', fixedCalendar);
       dateFilter.lte = toDate;
       summaryDateFilter.lte = toDate;
     }
@@ -265,7 +279,7 @@ function buildWhere(params: {
     });
   }
 
-  const summaryFilters: any = {};
+  const summaryFilters: any = getArchivePartySummaryFilters(filters);
 
   if (filters.customsOffice) {
     summaryFilters.customsOffice = { contains: filters.customsOffice, mode: 'insensitive' as const };
@@ -351,6 +365,8 @@ export async function GET(req: Request) {
 
   const url = new URL(req.url);
   const debug = url.searchParams.get('debug') === '1';
+  const previewOnly = url.searchParams.get('preview') === '1';
+  const expectedCounts = url.searchParams.get('expectedCounts');
 
   const companyIdsRaw = getQueryStringParams(url, 'companyIds');
   let targetCompanyIds: string[];
@@ -364,9 +380,17 @@ export async function GET(req: Request) {
     targetCompanyIds = [access.companyId];
   }
 
+  const datesRequested = Boolean(getQueryStringParam(url, 'dateFrom') || getQueryStringParam(url, 'dateTo'));
+  const reportPilot = (previewOnly || expectedCounts !== null || datesRequested)
+    && await isReportDatesFiltersPilot(targetCompanyIds);
+  if ((previewOnly || expectedCounts !== null) && !reportPilot) {
+    return new Response('Not found', { status: 404 });
+  }
+
   const showEeDeclarations = await getShowEeDeclarationsForCompany(access.companyId);
 
   const filters = {
+    ...readArchivePartyQueryParams(url.searchParams),
     dateFrom: getQueryStringParam(url, 'dateFrom') || undefined,
     dateTo: getQueryStringParam(url, 'dateTo') || undefined,
     customsOffice: getQueryStringParam(url, 'customsOffice') || undefined,
@@ -453,41 +477,66 @@ export async function GET(req: Request) {
       ]
     : [];
 
-  const where = buildWhere({ companyIds: targetCompanyIds, showEeDeclarations, filters });
+  const where = buildWhere({ companyIds: targetCompanyIds, showEeDeclarations, filters, fixedCalendar: reportPilot });
+
+  const multi = new Set(targetCompanyIds).size > 1
+    ? { companyIds: targetCompanyIds, activeCompanyId: access.companyId, email: session.user.email, showEeDeclarations }
+    : null;
+  // Keep the same winning IDs for the two workbook passes. Query only IDs
+  // up front and hydrate each batch with current company access constraints.
+  const multiIds = multi ? await readMultiCompanyExportIds(multi, filters, reportPilot) : null;
+  async function readBatch<Select extends Prisma.DeclarationSelect>(
+    select: Select, cursor: string | null, offset: number, limit: number,
+  ): Promise<Prisma.DeclarationGetPayload<{ select: Select }>[]> {
+    if (!multi || !multiIds) {
+      return db.declaration.findMany({
+        where, take: limit, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        orderBy: [{ date: 'desc' }, { id: 'desc' }], select,
+      });
+    }
+    const ids = multiIds.slice(offset, offset + limit);
+    if (!ids.length) return [];
+    const rows = await db.declaration.findMany({
+      where: { ...multiCompanyHydrationFilter(multi), id: { in: ids } },
+      select: { ...select, id: true } as Select,
+    });
+    const byId = new Map(rows.map(row => [(row as { id: string }).id, row]));
+    return ids.flatMap(id => byId.has(id) ? [byId.get(id)!] : []);
+  }
 
   const paymentCodes = new Set<string>();
 
   const usdRateCache = new Map<string, number>();
 
-  // First pass: collect payment codes
+  // The preview reuses the workbook's selection and detail check, without
+  // generating a file or looking up any exchange rates.
+  let found = 0;
+  let ready = 0;
+
+  // First pass: preview counts or collect payment codes for the workbook.
   let cursorId: string | null = null;
+  let scanOffset = 0;
   const batchSize = 200;
 
   // eslint-disable-next-line no-constant-condition
   while (true) {
-    const batch: DeclPaymentScanRow[] = await db.declaration.findMany({
-      where,
-      take: batchSize,
-      ...(cursorId
-        ? {
-            cursor: { id: cursorId },
-            skip: 1,
-          }
-        : {}),
-      orderBy: [{ date: 'desc' }, { id: 'desc' }],
-      select: {
-        id: true,
-        xmlData: true,
-      },
-    });
-
-    if (batch.length === 0) break;
+    if (req.signal.aborted) return new Response(null, { status: 499 });
+    if (multiIds && scanOffset >= multiIds.length) break;
+    const batch: DeclPaymentScanRow[] = await readBatch({ id: true, xmlData: true }, cursorId, scanOffset, batchSize);
+    scanOffset += batchSize;
+    if (!batch.length) {
+      if (multiIds) continue;
+      break;
+    }
 
     for (const d of batch) {
-      const xml61 = getXmlData61_1(d.xmlData);
-      if (!xml61) continue;
+      const mapped = readExportDetails(d.xmlData);
+      if (previewOnly || expectedCounts !== null) {
+        found += 1;
+        if (mapped) ready += 1;
+      }
+      if (previewOnly || !mapped) continue;
       try {
-        const mapped = mapXmlToDeclaration(xml61);
         const goodsList = Array.isArray((mapped as any)?.goods) ? (mapped as any).goods : [];
         for (const g of goodsList) {
           const payments = Array.isArray((g as any)?.payments) ? (g as any).payments : [];
@@ -505,6 +554,19 @@ export async function GET(req: Request) {
     }
 
     cursorId = batch[batch.length - 1].id;
+  }
+
+  if (previewOnly) {
+    return Response.json({ found, ready, skipped: found - ready }, {
+      headers: { 'Cache-Control': 'private, no-store' },
+    });
+  }
+
+  if (expectedCounts !== null && (ready === 0 || expectedCounts !== `${found},${ready}`)) {
+    return new Response('Дані в архіві оновилися. Відкрийте експорт ще раз, щоб перевірити новий підсумок.', {
+      status: 409,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+    });
   }
 
   const pass = new PassThrough();
@@ -530,41 +592,22 @@ export async function GET(req: Request) {
       ws.addRow(headers).commit();
 
       let writeCursorId: string | null = null;
+      let writeOffset = 0;
 
       // eslint-disable-next-line no-constant-condition
       while (true) {
-        const batch: DeclWriteRow[] = await db.declaration.findMany({
-          where,
-          take: batchSize,
-          ...(writeCursorId
-            ? {
-                cursor: { id: writeCursorId },
-                skip: 1,
-              }
-            : {}),
-          orderBy: [{ date: 'desc' }, { id: 'desc' }],
-          select: {
-            id: true,
-            customsId: true,
-            mrn: true,
-            status: true,
-            xmlData: true,
-          },
-        });
-
-        if (batch.length === 0) break;
+        if (req.signal.aborted || (multiIds && writeOffset >= multiIds.length)) break;
+        const batch: DeclWriteRow[] = await readBatch(
+          { id: true, customsId: true, mrn: true, status: true, xmlData: true }, writeCursorId, writeOffset, batchSize,
+        );
+        writeOffset += batchSize;
+        if (!batch.length) {
+          if (multiIds) continue;
+          break;
+        }
 
         for (const d of batch) {
-          const xml61 = getXmlData61_1(d.xmlData);
-          if (!xml61) continue;
-
-          let mapped: any;
-          try {
-            mapped = mapXmlToDeclaration(xml61);
-          } catch {
-            continue;
-          }
-
+          const mapped: any = readExportDetails(d.xmlData);
           if (!mapped) continue;
 
           const header = mapped.header || {};

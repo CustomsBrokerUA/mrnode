@@ -1,9 +1,21 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useId, useSyncExternalStore } from 'react';
 import { Building2, Check, ChevronDown, X } from 'lucide-react';
 import { getUserCompanies } from '@/actions/companies';
 import { Button } from '@/components/ui';
+import { createPortal } from 'react-dom';
+import { lockDialogBackground } from '@/lib/dialog-scroll-lock';
+
+const narrowQuery = '(max-width: 767px)';
+const subscribe = (callback: () => void) => {
+    const media = window.matchMedia(narrowQuery);
+    media.addEventListener('change', callback);
+    return () => media.removeEventListener('change', callback);
+};
+const getNarrow = () => window.matchMedia(narrowQuery).matches;
+const getServerNarrow = () => false;
+
 
 interface Company {
     id: string;
@@ -14,76 +26,83 @@ interface Company {
 interface CompanyFilterProps {
     onFilterChange: (companyIds: string[]) => void;
     activeCompanyId: string;
+    enableMobileSheet?: boolean;
 }
 
-export default function CompanyFilter({ onFilterChange, activeCompanyId }: CompanyFilterProps) {
+export default function CompanyFilter({ onFilterChange, activeCompanyId, enableMobileSheet = false }: CompanyFilterProps) {
     const [companies, setCompanies] = useState<Company[]>([]);
     const [selectedCompanyIds, setSelectedCompanyIds] = useState<string[]>([]);
     const [isOpen, setIsOpen] = useState(false);
     const [filterMode, setFilterMode] = useState<'active' | 'selected' | 'all'>('active');
     const dropdownRef = useRef<HTMLDivElement>(null);
+    const panelRef = useRef<HTMLDivElement>(null);
+    const closeRef = useRef<HTMLButtonElement>(null);
+    const id = useId();
+    const narrow = useSyncExternalStore(subscribe, getNarrow, getServerNarrow);
+    const useSheet = enableMobileSheet && narrow;
+    const notify = useRef(onFilterChange);
+    const lastEmitted = useRef<string | null>(null);
+    useEffect(() => { notify.current = onFilterChange; }, [onFilterChange]);
+    const effectiveSelected = filterMode === 'active' ? (activeCompanyId ? [activeCompanyId] : [])
+        : filterMode === 'all' ? companies.map(company => company.id) : selectedCompanyIds;
 
-    // Load companies on mount
+
     useEffect(() => {
-        loadCompanies();
-        loadFilterFromStorage();
-    }, []);
-
-    // Close dropdown when clicking outside
-    useEffect(() => {
-        const handleClickOutside = (event: MouseEvent) => {
-            if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
-                setIsOpen(false);
-            }
-        };
-
-        document.addEventListener('mousedown', handleClickOutside);
-        return () => document.removeEventListener('mousedown', handleClickOutside);
-    }, []);
-
-    // Apply filter when selection changes
-    useEffect(() => {
-        applyFilter();
-    }, [selectedCompanyIds, filterMode, activeCompanyId]);
-
-    const loadCompanies = async () => {
-        const result = await getUserCompanies(false);
-        if (result.success && result.companies) {
-            const nextCompanies = result.companies.map(c => ({
-                id: c.id,
-                name: c.name,
-                edrpou: c.edrpou
-            }));
-            setCompanies(nextCompanies);
-
-            // Validate persisted selection against current user's companies
-            const companyIdSet = new Set(nextCompanies.map(c => c.id));
-            const validSelected = selectedCompanyIds.filter(id => companyIdSet.has(id));
-            if (filterMode !== 'active' && validSelected.length === 0) {
-                setSelectedCompanyIds([]);
-                setFilterMode('active');
-                saveFilterToStorage([], 'active');
-            } else if (validSelected.length !== selectedCompanyIds.length) {
-                setSelectedCompanyIds(validSelected);
-                if (filterMode === 'selected') {
-                    saveFilterToStorage(validSelected, 'selected');
+        let mounted = true;
+        getUserCompanies(false).then(result => {
+            if (!mounted || !result.success || !result.companies) return;
+            const available = result.companies.map(({ id, name, edrpou }) => ({ id, name, edrpou }));
+            setCompanies(available);
+            try {
+                const stored = JSON.parse(localStorage.getItem('companyFilter') || 'null');
+                if (stored?.mode === 'all') {
+                    setFilterMode('all');
+                    setSelectedCompanyIds(available.map(company => company.id));
+                } else if (stored?.mode === 'selected' && Array.isArray(stored.selectedCompanyIds)) {
+                    const ids = available.filter(company => stored.selectedCompanyIds.includes(company.id)).map(company => company.id);
+                    if (ids.length) {
+                        setSelectedCompanyIds(ids);
+                        setFilterMode('selected');
+                    }
                 }
+            } catch {
+                // Storage can be unavailable; the active company is the default.
             }
-        }
-    };
+        }).catch(() => {});
+        return () => { mounted = false; };
+    }, []);
 
-    const loadFilterFromStorage = () => {
-        try {
-            const stored = localStorage.getItem('companyFilter');
-            if (stored) {
-                const { selectedCompanyIds: ids, mode } = JSON.parse(stored);
-                setSelectedCompanyIds(ids || []);
-                setFilterMode(mode || 'active');
-            }
-        } catch (error) {
-            console.error('Error loading filter from storage:', error);
-        }
-    };
+    useEffect(() => {
+        if (!isOpen || useSheet) return;
+        const outside = (event: MouseEvent) => {
+            if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) setIsOpen(false);
+        };
+        document.addEventListener('mousedown', outside);
+        return () => document.removeEventListener('mousedown', outside);
+    }, [isOpen, useSheet]);
+
+    useEffect(() => {
+        if (!isOpen || !useSheet) return;
+        const opener = dropdownRef.current?.querySelector('button');
+        const unlock = lockDialogBackground();
+        closeRef.current?.focus({ preventScroll: true });
+        return () => {
+            unlock();
+            opener?.focus({ preventScroll: true });
+        };
+    }, [isOpen, useSheet]);
+
+    useEffect(() => {
+        const selected = filterMode === 'all' ? companies.map(company => company.id) :
+            filterMode === 'selected' ? selectedCompanyIds : [];
+        const allowed = new Set(companies.map(company => company.id));
+        const valid = selected.filter(value => allowed.has(value));
+        const next = valid.length ? valid : activeCompanyId ? [activeCompanyId] : [];
+        const key = JSON.stringify(next);
+        if (lastEmitted.current === key) return;
+        lastEmitted.current = key;
+        notify.current(next);
+    }, [activeCompanyId, companies, filterMode, selectedCompanyIds]);
 
     const saveFilterToStorage = (ids: string[], mode: 'active' | 'selected' | 'all') => {
         try {
@@ -96,41 +115,14 @@ export default function CompanyFilter({ onFilterChange, activeCompanyId }: Compa
         }
     };
 
-    const applyFilter = () => {
-        let companyIds: string[] = [];
-
-        if (filterMode === 'active') {
-            companyIds = [activeCompanyId];
-        } else if (filterMode === 'all') {
-            // On initial mount companies might not be loaded yet.
-            // Fall back to the stored selection to avoid temporarily resetting to active company.
-            companyIds = companies.length > 0 ? companies.map(c => c.id) : selectedCompanyIds;
-        } else {
-            companyIds = selectedCompanyIds;
-        }
-
-        if (companies.length > 0) {
-            const companyIdSet = new Set(companies.map(c => c.id));
-            companyIds = companyIds.filter(id => companyIdSet.has(id));
-        }
-
-        // Avoid emitting empty company list for non-active modes while data is still loading.
-        // Empty array is treated as "no companyIds" upstream and falls back to active company.
-        if ((filterMode === 'all' || filterMode === 'selected') && companyIds.length === 0) {
-            if (activeCompanyId) {
-                onFilterChange([activeCompanyId]);
-            }
+    const handleToggleCompany = (companyId: string) => {
+        const newSelected = effectiveSelected.includes(companyId)
+            ? effectiveSelected.filter(id => id !== companyId)
+            : [...effectiveSelected, companyId];
+        if (!newSelected.length) {
+            handleSelectActive();
             return;
         }
-
-        onFilterChange(companyIds);
-    };
-
-    const handleToggleCompany = (companyId: string) => {
-        const newSelected = selectedCompanyIds.includes(companyId)
-            ? selectedCompanyIds.filter(id => id !== companyId)
-            : [...selectedCompanyIds, companyId];
-
         setSelectedCompanyIds(newSelected);
         setFilterMode('selected');
         saveFilterToStorage(newSelected, 'selected');
@@ -171,119 +163,151 @@ export default function CompanyFilter({ onFilterChange, activeCompanyId }: Compa
         return null;
     }
 
-    return (
-        <div className="relative" ref={dropdownRef}>
-            <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setIsOpen(!isOpen)}
-                className="flex items-center gap-2"
-            >
-                <Building2 className="w-4 h-4" />
-                <span className="hidden sm:inline">{getFilterLabel()}</span>
-                <ChevronDown className={`w-4 h-4 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
-            </Button>
-
-            {isOpen && (
-                <div className="absolute right-0 mt-2 w-80 bg-white dark:bg-slate-900 rounded-lg shadow-xl border border-slate-200 dark:border-slate-800 z-50">
-                    {/* Header */}
-                    <div className="p-3 border-b border-slate-200 dark:border-slate-800">
-                        <div className="flex items-center justify-between mb-2">
-                            <h3 className="font-semibold text-slate-900 dark:text-white">
-                                Фільтр компаній
-                            </h3>
-                            <button
-                                onClick={() => setIsOpen(false)}
-                                className="p-1 hover:bg-slate-100 dark:hover:bg-slate-800 rounded"
-                            >
-                                <X className="w-4 h-4" />
-                            </button>
-                        </div>
-                        <div className="flex gap-2">
-                            <button
-                                onClick={handleSelectActive}
-                                className={`px-2 py-1 text-xs rounded ${filterMode === 'active'
-                                        ? 'bg-brand-teal text-white'
-                                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
-                                    }`}
-                            >
-                                Тільки активна
-                            </button>
-                            <button
-                                onClick={handleSelectAll}
-                                className={`px-2 py-1 text-xs rounded ${filterMode === 'all'
-                                        ? 'bg-brand-teal text-white'
-                                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
-                                    }`}
-                            >
-                                Всі
-                            </button>
-                            {selectedCompanyIds.length > 0 && filterMode === 'selected' && (
-                                <button
-                                    onClick={handleClear}
-                                    className="px-2 py-1 text-xs rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400"
-                                >
-                                    Скинути
-                                </button>
-                            )}
-                        </div>
-                    </div>
-
-                    {/* Company List */}
-                    <div className="max-h-80 overflow-y-auto p-2">
-                        {companies.map((company) => {
-                            const isSelected = selectedCompanyIds.includes(company.id);
-                            const isActive = company.id === activeCompanyId;
-
-                            return (
-                                <button
-                                    key={company.id}
-                                    onClick={() => handleToggleCompany(company.id)}
-                                    className={`w-full flex items-center gap-3 p-2 rounded-lg transition-colors ${isSelected
-                                            ? 'bg-brand-teal/10 dark:bg-brand-teal/20'
-                                            : 'hover:bg-slate-100 dark:hover:bg-slate-800'
-                                        }`}
-                                >
-                                    <div className={`w-5 h-5 rounded border-2 flex items-center justify-center flex-shrink-0 ${isSelected
-                                            ? 'border-brand-teal bg-brand-teal'
-                                            : 'border-slate-300 dark:border-slate-600'
-                                        }`}>
-                                        {isSelected && <Check className="w-3 h-3 text-white" />}
-                                    </div>
-                                    <div className="flex-1 text-left min-w-0">
-                                        <div className="flex items-center gap-2">
-                                            <p className="font-medium text-slate-900 dark:text-white truncate">
-                                                {company.name}
-                                            </p>
-                                            {isActive && (
-                                                <span className="px-1.5 py-0.5 text-xs bg-brand-teal/10 text-brand-teal rounded flex-shrink-0">
-                                                    Активна
-                                                </span>
-                                            )}
-                                        </div>
-                                        <p className="text-xs text-slate-500 dark:text-slate-400">
-                                            {company.edrpou}
-                                        </p>
-                                    </div>
-                                </button>
-                            );
-                        })}
-                    </div>
-
-                    {/* Footer */}
-                    <div className="p-3 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
-                        {filterMode === 'selected' && selectedCompanyIds.length > 0 && (
-                            <p>Вибрано {selectedCompanyIds.length} з {companies.length} компаній</p>
-                        )}
-                        {filterMode === 'all' && (
-                            <p>Показуються дані всіх компаній</p>
-                        )}
-                        {filterMode === 'active' && (
-                            <p>Показуються дані тільки активної компанії</p>
-                        )}
-                    </div>
+    const panel = (
+        <div ref={panelRef} id={`${id}-panel`} role={useSheet ? 'dialog' : undefined}
+            aria-modal={useSheet ? true : undefined} aria-labelledby={`${id}-title`}
+            className={useSheet
+                ? 'absolute inset-x-0 bottom-0 flex max-h-[85dvh] min-w-0 flex-col rounded-t-2xl border-t border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900'
+                : 'absolute right-0 z-50 mt-2 w-80 rounded-lg border border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900'}
+            onKeyDown={event => {
+                if (event.key === 'Escape') {
+                    event.preventDefault();
+                    setIsOpen(false);
+                    if (!useSheet) dropdownRef.current?.querySelector('button')?.focus();
+                }
+                if (event.key !== 'Tab' || !useSheet) return;
+                const buttons = panelRef.current?.querySelectorAll<HTMLButtonElement>('button:not([disabled])');
+                const first = buttons?.[0], last = buttons && buttons[buttons.length - 1];
+                if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+                if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+            }}>
+            {/* Header */}
+            <div className="shrink-0 p-3 border-b border-slate-200 dark:border-slate-800">
+                <div className="flex items-center justify-between mb-2">
+                    <h3 id={`${id}-title`} className="font-semibold text-slate-900 dark:text-white">
+                        Фільтр компаній
+                    </h3>
+                    <button
+                        type="button"
+                        ref={closeRef}
+                        aria-label="Закрити вибір компаній"
+                        onClick={() => setIsOpen(false)}
+                        className={useSheet ? 'grid h-11 w-11 place-items-center rounded hover:bg-slate-100 dark:hover:bg-slate-800' : 'rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800'}
+                    >
+                        <X className="w-4 h-4" />
+                    </button>
                 </div>
-            )}
+                <div className="flex flex-wrap gap-2">
+                    <button
+                        type="button"
+                        onClick={handleSelectActive}
+                        aria-pressed={filterMode === 'active'}
+                        className={`px-2 py-1 text-xs rounded ${useSheet ? 'min-h-11' : ''} ${filterMode === 'active'
+                                ? 'bg-brand-teal text-white'
+                                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                            }`}
+                    >
+                        Тільки активна
+                    </button>
+                    <button
+                        type="button"
+                        onClick={handleSelectAll}
+                        aria-pressed={filterMode === 'all'}
+                        className={`px-2 py-1 text-xs rounded ${useSheet ? 'min-h-11' : ''} ${filterMode === 'all'
+                                ? 'bg-brand-teal text-white'
+                                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                            }`}
+                    >
+                        Всі
+                    </button>
+                    {selectedCompanyIds.length > 0 && filterMode === 'selected' && (
+                        <button
+                            type="button"
+                            onClick={handleClear}
+                            className={`px-2 py-1 text-xs rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 ${useSheet ? 'min-h-11' : ''}`}
+                        >
+                            Скинути
+                        </button>
+                    )}
+                </div>
+            </div>
+
+            {/* Company List */}
+            <div className={useSheet ? 'min-h-0 overflow-y-auto overscroll-contain p-2' : 'max-h-80 overflow-y-auto p-2'}>
+                {companies.map((company) => {
+                    const isSelected = effectiveSelected.includes(company.id);
+                    const isActive = company.id === activeCompanyId;
+
+                    return (
+                        <button
+                            key={company.id}
+                            type="button"
+                            aria-pressed={isSelected}
+                            onClick={() => handleToggleCompany(company.id)}
+                            className={`w-full flex items-center gap-3 p-2 rounded-lg transition-colors ${useSheet ? 'min-h-12' : ''} ${isSelected
+                                    ? 'bg-brand-teal/10 dark:bg-brand-teal/20'
+                                    : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+                                }`}
+                        >
+                            <div className={`w-5 h-5 rounded border-2 flex items-center justify-center flex-shrink-0 ${isSelected
+                                    ? 'border-brand-teal bg-brand-teal'
+                                    : 'border-slate-300 dark:border-slate-600'
+                                }`}>
+                                {isSelected && <Check className="w-3 h-3 text-white" />}
+                            </div>
+                            <div className="flex-1 text-left min-w-0">
+                                <div className={useSheet ? "flex flex-wrap items-center gap-x-2 gap-y-0.5" : "flex items-center gap-2"}>
+                                    <p className={`font-medium text-slate-900 dark:text-white ${useSheet ? "break-words [overflow-wrap:anywhere]" : "truncate"}`}>
+                                        {company.name}
+                                    </p>
+                                    {isActive && (
+                                        <span className="px-1.5 py-0.5 text-xs bg-brand-teal/10 text-brand-teal rounded flex-shrink-0">
+                                            Активна
+                                        </span>
+                                    )}
+                                </div>
+                                <p className="text-xs text-slate-500 dark:text-slate-400">
+                                    {company.edrpou}
+                                </p>
+                            </div>
+                        </button>
+                    );
+                })}
+            </div>
+
+            {/* Footer */}
+            <div className="shrink-0 space-y-2 border-t border-slate-200 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                {filterMode === 'selected' && selectedCompanyIds.length > 0 && (
+                    <p>Вибрано {selectedCompanyIds.length} з {companies.length} компаній</p>
+                )}
+                {filterMode === 'all' && (
+                    <p>Показуються дані всіх компаній</p>
+                )}
+                {filterMode === 'active' && (
+                    <p>Показуються дані тільки активної компанії</p>
+                )}
+                {useSheet && <Button type="button" variant="primary" className="min-h-11 w-full" onClick={() => setIsOpen(false)}>Готово</Button>}
+            </div>
+        </div>
+    );
+
+    return (
+        <div className="relative min-w-0" ref={dropdownRef}>
+            <Button type="button" variant="outline" size="sm"
+                aria-label={`Фільтр компаній: ${getFilterLabel()}`}
+                aria-expanded={isOpen} aria-controls={isOpen ? `${id}-panel` : undefined}
+                onClick={() => setIsOpen(open => !open)}
+                className={`flex max-w-full items-center gap-2 ${useSheet ? 'min-h-11' : ''}`}>
+                <Building2 aria-hidden="true" className="h-4 w-4 shrink-0" />
+                <span className={useSheet ? 'truncate' : 'hidden truncate sm:inline'}>{useSheet ? 'Компанії' : getFilterLabel()}</span>
+                <ChevronDown aria-hidden="true" className={`h-4 w-4 shrink-0 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+            </Button>
+            {isOpen && (useSheet ? createPortal(
+                <div className="fixed inset-0 z-[70]">
+                    <div className="absolute inset-0 bg-black/40" onClick={() => setIsOpen(false)} />
+                    {panel}
+                </div>, document.body
+            ) : panel)}
         </div>
     );
 }

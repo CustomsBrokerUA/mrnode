@@ -1,6 +1,9 @@
 'use client';
 
 import React, { useCallback, useState, useMemo, useRef, useEffect } from "react";
+import { isStoredCompanySelectionEligible, rememberArchiveReturn, takeArchiveReturn, type ArchiveReturnQuery, type ArchiveReturnState } from './archive-return-state';
+import ResponsivePilotView from './components/archive-views/responsive-pilot-view';
+import ExcelExportPreview from './components/archive-modals/excel-export-preview';
 import { Button, Input, cn } from "@/components/ui";
 import { Search, FileSpreadsheet, Eye, Trash2, Calendar, ChevronLeft, ChevronRight, ArrowUpDown, ArrowUp, ArrowDown, SlidersHorizontal, X, Download, RotateCcw, Table, LayoutGrid, List } from "lucide-react";
 // No router needed - all state is client-side
@@ -9,14 +12,14 @@ import { getArchiveStatistics } from "@/actions/declarations";
 import { getDeclarationsPaginated } from "@/actions/declarations";
 import { getArchiveStatsSettings, updateArchiveStatsSettings } from "@/actions/company-settings";
 import { Declaration, DeclarationWithRawData, SortColumn } from './types';
-import { statusStyles, statusLabels, DEFAULT_STATS_SETTINGS, DEFAULT_EXPORT_COLUMNS } from './constants';
-import { getRawData, formatRegisteredDate, decodeWindows1251, getMDNumber } from './utils';
+import { DEFAULT_STATS_SETTINGS, DEFAULT_EXPORT_COLUMNS } from './constants';
+import { getRawData, decodeWindows1251 } from './utils';
 import { exportExtendedGoodsToExcel } from './export-utils';
 import ArchiveStatistics from './components/archive-statistics';
-import VirtualizedTableView from './components/virtualized-table-view';
 import { TabControl } from './components/archive-header';
 import { QuickPreviewModal, DeletePeriodModal, StatisticsSettingsModal } from './components/archive-modals';
 import { FiltersPanel } from './components/archive-filters';
+import InteractiveFilters from './components/archive-filters/mobile-filters';
 import { TableView, CardsView, CompactView } from './components/archive-views';
 import {
     useArchiveData,
@@ -25,6 +28,8 @@ import {
     useArchiveDelete
 } from './hooks';
 import CompanyFilter from '@/components/company-filter';
+import { setArchivePartyQueryParams } from '@/lib/archive-party-filters';
+import { BACKGROUND_SYNC_UPDATED_EVENT } from '@/components/background-sync-indicator';
 
 interface ArchiveStatistics {
     total: number;
@@ -48,16 +53,29 @@ interface ArchivePageClientProps {
     activeTab?: 'list60' | 'list61';
     statistics?: ArchiveStatistics | null;
     activeCompanyId?: string;
+    archiveFormPilot?: boolean;
+    archiveReturnUserId?: string;
 }
 
 export default function ArchivePageClient({
     declarations,
+    total,
+    totalPages: initialTotalPages,
+    archiveFormPilot = false,
+    archiveReturnUserId = '',
     activeCompanyId = ''
 }: ArchivePageClientProps) {
     // Safety check: ensure declarations is always an array
     const initialDeclarations = Array.isArray(declarations) ? declarations : [];
     const [loadedDeclarations, setLoadedDeclarations] = useState<Declaration[]>(initialDeclarations);
     const [isListLoading, setIsListLoading] = useState(false);
+    const [backgroundSyncVersion, setBackgroundSyncVersion] = useState(0);
+
+    useEffect(() => {
+        const refresh = () => setBackgroundSyncVersion(version => version + 1);
+        window.addEventListener(BACKGROUND_SYNC_UPDATED_EVENT, refresh);
+        return () => window.removeEventListener(BACKGROUND_SYNC_UPDATED_EVENT, refresh);
+    }, []);
     const [activeTab, setActiveTab] = useState<'list60' | 'list61'>('list61');
     const [searchTerm, setSearchTerm] = useState("");
     const [showDeletePeriodModal, setShowDeletePeriodModal] = useState(false);
@@ -83,8 +101,8 @@ export default function ArchivePageClient({
     const [currentPage, setCurrentPage] = useState(1);
     const [itemsPerPage, setItemsPerPage] = useState<number>(20);
 
-    const [serverTotal, setServerTotal] = useState<number>(initialDeclarations.length);
-    const [serverTotalPages, setServerTotalPages] = useState<number>(1);
+    const [serverTotal, setServerTotal] = useState<number>(total ?? initialDeclarations.length);
+    const [serverTotalPages, setServerTotalPages] = useState<number>(initialTotalPages ?? 1);
 
     // Sorting state - read from URL or props
     const [sortColumn, setSortColumn] = useState<SortColumn | null>(null);
@@ -94,7 +112,7 @@ export default function ArchivePageClient({
     const [filterDateFrom, setFilterDateFrom] = useState<string>('');
     const [filterDateTo, setFilterDateTo] = useState<string>('');
     const [filterCustomsOffice, setFilterCustomsOffice] = useState<string>('');
-    const [filterCurrency, setFilterCurrency] = useState<string>('all');
+    const [desktopFilterCurrency, setFilterCurrency] = useState<string>('all');
     const [filterConsignor, setFilterConsignor] = useState<string>('');
     const [filterConsignee, setFilterConsignee] = useState<string>('');
     const [filterRepresentative, setFilterRepresentative] = useState<string>('');
@@ -105,6 +123,43 @@ export default function ArchivePageClient({
     const [filterDeclarationType, setFilterDeclarationType] = useState<string>('');
     const [showFilters, setShowFilters] = useState(false);
     const [selectedCompanyIds, setSelectedCompanyIds] = useState<string[]>([]);
+    const companySelectionRef = useRef(activeCompanyId);
+    const archiveRoot = useRef<HTMLDivElement>(null);
+    const pendingArchiveScroll = useRef<ArchiveReturnState | null>(null);
+    const [isRestoringArchive, setIsRestoringArchive] = useState(false);
+
+    const sanitizedSelectedCompanyIds = useMemo(() => {
+        return Array.isArray(selectedCompanyIds)
+            ? selectedCompanyIds.map((id) => String(id || '').trim()).filter(Boolean)
+            : [];
+    }, [selectedCompanyIds]);
+
+    // The experimental layout follows one company, never a combined view.
+    const pilotLayout = archiveFormPilot && activeTab === 'list61' &&
+        (sanitizedSelectedCompanyIds.length === 0 ||
+            (sanitizedSelectedCompanyIds.length === 1 && sanitizedSelectedCompanyIds[0] === activeCompanyId));
+    // Archive filters can query any selected, authorized companies. Keep the
+    // single-company gate above for the experimental list and return flow only.
+    const mobileFilterPilot = archiveFormPilot && activeTab === 'list61' && isMobile;
+    const filterCurrency = mobileFilterPilot ? 'all' : desktopFilterCurrency;
+    const mobileFilterValues = useMemo(() => ({
+        dateFrom: filterDateFrom, dateTo: filterDateTo, customsOffice: filterCustomsOffice,
+        consignor: filterConsignor, consignee: filterConsignee, representative: filterRepresentative,
+        carrier: filterCarrier, bank: filterBank, contractHolder: filterContractHolder,
+        hsCode: filterHSCode, declarationType: filterDeclarationType,
+    }), [filterDateFrom, filterDateTo, filterCustomsOffice, filterConsignor, filterConsignee,
+        filterRepresentative, filterCarrier, filterBank, filterContractHolder, filterHSCode, filterDeclarationType]);
+    const mobileFilterSetters = {
+        dateFrom: setFilterDateFrom, dateTo: setFilterDateTo, customsOffice: setFilterCustomsOffice,
+        consignor: setFilterConsignor, consignee: setFilterConsignee, representative: setFilterRepresentative,
+        carrier: setFilterCarrier, bank: setFilterBank, contractHolder: setFilterContractHolder,
+        hsCode: setFilterHSCode, declarationType: setFilterDeclarationType,
+    };
+    const resetArchiveFilters = () => {
+        Object.values(mobileFilterSetters).forEach(setter => setter(''));
+        setFilterCurrency('all');
+        setCurrentPage(1);
+    };
 
     const searchPlaceholder = useMemo(() => {
         if (activeTab === 'list60') {
@@ -148,14 +203,8 @@ export default function ArchivePageClient({
         filterDeclarationType,
     ]);
 
-    const sanitizedSelectedCompanyIds = useMemo(() => {
-        return Array.isArray(selectedCompanyIds)
-            ? selectedCompanyIds.map((id) => String(id || '').trim()).filter(Boolean)
-            : [];
-    }, [selectedCompanyIds]);
-
-    // Quick preview state
     const [previewDoc, setPreviewDoc] = useState<DeclarationWithRawData | null>(null);
+    const openPreview = setPreviewDoc;
 
     // Grouping state
     const [groupByDate, setGroupByDate] = useState(false);
@@ -177,10 +226,10 @@ export default function ArchivePageClient({
     }, []);
 
     useEffect(() => {
-        if (isMobile && viewMode !== 'compact') {
+        if (!pilotLayout && isMobile && viewMode !== 'compact') {
             setViewMode('compact');
         }
-    }, [isMobile, viewMode]);
+    }, [isMobile, pilotLayout, viewMode]);
 
     // Load settings from localStorage after mount to avoid hydration issues
     useEffect(() => {
@@ -267,15 +316,89 @@ export default function ArchivePageClient({
         }
     }, [activeTab]);
 
+    // A normal link to Details snapshots the current archive history entry.
+    // On Back, requery the saved page before scrolling the dashboard's <main>.
+    useEffect(() => {
+        const restore = () => {
+            let selectionEligible = false;
+            try {
+                selectionEligible = pilotLayout &&
+                    isStoredCompanySelectionEligible(window.localStorage.getItem('companyFilter'), activeCompanyId);
+            } catch { /* no saved state in browsers that disallow preferences */ }
+            const scope = archiveFormPilot && archiveReturnUserId && activeCompanyId
+                ? { userId: archiveReturnUserId, companyId: activeCompanyId } : null;
+            const saved = takeArchiveReturn(window, scope, selectionEligible);
+            if (!saved) return;
+            pendingArchiveScroll.current = saved;
+            setIsRestoringArchive(true);
+            const { query: q } = saved;
+            setSearchTerm(q.search);
+            setFilterDateFrom(q.filters.dateFrom);
+            setFilterDateTo(q.filters.dateTo);
+            setFilterCustomsOffice(q.filters.customsOffice);
+            setFilterCurrency(q.filters.currency);
+            setFilterConsignor(q.filters.consignor);
+            setFilterConsignee(q.filters.consignee);
+            setFilterRepresentative(q.filters.representative);
+            setFilterCarrier(q.filters.carrier);
+            setFilterBank(q.filters.bank);
+            setFilterContractHolder(q.filters.contractHolder);
+            setFilterHSCode(q.filters.hsCode);
+            setFilterDeclarationType(q.filters.declarationType);
+            setCurrentPage(q.page);
+            setItemsPerPage(q.pageSize);
+            setSortColumn(q.sortColumn);
+            setSortDirection(q.sortDirection);
+            setViewMode(saved.viewMode);
+            setGroupByDate(saved.groupByDate);
+            setShowFilters(saved.showFilters);
+        };
+        restore();
+        window.addEventListener('popstate', restore);
+        return () => window.removeEventListener('popstate', restore);
+    }, [activeCompanyId, archiveFormPilot, archiveReturnUserId, pilotLayout]);
+
+    const readReturnQuery = (): ArchiveReturnQuery => ({
+        search: searchTerm,
+        filters: {
+            dateFrom: filterDateFrom, dateTo: filterDateTo, customsOffice: filterCustomsOffice,
+            currency: filterCurrency, consignor: filterConsignor, consignee: filterConsignee,
+            representative: filterRepresentative, carrier: filterCarrier, bank: filterBank,
+            contractHolder: filterContractHolder, hsCode: filterHSCode, declarationType: filterDeclarationType,
+        },
+        page: currentPage, pageSize: itemsPerPage, sortColumn, sortDirection,
+    });
+
+    const onOpenPilotDetails = (id: string) => {
+        if (!pilotLayout || !archiveReturnUserId || !activeCompanyId) return;
+        const top = archiveRoot.current?.closest('main')?.scrollTop ?? window.scrollY;
+        rememberArchiveReturn(window, { userId: archiveReturnUserId, companyId: activeCompanyId }, id, {
+            query: readReturnQuery(), viewMode, groupByDate, showFilters, top,
+        });
+    };
+
     // Loading state for tab switching
     const [isProcessing, setIsProcessing] = useState(false);
 
-    // Load declarations from server based on active filters.
-    // We fetch only the current page to keep memory usage bounded.
+    // The pilot receives a true, counted first page from the same action. Avoid
+    // repeating that request on hydration, including the active-company selector's
+    // initial callback. Once filters change, never reuse the old seeded results.
+    const mayReuseSeed = useRef(archiveFormPilot);
+    const [archiveLoadError, setArchiveLoadError] = useState(false);
     useEffect(() => {
+        const emptyFilters = !searchTerm && !filterDateFrom && !filterDateTo && !filterCustomsOffice &&
+            filterCurrency === 'all' && !filterConsignor && !filterConsignee && !filterRepresentative &&
+            !filterCarrier && !filterBank && !filterContractHolder && !filterHSCode && !filterDeclarationType;
+        const requested = readReturnQuery();
+        if (mayReuseSeed.current && !pendingArchiveScroll.current && pilotLayout && emptyFilters && backgroundSyncVersion === 0 &&
+            currentPage === 1 && itemsPerPage === 20 && sortColumn === null && sortDirection === 'desc') return;
+        mayReuseSeed.current = false;
         let cancelled = false;
+        let firstFrame = 0;
+        let secondFrame = 0;
         const timer = setTimeout(() => {
             setIsListLoading(true);
+            setArchiveLoadError(false);
 
             (async () => {
                 try {
@@ -308,6 +431,30 @@ export default function ArchivePageClient({
                         const total = Number((result as any)?.total);
                         const totalPages = Number((result as any)?.totalPages);
 
+                        const saved = pendingArchiveScroll.current;
+                        if (saved && pilotLayout && JSON.stringify(saved.query) === JSON.stringify(requested)) {
+                            const boundedPage = Number.isFinite(totalPages) && totalPages >= 0
+                                ? Math.min(requested.page, Math.max(totalPages, 1)) : requested.page;
+                            if (boundedPage !== requested.page) {
+                                pendingArchiveScroll.current = { ...saved, query: { ...saved.query, page: boundedPage } };
+                                setCurrentPage(boundedPage);
+                            } else {
+                                pendingArchiveScroll.current = null;
+                                setIsRestoringArchive(false);
+                                firstFrame = window.requestAnimationFrame(() => {
+                                    secondFrame = window.requestAnimationFrame(() => {
+                                        const main = archiveRoot.current?.closest('main');
+                                        if (main) main.scrollTo({ top: saved.top, behavior: 'instant' });
+                                        else window.scrollTo({ top: saved.top, behavior: 'instant' });
+                                    });
+                                });
+                            }
+                        } else if (saved) {
+                            // A new search/filter made the pending location obsolete.
+                            pendingArchiveScroll.current = null;
+                            setIsRestoringArchive(false);
+                        }
+
                         if (Array.isArray(decls)) {
                             setLoadedDeclarations(decls);
                         }
@@ -328,6 +475,12 @@ export default function ArchivePageClient({
                             setServerTotalPages(fallbackTotalPages);
                         }
                     }
+                } catch {
+                    if (!cancelled) {
+                        pendingArchiveScroll.current = null;
+                        setIsRestoringArchive(false);
+                        setArchiveLoadError(true);
+                    }
                 } finally {
                     if (!cancelled) {
                         setIsListLoading(false);
@@ -339,8 +492,12 @@ export default function ArchivePageClient({
         return () => {
             cancelled = true;
             clearTimeout(timer);
+            window.cancelAnimationFrame(firstFrame);
+            window.cancelAnimationFrame(secondFrame);
         };
     }, [
+        pilotLayout,
+        backgroundSyncVersion,
         activeTab,
         currentPage,
         itemsPerPage,
@@ -420,16 +577,19 @@ export default function ArchivePageClient({
 
     const [serverStatistics, setServerStatistics] = useState<any | null>(null);
     const [isStatsLoading, setIsStatsLoading] = useState(false);
+    const [statsExpanded, setStatsExpanded] = useState(false);
+    const [statsError, setStatsError] = useState(false);
 
     // Server-side statistics (for full DB, not just the currently loaded declarations)
     useEffect(() => {
-        if (activeTab !== 'list61') {
+        if (activeTab !== 'list61' || (pilotLayout && !statsExpanded)) {
             return;
         }
 
         let cancelled = false;
         const timer = setTimeout(() => {
             setIsStatsLoading(true);
+            setStatsError(false);
 
             (async () => {
                 try {
@@ -456,6 +616,8 @@ export default function ArchivePageClient({
                     if (!cancelled) {
                         setServerStatistics(stats);
                     }
+                } catch {
+                    if (!cancelled) setStatsError(true);
                 } finally {
                     if (!cancelled) {
                         setIsStatsLoading(false);
@@ -469,6 +631,9 @@ export default function ArchivePageClient({
             clearTimeout(timer);
         };
     }, [
+        pilotLayout,
+        statsExpanded,
+        backgroundSyncVersion,
         activeTab,
         filters.dateFrom,
         filters.dateTo,
@@ -630,54 +795,70 @@ export default function ArchivePageClient({
         setCurrentPage(1);
     };
 
-    // Extended export function (one row per goods item)
-    const handleExtendedExport = async (e?: React.MouseEvent) => {
+    const [excelPreviewQuery, setExcelPreviewQuery] = useState<string | null>(null);
+    useEffect(() => {
+        setExcelPreviewQuery(null);
+    }, [activeCompanyId, pilotLayout]);
+
+    const buildExtendedExportQuery = (debug: boolean) => {
+        const params = new URLSearchParams();
+
+        if (filterDateFrom) params.set('dateFrom', filterDateFrom);
+        if (filterDateTo) params.set('dateTo', filterDateTo);
+        if (filterCustomsOffice) params.set('customsOffice', filterCustomsOffice);
+        if (filterCurrency && filterCurrency !== 'all') params.set('currency', filterCurrency);
+        if (filterConsignor) params.set('consignor', filterConsignor);
+        if (filterConsignee) params.set('consignee', filterConsignee);
+        setArchivePartyQueryParams(params, filters);
+        if (filterContractHolder) params.set('contractHolder', filterContractHolder);
+        if (filterHSCode) params.set('hsCode', filterHSCode);
+        if (filterDeclarationType) params.set('declarationType', filterDeclarationType);
+        if (searchTerm) params.set('searchTerm', searchTerm);
+
+        if (sanitizedSelectedCompanyIds.length > 0) {
+            params.set('companyIds', sanitizedSelectedCompanyIds.join(','));
+        } else if (pilotLayout && activeCompanyId) {
+            // Freeze the company along with the filters even if the active company changes.
+            params.set('companyIds', activeCompanyId);
+        }
+
+        const selectedKeys = Object.keys(exportColumns || {}).filter((k) => (exportColumns as any)[k]);
+        if (selectedKeys.length > 0) params.set('columns', selectedKeys.join(','));
+        if (Array.isArray(exportColumnOrder) && exportColumnOrder.length > 0) {
+            params.set('columnOrder', exportColumnOrder.join(','));
+        }
+
+        if (debug) {
+            params.set('debug', '1');
+        }
+
+        return params.toString();
+    };
+
+    const handleExtendedExport = (e?: React.MouseEvent) => {
         if (activeTab !== 'list61') {
-            alert('Розширений експорт доступний лише на вкладці "Деталі (61.1)"');
+            alert('Розширений експорт доступний лише на вкладці "Деталі декларацій"');
             return;
         }
 
-        if (!confirm('Експорт може тривати довго, якщо декларацій багато. Продовжити?')) {
-            return;
+        const query = buildExtendedExportQuery(e?.shiftKey === true);
+        if (pilotLayout) {
+            setExcelPreviewQuery(query);
+        } else if (confirm('Експорт може тривати довго, якщо декларацій багато. Продовжити?')) {
+            void downloadExtendedExport(query);
         }
+    };
 
-        if (extendedExportAbortRef.current) {
-            try { extendedExportAbortRef.current.abort(); } catch { }
-        }
+    // The confirmed download uses exactly the same filters as the preview.
+    const downloadExtendedExport = async (query: string) => {
+        if (extendedExportAbortRef.current) return;
         extendedExportAbortRef.current = new AbortController();
 
         setIsExtendedExporting(true);
         setExtendedExportProgress({ phase: 'starting', receivedBytes: 0, totalBytes: null });
 
         try {
-            const params = new URLSearchParams();
-
-            if (filterDateFrom) params.set('dateFrom', filterDateFrom);
-            if (filterDateTo) params.set('dateTo', filterDateTo);
-            if (filterCustomsOffice) params.set('customsOffice', filterCustomsOffice);
-            if (filterCurrency && filterCurrency !== 'all') params.set('currency', filterCurrency);
-            if (filterConsignor) params.set('consignor', filterConsignor);
-            if (filterConsignee) params.set('consignee', filterConsignee);
-            if (filterContractHolder) params.set('contractHolder', filterContractHolder);
-            if (filterHSCode) params.set('hsCode', filterHSCode);
-            if (filterDeclarationType) params.set('declarationType', filterDeclarationType);
-            if (searchTerm) params.set('searchTerm', searchTerm);
-
-            if (sanitizedSelectedCompanyIds.length > 0) {
-                params.set('companyIds', sanitizedSelectedCompanyIds.join(','));
-            }
-
-            const selectedKeys = Object.keys(exportColumns || {}).filter((k) => (exportColumns as any)[k]);
-            if (selectedKeys.length > 0) params.set('columns', selectedKeys.join(','));
-            if (Array.isArray(exportColumnOrder) && exportColumnOrder.length > 0) {
-                params.set('columnOrder', exportColumnOrder.join(','));
-            }
-
-            if (e?.shiftKey) {
-                params.set('debug', '1');
-            }
-
-            const url = `/api/archive/export-extended?${params.toString()}`;
+            const url = `/api/archive/export-extended?${query}`;
             const res = await fetch(url, { signal: extendedExportAbortRef.current.signal });
             if (!res.ok) {
                 const text = await res.text().catch(() => '');
@@ -809,19 +990,23 @@ export default function ArchivePageClient({
         }
     }, [viewMode]);
 
-    // Reset to page 1 when search term changes
+    // A history restore applies search, pagination and filters together. The
+    // usual input and tab resets must not overwrite that restored query.
     useEffect(() => {
+        if (pendingArchiveScroll.current) return;
         setCurrentPage(1);
     }, [searchTerm]);
 
     // Reset sorting when tab changes
     useEffect(() => {
+        if (pendingArchiveScroll.current) return;
         setSortColumn(null);
         setSortDirection('asc');
     }, [activeTab]);
 
     // Reset filters when tab changes
     useEffect(() => {
+        if (pendingArchiveScroll.current) return;
         setFilterStatus('all');
         setFilterDateFrom('');
         setFilterDateTo('');
@@ -852,8 +1037,65 @@ export default function ArchivePageClient({
 
     }, [someSelected]);
 
+    const statsContent = (
+        <ArchiveStatistics
+                    statistics={serverStatistics || clientStatistics || { total: 0, totalCustomsValue: 0, totalInvoiceValue: 0, totalItems: 0, topConsignors: [], topConsignees: [], topRepresentatives: [], topCarriers: [], topBanks: [], topContractHolders: [], topHSCodes: [], topDeclarationTypes: [], topCustomsOffices: [] }}
+                    statsSettings={statsSettings}
+                    isMounted={isMounted}
+                    onSettingsClick={() => setShowStatsSettings(true)}
+                    onFilterByType={(type) => {
+                        setFilterDeclarationType(type);
+                        setCurrentPage(1);
+                    }}
+                    onFilterByOffice={(office) => {
+                        setFilterCustomsOffice(office);
+                        setCurrentPage(1);
+                    }}
+                    onFilterByConsignor={(name) => {
+                        setFilterConsignor(name);
+                        setCurrentPage(1);
+                    }}
+                    onFilterByConsignee={(name) => {
+                        setFilterConsignee(name);
+                        setCurrentPage(1);
+                    }}
+                    onFilterByRepresentative={(name) => {
+                        setFilterRepresentative(name);
+                        setCurrentPage(1);
+                    }}
+                    onFilterByCarrier={(name) => {
+                        setFilterCarrier(name);
+                        setCurrentPage(1);
+                    }}
+                    onFilterByBank={(name) => {
+                        setFilterBank(name);
+                        setCurrentPage(1);
+                    }}
+                    onFilterByContractHolder={(name) => {
+                        setFilterContractHolder(name);
+                        setCurrentPage(1);
+                    }}
+                    onFilterByHSCode={(code) => {
+                        setFilterHSCode(code);
+                        setCurrentPage(1);
+                    }}
+                />
+    );
+
     return (
-        <div className="space-y-6 max-w-7xl mx-auto">
+        <div className="space-y-6 max-w-7xl mx-auto" ref={archiveRoot}>
+            {excelPreviewQuery !== null && pilotLayout && (
+                <ExcelExportPreview
+                    query={excelPreviewQuery}
+                    onClose={() => setExcelPreviewQuery(null)}
+                    onDownload={({ found, ready }) => {
+                        const params = new URLSearchParams(excelPreviewQuery);
+                        params.set('expectedCounts', `${found},${ready}`);
+                        setExcelPreviewQuery(null);
+                        void downloadExtendedExport(params.toString());
+                    }}
+                />
+            )}
             {isExtendedExporting && extendedExportProgress && (
                 <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 sm:p-6 md:p-10">
                     <div className="absolute inset-0 bg-slate-950/40 backdrop-blur-sm" />
@@ -917,8 +1159,8 @@ export default function ArchivePageClient({
                         <div className="flex items-center justify-between text-sm">
                             <span className="text-slate-600 font-medium">
                                 {activeTab === 'list60'
-                                    ? 'Обробка списку (60.1)...'
-                                    : 'Обробка списку з деталями (61.1)...'}
+                                    ? 'Обробка списку декларацій...'
+                                    : 'Обробка деталей декларацій...'}
                             </span>
                             <span className="text-slate-500">
                                 {loadedDeclarations.length} декларацій
@@ -949,9 +1191,19 @@ export default function ArchivePageClient({
                 </div>
                 <div className="flex items-center gap-2">
                     <CompanyFilter
+                        enableMobileSheet={archiveFormPilot}
                         onFilterChange={(companyIds) => {
-                            setSelectedCompanyIds(companyIds);
-                            setCurrentPage(1);
+                            const key = companyIds.filter(Boolean).join(',');
+                            const nextScope = key || activeCompanyId;
+                            if (companySelectionRef.current !== nextScope) {
+                                companySelectionRef.current = nextScope;
+                                pendingArchiveScroll.current = null;
+                                setIsRestoringArchive(false);
+                                setCurrentPage(1);
+                            }
+                            setSelectedCompanyIds(previous =>
+                                previous.length === companyIds.length && previous.every((id, index) => id === companyIds[index])
+                                    ? previous : companyIds);
                         }}
                         activeCompanyId={activeCompanyId}
                     />
@@ -977,51 +1229,33 @@ export default function ArchivePageClient({
                 </div>
             </div>
 
-            {/* Statistics - Only show for list61 */}
-            {activeTab === 'list61' && (
-                <ArchiveStatistics
-                    statistics={serverStatistics || clientStatistics || { total: 0, totalCustomsValue: 0, totalInvoiceValue: 0, totalItems: 0, topConsignors: [], topConsignees: [], topRepresentatives: [], topCarriers: [], topBanks: [], topContractHolders: [], topHSCodes: [], topDeclarationTypes: [], topCustomsOffices: [] }}
-                    statsSettings={statsSettings}
-                    isMounted={isMounted}
-                    onSettingsClick={() => setShowStatsSettings(true)}
-                    onFilterByType={(type) => {
-                        setFilterDeclarationType(type);
-                        setCurrentPage(1);
-                    }}
-                    onFilterByOffice={(office) => {
-                        setFilterCustomsOffice(office);
-                        setCurrentPage(1);
-                    }}
-                    onFilterByConsignor={(name) => {
-                        setFilterConsignor(name);
-                        setCurrentPage(1);
-                    }}
-                    onFilterByConsignee={(name) => {
-                        setFilterConsignee(name);
-                        setCurrentPage(1);
-                    }}
-                    onFilterByRepresentative={(name) => {
-                        setFilterRepresentative(name);
-                        setCurrentPage(1);
-                    }}
-                    onFilterByCarrier={(name) => {
-                        setFilterCarrier(name);
-                        setCurrentPage(1);
-                    }}
-                    onFilterByBank={(name) => {
-                        setFilterBank(name);
-                        setCurrentPage(1);
-                    }}
-                    onFilterByContractHolder={(name) => {
-                        setFilterContractHolder(name);
-                        setCurrentPage(1);
-                    }}
-                    onFilterByHSCode={(code) => {
-                        setFilterHSCode(code);
-                        setCurrentPage(1);
-                    }}
-                />
+            {archiveFormPilot && (
+                <details className="rounded-lg border border-slate-200 bg-white sm:hidden">
+                    <summary className="cursor-pointer px-3 py-3 text-sm font-medium">Дії архіву</summary>
+                    <div className="grid gap-2 px-3 pb-3">
+                        <Button type="button" variant="outline" className="min-h-11 justify-start gap-2 whitespace-normal"
+                            onClick={handleExtendedExport} disabled={isExtendedExporting}>
+                            <FileSpreadsheet className="size-4 shrink-0" /> Експорт в Excel
+                        </Button>
+                        <Button type="button" variant="outline" className="min-h-11 justify-start gap-2 whitespace-normal"
+                            onClick={() => setGroupByDate(previous => !previous)} aria-pressed={groupByDate}>
+                            <Calendar className="size-4 shrink-0" /> Групувати по датах
+                        </Button>
+                        <Button type="button" variant="outline" className="min-h-11 justify-start gap-2 whitespace-normal text-red-700"
+                            onClick={() => setShowDeletePeriodModal(true)}>
+                            <Trash2 className="size-4 shrink-0" /> Видалити за період
+                        </Button>
+                    </div>
+                </details>
             )}
+            {archiveFormPilot && selectedIds.size > 0 && (
+                <Button type="button" variant="outline" className="min-h-11 gap-2 text-red-700 sm:hidden"
+                    onClick={() => handleDeleteSelected(selectedIds, clearSelection)} disabled={isDeleting}>
+                    <Trash2 className="size-4" /> Видалити вибрані ({selectedIds.size})
+                </Button>
+            )}
+
+            {!pilotLayout && activeTab === 'list61' && statsContent}
 
             {/* Tabs and View Mode */}
             <div className="flex items-center justify-between gap-4">
@@ -1039,7 +1273,7 @@ export default function ArchivePageClient({
                                 }, 10);
                             }
                         }}
-                        label="З деталями (61.1)"
+                        label="Деталі декларацій"
                     />
                 </div>
 
@@ -1096,10 +1330,12 @@ export default function ArchivePageClient({
                     <div className="flex-1 relative">
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
                         <Input
-                            placeholder={searchPlaceholder}
+                            aria-label="Пошук декларацій"
+                            placeholder={pilotLayout ? 'Номер МД або назва компанії' : searchPlaceholder}
                             value={searchTerm}
                             onChange={(e) => {
                                 setSearchTerm(e.target.value);
+                                if (pilotLayout) setCurrentPage(1);
                                 // URL will be updated by useEffect with debounce
                             }}
                             className="pl-10"
@@ -1136,19 +1372,7 @@ export default function ArchivePageClient({
                             variant="outline"
                             className="gap-2 text-slate-600 hover:text-slate-900"
                             onClick={() => {
-                                setFilterDateFrom('');
-                                setFilterDateTo('');
-                                setFilterCustomsOffice('');
-                                setFilterCurrency('all');
-                                setFilterConsignor('');
-                                setFilterConsignee('');
-                                setFilterRepresentative('');
-                                setFilterCarrier('');
-                                setFilterBank('');
-                                setFilterContractHolder('');
-                                setFilterHSCode('');
-                                setFilterDeclarationType('');
-                                setCurrentPage(1);
+                                resetArchiveFilters();
                             }}
                         >
                             <RotateCcw className="w-4 h-4" />
@@ -1178,8 +1402,20 @@ export default function ArchivePageClient({
                     </div>
                 </div>
 
-                {/* Mobile Filters Drawer */}
-                {activeTab === 'list61' && showFilters && isMobile && (
+                {showFilters && mobileFilterPilot && (
+                    <InteractiveFilters
+                        values={mobileFilterValues}
+                        companyIds={sanitizedSelectedCompanyIds.length > 0 ? sanitizedSelectedCompanyIds : undefined}
+                        onChange={(field, value) => {
+                            mobileFilterSetters[field](value);
+                            setCurrentPage(1);
+                        }}
+                        onClear={resetArchiveFilters}
+                        onClose={() => setShowFilters(false)}
+                    />
+                )}
+                {/* Legacy mobile layout outside the pilot. */}
+                {activeTab === 'list61' && showFilters && isMobile && !mobileFilterPilot && (
                     <div className="fixed inset-0 z-[60]">
                         <div
                             className="absolute inset-0 bg-black/40"
@@ -1300,8 +1536,23 @@ export default function ArchivePageClient({
                     </div>
                 )}
 
-                {/* Filters Panel - Only show for list61 */}
-                {activeTab === 'list61' && showFilters && !isMobile && (
+                {showFilters && !isMobile && pilotLayout && (
+                    <InteractiveFilters
+                        values={mobileFilterValues}
+                        companyIds={sanitizedSelectedCompanyIds.length > 0 ? sanitizedSelectedCompanyIds : undefined}
+                        desktopCurrency={{
+                            value: filterCurrency,
+                            onChange: value => { setFilterCurrency(value); setCurrentPage(1); },
+                        }}
+                        onChange={(field, value) => {
+                            mobileFilterSetters[field](value);
+                            setCurrentPage(1);
+                        }}
+                        onClear={resetArchiveFilters}
+                    />
+                )}
+                {/* Preserve the existing panel outside the pilot. */}
+                {activeTab === 'list61' && showFilters && !isMobile && !pilotLayout && (
                     <FiltersPanel
                         filterDateFrom={filterDateFrom}
                         filterDateTo={filterDateTo}
@@ -1379,8 +1630,21 @@ export default function ArchivePageClient({
                 )}
             </div>
 
+            {archiveLoadError && <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">
+                Не вдалося оновити список. Змініть фільтр або оновіть сторінку.
+            </p>}
             {/* Main List View */}
             <div className="bg-white rounded-lg border border-slate-200">
+                {pilotLayout && isRestoringArchive ? (
+                    <p role="status" className="p-4 text-sm text-slate-600 dark:text-slate-300">Відновлюємо сторінку архіву…</p>
+                ) : pilotLayout ? (
+                    <ResponsivePilotView viewMode={viewMode} docs={paginatedDocs}
+                        groups={groupByDate ? paginatedGroupedDocs : null}
+                        selectedIds={selectedIds} selectAllRef={selectAllCheckboxRef}
+                        allSelected={allSelected} selectAll={handleSelectAll} selectOne={handleSelectOne}
+                        sortColumn={sortColumn} sortDirection={sortDirection} onSort={handleSort}
+                        onDelete={handleDeleteOne} isDeleting={isDeleting} onOpenDetails={onOpenPilotDetails} />
+                ) : <>
                 {viewMode === 'table' && (
                     <TableView
                         activeTab={activeTab}
@@ -1397,7 +1661,7 @@ export default function ArchivePageClient({
                         handleSort={handleSort}
                         sortColumn={sortColumn}
                         sortDirection={sortDirection}
-                        onPreview={setPreviewDoc}
+                        onPreview={openPreview}
                         onDelete={handleDeleteOne}
                         isDeleting={isDeleting}
                         declarations={declarations}
@@ -1416,7 +1680,7 @@ export default function ArchivePageClient({
                         useVirtualization={useVirtualization}
                         selectedIds={selectedIds}
                         handleSelectOne={handleSelectOne}
-                        onPreview={setPreviewDoc}
+                        onPreview={openPreview}
                         declarations={declarations}
                     />
                 )}
@@ -1424,6 +1688,7 @@ export default function ArchivePageClient({
                 {/* Compact List View */}
                 {viewMode === 'compact' && (
                     <CompactView
+                        pilotLayout={pilotLayout}
                         activeTab={activeTab}
                         sortedDocs={sortedDocs}
                         paginatedDocs={paginatedDocs}
@@ -1432,14 +1697,15 @@ export default function ArchivePageClient({
                         useVirtualization={useVirtualization}
                         selectedIds={selectedIds}
                         handleSelectOne={handleSelectOne}
-                        onPreview={setPreviewDoc}
+                        onPreview={openPreview}
                         declarations={declarations}
                     />
                 )}
+                </>}
             </div>
 
             {/* Pagination */}
-            {totalItems > 0 && (
+            {totalItems > 0 && !isRestoringArchive && (
                 <div className="flex flex-col sm:flex-row items-center justify-between gap-4 bg-white rounded-lg border border-slate-200 p-4">
                     <div className="flex items-center gap-2">
                         <span className="text-sm text-slate-600">Показати:</span>
@@ -1465,7 +1731,21 @@ export default function ArchivePageClient({
                         </span>
                     </div>
 
-                    <div className="flex items-center gap-1">
+                    {archiveFormPilot && isMobile ? (
+                        <nav aria-label="Сторінки архіву" className="flex w-full items-center justify-center gap-2">
+                            <Button type="button" variant="outline" className="h-11 w-11 shrink-0 p-0" aria-label="Попередня сторінка"
+                                disabled={currentPage <= 1}
+                                onClick={() => setCurrentPage(page => Math.max(1, page - 1))}>
+                                <ChevronLeft aria-hidden="true" className="size-5" />
+                            </Button>
+                            <span className="min-w-0 px-1 text-center text-sm text-slate-700">Сторінка {currentPage} із {totalPages}</span>
+                            <Button type="button" variant="outline" className="h-11 w-11 shrink-0 p-0" aria-label="Наступна сторінка"
+                                disabled={currentPage >= totalPages}
+                                onClick={() => setCurrentPage(page => Math.min(totalPages, page + 1))}>
+                                <ChevronRight aria-hidden="true" className="size-5" />
+                            </Button>
+                        </nav>
+                    ) : <div className="flex items-center gap-1">
                         <Button
                             variant="outline"
                             size="sm"
@@ -1517,8 +1797,20 @@ export default function ArchivePageClient({
                             Наступна
                             <ChevronRight className="w-4 h-4" />
                         </Button>
-                    </div>
+                    </div>}
                 </div>
+            )}
+
+            {pilotLayout && (
+                <details className="rounded-lg border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900"
+                    onToggle={event => setStatsExpanded(event.currentTarget.open)}>
+                    <summary className="cursor-pointer px-4 py-3 font-semibold">Статистика вибірки</summary>
+                    {statsExpanded && <div className="px-4 pb-4">
+                        {isStatsLoading || (!serverStatistics && !statsError)
+                            ? <p role="status">Завантажуємо статистику…</p>
+                            : statsError ? <p role="alert">Не вдалося завантажити статистику.</p> : statsContent}
+                    </div>}
+                </details>
             )}
 
             {/* Quick Preview Modal */}

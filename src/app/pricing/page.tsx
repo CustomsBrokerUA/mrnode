@@ -1,5 +1,3 @@
-'use client';
-
 import { LandingHeader } from "@/components/landing/header";
 import { LandingFooter } from "@/components/landing/footer";
 import { CheckCircle2, Zap } from "lucide-react";
@@ -38,7 +36,7 @@ export default function PricingPage() {
                                     <ul className="space-y-4">
                                         {[
                                             "Необмежена кількість компаній",
-                                            "Автоматична синхронізація 60.1 та 61.1",
+                                            "Автоматична синхронізація списку та деталей декларацій",
                                             "Повна аналітика та звіти",
                                             "Експорт в Excel без обмежень",
                                             "Пріоритетна підтримка",

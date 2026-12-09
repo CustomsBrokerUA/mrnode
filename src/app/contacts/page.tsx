@@ -1,8 +1,7 @@
-'use client';
-
 import { LandingHeader } from "@/components/landing/header";
 import { LandingFooter } from "@/components/landing/footer";
-import { Mail, Phone, MapPin, Building, Clock } from "lucide-react";
+import { ContactForm } from "./contact-form";
+import { Mail, Phone, Building, Clock } from "lucide-react";
 
 export default function ContactsPage() {
     return (
@@ -19,7 +18,7 @@ export default function ContactsPage() {
 
                     <div className="grid lg:grid-cols-2 gap-12 max-w-5xl mx-auto">
                         <div className="space-y-8">
-                            <div className="bg-slate-50 p-8 rounded-3xl border border-slate-200">
+                            <div className="bg-slate-50 p-5 sm:p-8 rounded-3xl border border-slate-200">
                                 <h2 className="text-2xl font-bold text-brand-blue mb-8">Контактна інформація</h2>
 
                                 <div className="space-y-6">
@@ -49,7 +48,7 @@ export default function ContactsPage() {
                                         </div>
                                         <div>
                                             <h4 className="font-bold text-slate-900 mb-1">Телефон</h4>
-                                            <p className="text-slate-600">+380973691757</p>
+                                            <a href="tel:+380973691757" className="text-brand-teal hover:underline">+380973691757</a>
                                         </div>
                                     </div>
 
@@ -66,34 +65,9 @@ export default function ContactsPage() {
                             </div>
                         </div>
 
-                        <div className="bg-white p-8 rounded-3xl border border-slate-200 shadow-xl shadow-slate-100">
+                        <div className="bg-white p-5 sm:p-8 rounded-3xl border border-slate-200 shadow-xl shadow-slate-100">
                             <h3 className="text-2xl font-bold text-brand-blue mb-6">Відправити повідомлення</h3>
-                            <form className="space-y-4" onSubmit={(e) => e.preventDefault()}>
-                                <div className="grid grid-cols-2 gap-4">
-                                    <div className="space-y-2">
-                                        <label className="text-sm font-semibold text-slate-700">Ім'я</label>
-                                        <input type="text" className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-teal/50" placeholder="Іван" />
-                                    </div>
-                                    <div className="space-y-2">
-                                        <label className="text-sm font-semibold text-slate-700">Email</label>
-                                        <input type="email" className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-teal/50" placeholder="example@mail.com" />
-                                    </div>
-                                </div>
-                                <div className="space-y-2">
-                                    <label className="text-sm font-semibold text-slate-700">Тема</label>
-                                    <input type="text" className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-teal/50" placeholder="Питання щодо бета-тесту" />
-                                </div>
-                                <div className="space-y-2">
-                                    <label className="text-sm font-semibold text-slate-700">Повідомлення</label>
-                                    <textarea className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-teal/50 h-32" placeholder="Ваше повідомлення..." />
-                                </div>
-                                <button type="submit" className="w-full py-4 bg-brand-teal text-white font-bold rounded-xl hover:bg-cyan-600 transition-all shadow-lg shadow-brand-teal/20">
-                                    Надіслати
-                                </button>
-                                <p className="text-xs text-center text-slate-500 mt-4">
-                                    Натискаючи на кнопку, ви погоджуєтесь з обробкою персональних даних.
-                                </p>
-                            </form>
+                            <ContactForm />
                         </div>
                     </div>
                 </div>

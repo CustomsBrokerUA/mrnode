@@ -1,20 +1,23 @@
 # MRNode: карта для агента
 
-Next.js, Prisma/Postgres, Vitest. Власнику відповідай українською.
+Почни з **одного рядка** нижче. Відкрий точку входу, знайди потрібний символ через `rg -n`, потім відкрий найближчий тест або імпорт. Не читай усе дерево, старі плани чи `docs/` за замовчуванням. Власнику відповідай українською.
 
-**Порядок.** Власник задає напрям. Запропонуй короткий план і дочекайся погодження перед виконанням. Погоджені зміни готуй в окремій гілці та PR. Не пуш у `main`; злиття й деплой лише після окремого погодження. Перед комітом перевір `git status -sb` і `git diff`; додавай лише потрібні файли.
-
-**Читай вузько.** Обери один рядок нижче. Спочатку відкрий точку входу й знайди потрібну функцію через `rg -n` або `git grep -n`. Далі читай лише потрібний імпорт і найближчий тест. Не скануй усе дерево й не відкривай `docs/` або `AI_CONTEXT.md` за замовчуванням.
-
-| Задача | Звідки почати → куди далі за потреби |
+| Задача | Точка входу → далі лише за потреби |
 | --- | --- |
-| Вхід / сесія | `src/actions/login.ts` → `src/auth.ts`; екран: `src/app/login/page.tsx`. |
-| Компанії / права | `src/actions/companies.ts` → `src/lib/company-access.ts`; підключення: `src/app/dashboard/companies/new/page-client.tsx`. |
-| Синхронізація 60.1/61.1 | `src/actions/sync.ts` → `src/lib/customs-api.ts`; автозапуск: `src/actions/sync-incremental.ts`; екран: `src/app/dashboard/sync/page.tsx`. |
-| Архів / фільтри / суми | `src/actions/declarations.ts` → `src/app/dashboard/archive/page-client.tsx`; для деталей відкрий `AI_CONTEXT.md`. |
-| Excel | `src/app/dashboard/archive/export-utils.ts`; усі відфільтровані рядки розширеного експорту: `src/app/api/archive/export-extended/route.ts`. |
-| База / схема | `prisma/schema.prisma` → потрібна міграція у `prisma/migrations/`. |
-| Тести / збірка | `package.json` і `.github/workflows/tests.yml`. Почни з `npx vitest run <шлях-до-тесту>`; типові: `src/lib/__tests__/customs-api.test.ts`, `src/app/dashboard/archive/__tests__/export-utils.test.ts`. |
-| Деплой | Спершу перевір пов’язану гілку й Auto-Deploy в Render Settings; не вважай їх відомими з коду. Не запускай деплой для перевірки. |
+| Архів, пошук, дублікати | `src/actions/declarations.ts` → [підказки для архіву](AI_CONTEXT.md). |
+| Декларація на екрані / PDF / час | [підказки для архіву](AI_CONTEXT.md), блок «Бланк і час». |
+| Звіти, календар, дашборд | `src/app/dashboard/page.tsx` → `src/lib/report-periods.ts`, `src/actions/pilot-overview.ts` або `src/actions/analytics.ts`. |
+| Excel | `src/app/dashboard/archive/export-utils.ts` → `src/app/api/archive/export-extended/route.ts`. |
+| Синхронізація й пропуски | `src/lib/background-sync-worker.ts` → `src/lib/background-sync-planner.ts`, `src/lib/background-sync-customs.ts`; екран: `src/app/dashboard/sync/page.tsx`. |
+| Видалення й відновлення МД | `src/actions/deleted-declarations.ts` → `src/lib/declaration-restore-worker.ts`. |
+| Вхід, Google, пароль | `src/auth.ts`; за сценарієм: [Google](docs/GOOGLE_LOGIN.md) або [відновлення](docs/PASSWORD_RECOVERY.md). |
+| Компанії, доступ, запрошення | `src/actions/companies.ts` → `src/lib/company-access.ts` або [запрошення](docs/invite-onboarding.md). |
+| Пошта й адміністратор | `src/app/dashboard/admin/mail-check/page.tsx` → [монітор доставки](docs/automatic-mail-watch.md). |
+| Візуал та мобільний UI | [Правила оформлення](docs/UI_STYLE.md), потім компонент потрібного екрана. |
+| Схема й тести | `prisma/schema.prisma`, `.github/workflows/tests.yml`. Старт: `npx vitest run <файл-тесту>`; перевірки з PostgreSQL працюють в ізольованій базі CI. |
 
-**Дані.** Тести лише на синтетичних даних, ізольованій БД і підміненому API митниці. Не запускай міграції чи синхронізацію на робочій БД; не виводь і не коміть токени, `.env`, дампи або реальні декларації.
+**Зміни й реліз.** Спочатку узгодь план. Готуй гілку та PR, додавай лише потрібні файли. Не пуш напряму в `main`. Злиття/деплой погоджуй окремо. Для релізу перевір свіжий готовий бекап і попередню версію для відкату. Render чекає результатів GitHub на `main`. Документацію без релізу зливай із `[skip render]` і звір журнал Render. Відкат лише за командою власника.
+
+**Дані.** За замовчуванням синтетичні дані, ізольована БД, підмінені зовнішні запити. Робочі перевірки лише в погодженому пілоті. Не коміть реальні декларації, дампи, токени чи `.env`.
+
+Коли переносиш точку входу, онови відповідний рядок карти в тому ж PR.

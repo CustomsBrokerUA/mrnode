@@ -1,184 +1,107 @@
-'use client';
+"use client";
 
-import { useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/index";
-import { Button } from "@/components/ui/index";
-import { acceptInvitation, rejectInvitation } from "@/actions/companies";
-import { Loader2, CheckCircle2, XCircle, Building2, UserPlus, Shield } from 'lucide-react';
+import { useState, type FormEvent } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { acceptInvitation, rejectInvitation, sendInvitationEmailCode } from "@/actions/companies";
+import { Button, Card, CardContent, CardHeader, Input, Label } from "@/components/ui";
 
-interface InviteClientProps {
-    initialData: {
-        id: string;
-        companyName: string;
-        inviterName: string;
-        email: string;
-        role: string;
-    } | null;
-    error?: string;
-    token: string;
-}
+type InviteData = {
+    companyName: string;
+    role: string;
+    needsEmailCode: boolean;
+    verifiedDuringRegistration: boolean;
+    legacyCodeInFlight: boolean;
+    mode: "guest" | "recipient" | "other";
+};
 
-export function InviteClient({ initialData, error: initialError, token }: InviteClientProps) {
-    const [isLoading, setIsLoading] = useState(false);
-    const [error, setError] = useState<string | undefined>(initialError);
-    const [status, setStatus] = useState<'idle' | 'success' | 'rejected'>(initialError ? 'rejected' : 'idle');
+export function InviteClient({ data, token }: { data: InviteData; token: string }) {
     const router = useRouter();
+    const [pending, setPending] = useState(false);
+    const [sent, setSent] = useState(false);
+    const [done, setDone] = useState(false);
+    const [error, setError] = useState("");
+    const [code, setCode] = useState("");
+    const mustEnterCode = data.needsEmailCode && !data.verifiedDuringRegistration;
+    const legacyCode = data.legacyCodeInFlight && !sent;
+    const switchUrl = `/api/auth/signout?callbackUrl=${encodeURIComponent(`/login?invite=${token}`)}`;
 
-    const handleAccept = async () => {
-        setIsLoading(true);
-        setError(undefined);
+    async function run(action: () => Promise<{ error?: string }>, next: () => void) {
+        setPending(true);
+        setError("");
         try {
-            const res = await acceptInvitation(token);
-            if (res && 'error' in res && res.error) {
-                setError(res.error as string);
-            } else {
-                setStatus('success');
-                setTimeout(() => {
-                    router.push('/dashboard/companies');
-                }, 2000);
-            }
-        } catch (err) {
-            setError("Щось пішло не так. Спробуйте пізніше.");
+            const result = await action();
+            if (result.error) setError(result.error);
+            else next();
+        } catch {
+            setError("Не вдалося виконати дію. Спробуйте ще раз.");
         } finally {
-            setIsLoading(false);
+            setPending(false);
         }
-    };
-
-    const handleReject = async () => {
-        setIsLoading(true);
-        try {
-            const res = await rejectInvitation(token);
-            if (res && 'error' in res && res.error) {
-                setError(res.error as string);
-            } else {
-                setStatus('rejected');
-            }
-        } catch (err) {
-            setError("Щось пішло не так");
-        } finally {
-            setIsLoading(false);
-        }
-    };
-
-    if (status === 'success') {
-        return (
-            <Card className="border-green-100 shadow-xl bg-green-50/50 dark:bg-green-950/20">
-                <CardContent className="pt-6 flex flex-col items-center text-center space-y-4">
-                    <div className="h-16 w-16 rounded-full bg-green-100 flex items-center justify-center">
-                        <CheckCircle2 className="h-8 w-8 text-green-600" />
-                    </div>
-                    <div className="space-y-2">
-                        <h2 className="text-xl font-bold text-green-700">Вітаємо!</h2>
-                        <p className="text-slate-600 dark:text-slate-300">
-                            Ви успішно приєдналися до компанії. <br />
-                            Зараз відбудеться перенаправлення...
-                        </p>
-                    </div>
-                </CardContent>
-            </Card>
-        );
     }
 
-    if (error || status === 'rejected') {
-        return (
-            <Card className="border-red-100 shadow-xl bg-red-50/50 dark:bg-red-950/20">
-                <CardContent className="pt-6 flex flex-col items-center text-center space-y-4">
-                    <div className="h-16 w-16 rounded-full bg-red-100 flex items-center justify-center">
-                        <XCircle className="h-8 w-8 text-red-600" />
-                    </div>
-                    <div className="space-y-2">
-                        <h2 className="text-xl font-bold text-red-700">Помилка</h2>
-                        <p className="text-slate-600 dark:text-slate-300">
-                            {status === 'rejected' ? 'Запрошення відхилено.' : error || 'Не вдалося обробити запрошення.'}
-                        </p>
-                    </div>
-                    <Button variant="outline" onClick={() => router.push('/dashboard')} className="mt-4">
-                        Перейти до панелі керування
-                    </Button>
-                </CardContent>
-            </Card>
-        );
-    }
-
-    if (!initialData) {
-        return (
-            <Card>
-                <CardContent className="pt-6 text-center">
-                    <Loader2 className="h-8 w-8 animate-spin mx-auto text-blue-600" />
-                    <p className="mt-2 text-slate-500">Завантаження...</p>
-                </CardContent>
-            </Card>
-        )
+    function join(event: FormEvent<HTMLFormElement>) {
+        event.preventDefault();
+        void run(() => acceptInvitation(token, code, true), () => {
+            setDone(true);
+            router.replace("/dashboard/archive");
+        });
     }
 
     return (
-        <Card className="shadow-2xl border-0 overflow-hidden">
-            <div className="h-32 bg-gradient-to-r from-blue-600 to-indigo-600 relative flex items-center justify-center">
-                <div className="bg-white/20 p-4 rounded-full backdrop-blur-sm">
-                    <Building2 className="h-10 w-10 text-white" />
-                </div>
-            </div>
-
-            <CardHeader className="text-center pb-2">
-                <CardTitle className="text-2xl">Запрошення до команди</CardTitle>
-                <CardDescription>
-                    Вас запрошують приєднатися до робочого простору
-                </CardDescription>
+        <Card className="w-full max-w-md min-w-0">
+            <CardHeader>
+                <h1 className="text-2xl font-bold">Запрошення до компанії</h1>
+                <p className="break-words text-lg font-medium">{data.companyName}</p>
+                <p>Ваша роль: <strong>{data.role === "VIEWER" ? "Переглядач" : "Учасник"}</strong></p>
             </CardHeader>
-
-            <CardContent className="space-y-6 pt-4">
-                <div className="bg-slate-50 dark:bg-slate-800/50 p-6 rounded-xl space-y-4 border border-slate-100 dark:border-slate-800">
-                    <div className="text-center">
-                        <p className="text-sm text-slate-500 font-medium uppercase tracking-wider mb-1">Компанія</p>
-                        <p className="text-xl font-bold text-slate-900 dark:text-slate-100">{initialData.companyName}</p>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-4 pt-2">
-                        <div className="text-center p-3 bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 shadow-sm">
-                            <p className="text-xs text-slate-500 mb-1">Запросив</p>
-                            <p className="font-medium text-sm truncate" title={initialData.inviterName}>
-                                {initialData.inviterName}
-                            </p>
-                        </div>
-                        <div className="text-center p-3 bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 shadow-sm">
-                            <p className="text-xs text-slate-500 mb-1">Ваша Роль</p>
-                            <div className="flex items-center justify-center space-x-1.5">
-                                <Shield className="h-3.5 w-3.5 text-indigo-500" />
-                                <p className="font-medium text-sm">
-                                    {initialData.role === 'OWNER' ? 'Власник' :
-                                        initialData.role === 'MEMBER' ? 'Учасник' : 'Переглядач'}
-                                </p>
+            <CardContent className="space-y-4">
+                {done ? <p role="status">Запрошення прийнято. Відкриваємо кабінет…</p> :
+                    data.mode === "guest" ? (
+                        <>
+                            <p>Зареєструйтеся або увійдіть із поштою, на яку вас запросили. Токен митниці не потрібен.</p>
+                            <div className="grid gap-3 sm:grid-cols-2">
+                                <Link className="rounded-md bg-blue-700 px-4 py-3 text-center font-medium text-white" href={`/register?invite=${token}`}>Створити акаунт</Link>
+                                <Link className="rounded-md border px-4 py-3 text-center font-medium" href={`/login?invite=${token}`}>Увійти</Link>
                             </div>
-                        </div>
-                    </div>
-
-                    <div className="text-center text-sm text-slate-500 pt-2">
-                        Invitation sent to <span className="font-medium text-slate-700 dark:text-slate-300">{initialData.email}</span>
-                    </div>
-                </div>
+                        </>
+                    ) : data.mode === "other" ? (
+                        <>
+                            <p>Ви увійшли з іншою поштою. Змініть акаунт, щоб прийняти запрошення.</p>
+                            <Link className="underline underline-offset-4" href={switchUrl}>Змінити акаунт</Link>
+                        </>
+                    ) : (
+                        <form onSubmit={join} className="space-y-4">
+                            {data.verifiedDuringRegistration && <p role="status">Пошту вже підтверджено під час реєстрації. Підтвердьте, що хочете приєднатися до цієї компанії.</p>}
+                            {mustEnterCode && (
+                                <>
+                                    <p>Підтвердьте адресу, на яку вас запросили. Надішлемо туди код, дійсний 15 хвилин.</p>
+                                    <Button type="button" variant="outline" disabled={pending}
+                                        onClick={() => void run(() => sendInvitationEmailCode(token), () => { setSent(true); setCode(""); })}>
+                                        {sent ? "Надіслати новий код" : "Надіслати код на пошту"}
+                                    </Button>
+                                    {sent && <p role="status">Код надіслано. Перевірте вхідні та спам.</p>}
+                                    <div className="space-y-1">
+                                        <Label htmlFor="code">Код із листа</Label>
+                                        <Input id="code" type="text" value={code}
+                                            onChange={e => setCode(legacyCode ? e.target.value : e.target.value.replace(/[^0-9]/g, ""))}
+                                            inputMode={legacyCode ? "text" : "numeric"} maxLength={legacyCode ? 24 : 6}
+                                            pattern={legacyCode ? undefined : "[0-9]{6}"} autoComplete="one-time-code"
+                                            spellCheck={false} placeholder={legacyCode ? undefined : "6 цифр"} required />
+                                    </div>
+                                </>
+                            )}
+                            <div className="flex flex-wrap gap-3">
+                                <Button type="submit" disabled={pending || (mustEnterCode && !code.trim())}>Прийняти запрошення</Button>
+                                {!data.needsEmailCode && <Button type="button" variant="outline" disabled={pending}
+                                    onClick={() => void run(() => rejectInvitation(token), () => router.replace("/dashboard/companies"))}>
+                                    Відхилити
+                                </Button>}
+                            </div>
+                        </form>
+                    )}
+                {error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
             </CardContent>
-
-            <CardFooter className="flex flex-col sm:flex-row gap-3 pt-2 pb-8 px-8">
-                <Button
-                    variant="outline"
-                    className="w-full sm:w-1/2 order-2 sm:order-1 border-slate-200 hover:bg-slate-50 text-slate-600"
-                    onClick={handleReject}
-                    disabled={isLoading}
-                >
-                    {isLoading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-                    Відхилити
-                </Button>
-                <Button
-                    variant="primary"
-                    className="w-full sm:w-1/2 order-1 sm:order-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white shadow-lg shadow-blue-500/25 border-0"
-                    onClick={handleAccept}
-                    disabled={isLoading}
-                >
-                    {isLoading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <UserPlus className="h-4 w-4 mr-2" />}
-                    Приєднатися
-                </Button>
-            </CardFooter>
         </Card>
     );
 }

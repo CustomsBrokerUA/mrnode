@@ -232,15 +232,15 @@ export default function SyncPeriodsStatusBar() {
                 <div className="flex flex-wrap items-center gap-4 text-xs pt-2 border-t border-slate-200">
                     <div className="flex items-center gap-2">
                         <div className="w-4 h-4 bg-green-500 rounded"></div>
-                        <span className="text-slate-600">Повні дані (60.1 + 61.1)</span>
+                        <span className="text-slate-600">Список і всі деталі</span>
                     </div>
                     <div className="flex items-center gap-2">
                         <div className="w-4 h-4 bg-yellow-500 rounded"></div>
-                        <span className="text-slate-600">Частково (деякі з 61.1)</span>
+                        <span className="text-slate-600">Список і частина деталей</span>
                     </div>
                     <div className="flex items-center gap-2">
                         <div className="w-4 h-4 bg-blue-500 rounded"></div>
-                        <span className="text-slate-600">Тільки список (60.1)</span>
+                        <span className="text-slate-600">Лише список декларацій</span>
                     </div>
                     <div className="flex items-center gap-2">
                         <div className="w-4 h-4 bg-slate-200 rounded"></div>

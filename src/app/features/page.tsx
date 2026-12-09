@@ -1,5 +1,3 @@
-'use client';
-
 import { LandingHeader } from "@/components/landing/header";
 import { LandingFooter } from "@/components/landing/footer";
 import { RefreshCw, FileSpreadsheet, ShieldCheck, PieChart, Users, Zap, Search, Download, Clock } from "lucide-react";
@@ -9,7 +7,7 @@ export default function FeaturesPage() {
         {
             icon: RefreshCw,
             title: "Автоматична синхронізація",
-            description: "Пряма інтеграція з API Державної Митної Служби України. Система автоматично завантажує дані за запитами 60.1 та 61.1, позбавляючи вас потреби ручного введення."
+            description: "Пряма інтеграція з API Державної Митної Служби України. Система завантажує список декларацій та їхні деталі, тож вводити дані вручну не потрібно."
         },
         {
             icon: FileSpreadsheet,
@@ -77,7 +75,7 @@ export default function FeaturesPage() {
                                 </div>
                                 <h2 className="text-3xl font-extrabold text-brand-blue mb-6">Синхронізація за лічені секунди</h2>
                                 <p className="text-lg text-slate-600 mb-6 leading-relaxed">
-                                    Замість того, щоб чекати відповіді від митниці або копіювати дані вручну, ви просто натискаєте одну кнопку. MRNode миттєво отримує дані 60.1 (статус) та 61.1 (повний вміст) всіх ваших декларацій.
+                                    Замість того, щоб чекати відповіді від митниці або копіювати дані вручну, ви просто натискаєте одну кнопку. MRNode завантажує список декларацій зі статусами та деталі кожної декларації.
                                 </p>
                                 <ul className="space-y-4">
                                     <li className="flex items-start gap-3 text-slate-700">

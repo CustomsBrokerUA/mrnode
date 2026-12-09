@@ -292,7 +292,7 @@ export async function exportExtendedToExcel(
         });
 
         if (declarationsWithDetails.length === 0) {
-            alert('Немає детальних даних для експорту. Переконайтеся, що ви на вкладці "Деталі (61.1)" та що декларації мають завантажені деталі.');
+            alert('Немає детальних даних для експорту. Переконайтеся, що ви на вкладці "Деталі декларацій" та що декларації мають завантажені деталі.');
             return;
         }
 
@@ -548,7 +548,7 @@ export async function exportExtendedGoodsToExcel(
     try {
         throwIfAborted(signal);
         if (activeTab !== 'list61') {
-            alert('Розширений експорт доступний лише на вкладці "Деталі (61.1)"');
+            alert('Розширений експорт доступний лише на вкладці "Деталі декларацій"');
             return;
         }
 

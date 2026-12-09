@@ -136,8 +136,8 @@ export async function changeUserPassword(formData: FormData) {
             select: { passwordHash: true }
         });
 
-        if (!user) {
-            return { error: "Користувача не знайдено" };
+        if (!user?.passwordHash) {
+            return { error: "Спочатку створіть пароль у налаштуваннях Google." };
         }
 
         // Verify current password
@@ -197,7 +197,7 @@ export async function deleteAccount(formData: FormData) {
             select: { id: true, passwordHash: true }
         });
 
-        if (!user) return { error: "Користувача не знайдено" };
+        if (!user?.passwordHash) return { error: "Спочатку створіть пароль у налаштуваннях Google." };
 
         const passwordMatch = await bcrypt.compare(password, user.passwordHash);
         if (!passwordMatch) {

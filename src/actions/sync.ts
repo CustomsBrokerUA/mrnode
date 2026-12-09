@@ -2,6 +2,8 @@
 
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
+import { findDeletedDeclaration } from "@/lib/deleted-declarations";
+import { syncedDeclarationIdentity, writeSyncedDeclaration } from "@/lib/sync-declaration-guard";
 import { CustomsService } from "@/lib/customs-api";
 import { revalidatePath } from "next/cache";
 import { updateDeclarationSummary } from "@/lib/declaration-summary";
@@ -104,7 +106,8 @@ async function upsertDeclaration61_1(
         }
     });
 
-    if (!declaration) {
+    const ids = { customsId: guid, mrn: declaration?.mrn };
+    if (!declaration || await findDeletedDeclaration(db, companyId, ids)) {
         return;
     }
 
@@ -139,15 +142,12 @@ async function upsertDeclaration61_1(
 
     existingData.data61_1 = detailsResponse.data.xml;
 
-    await db.declaration.update({
-        where: { id: declaration.id },
-        data: {
-            xmlData: JSON.stringify(existingData),
-            updatedAt: new Date()
-        }
-    });
-
-    await updateDeclarationSummary(declaration.id, JSON.stringify(existingData));
+    const xmlData = JSON.stringify(existingData);
+    const saved = await writeSyncedDeclaration(companyId, ids, tx => tx.declaration.updateMany({
+        where: { id: declaration.id, companyId, customsId: guid, xmlData: declaration.xmlData },
+        data: { xmlData },
+    }));
+    if (saved.applied && saved.value.count) await updateDeclarationSummary(declaration.id, xmlData);
 }
 
 async function processDetails61_1FromDb(
@@ -295,61 +295,39 @@ export async function fetchDeclarationDetail(guid: string) {
         }
 
         try {
+            const companyId = access.companyId;
+            const declaration = await db.declaration.findFirst({ where: { companyId, customsId: guid } });
+            const ids = { customsId: guid, mrn: declaration?.mrn };
+            if (!declaration || await findDeletedDeclaration(db, companyId, ids)) {
+                return { success: false, guid, count: 0, error: "Декларацію не знайдено або виключено із синхронізації" };
+            }
+
             const detailsResponse = await customsService.getDeclarationDetails(guid);
-
-            if (detailsResponse.success && detailsResponse.data?.xml) {
-                // Find declaration by GUID
-                const declaration = await db.declaration.findFirst({
-                    where: {
-                        companyId: access.companyId,
-                        customsId: guid
-                    }
-                });
-
-                if (declaration) {
-                    // Store 61.1 XML data, but preserve 60.1 data
-                    let existingData: any = {};
-
-                    try {
-                        const existingXmlData = declaration.xmlData || '';
-                        if (existingXmlData.trim().startsWith('<') || existingXmlData.trim().startsWith('<?xml')) {
-                            // Old format - only 61.1 XML, need to preserve it
-                            existingData.data61_1 = existingXmlData;
-                        } else {
-                            // Try to parse as JSON
-                            const parsed = JSON.parse(existingXmlData);
-                            if (parsed.data60_1) {
-                                existingData.data60_1 = parsed.data60_1;
-                            }
-                            if (parsed.data61_1) {
-                                existingData.data61_1 = parsed.data61_1;
-                            }
-                        }
-                    } catch {
-                        // Invalid format, start fresh but keep 61.1
-                        existingData.data61_1 = detailsResponse.data.xml;
-                    }
-
-                    // Always update with fresh 61.1 data
-                    existingData.data61_1 = detailsResponse.data.xml;
-
-                    await db.declaration.update({
-                        where: { id: declaration.id },
-                        data: {
-                            xmlData: JSON.stringify(existingData),
-                            updatedAt: new Date()
-                        }
-                    });
-
-                    // Update summary cache with new 61.1 data
-                    await updateDeclarationSummary(declaration.id, JSON.stringify(existingData));
-                    return { success: true, guid, count: 1, error: undefined };
-                } else {
-                    return { success: false, guid, count: 0, error: "Декларацію не знайдено" };
-                }
-            } else {
+            if (!detailsResponse.success || !detailsResponse.data?.xml) {
                 return { success: false, guid, count: 0, error: detailsResponse.error || "Помилка отримання деталей" };
             }
+
+            let existingData: Record<string, unknown> = {};
+            try {
+                const existingXmlData = declaration.xmlData?.trim() || '';
+                if (existingXmlData.startsWith('<')) {
+                    existingData.data61_1 = existingXmlData;
+                } else if (existingXmlData) {
+                    const parsed = JSON.parse(existingXmlData);
+                    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) existingData = parsed;
+                }
+            } catch { /* Keep the freshly loaded detail even if the previous envelope was malformed. */ }
+
+            const xmlData = JSON.stringify({ ...existingData, data61_1: detailsResponse.data.xml });
+            const saved = await writeSyncedDeclaration(companyId, ids, tx => tx.declaration.updateMany({
+                where: { id: declaration.id, companyId, customsId: guid, xmlData: declaration.xmlData },
+                data: { xmlData },
+            }));
+            if (!saved.applied || !saved.value.count) {
+                return { success: false, guid, count: 0, error: "Декларацію змінено або виключено із синхронізації" };
+            }
+            await updateDeclarationSummary(declaration.id, xmlData);
+            return { success: true, guid, count: 1, error: undefined };
         } catch (err: any) {
             return { success: false, guid, count: 0, error: err.message || "Помилка при обробці" };
         }
@@ -618,85 +596,91 @@ export async function syncDeclarations(type: "60.1", dateFrom: Date, dateTo: Dat
             // Store data from 60.1 as JSON (contains: guid, MRN, ccd_registered, ccd_status, ccd_type, trn_all, etc.)
             const data60_1 = item; // Keep as object for merging
 
-            // Manual upsert logic
-            // IMPORTANT: avoid selecting xmlData here (it can be huge on large companies)
-            const existing = await db.declaration.findFirst({
-                where: {
-                    companyId: access.companyId,
-                    OR: [
-                        { customsId: item.guid },
-                        { mrn: item.MRN }
-                    ]
-                },
-                select: {
-                    id: true,
-                    date: true,
-                    declarantName: true,
-                    senderName: true,
-                    recipientName: true,
-                    summary: { select: { id: true } }
-                }
-            });
-
-            const isNew = !existing;
-            if (isNew) {
-                newCount++; // Count only new declarations
-                if (item.guid) {
-                    newGuidsList.push(item.guid);
-                }
-            }
-
-            if (existing) {
-                const has61_1Data = Boolean((existing as any).summary?.id);
-
-                // If details were already processed (summary exists), do not touch xmlData.
-                if (has61_1Data) {
-                    await db.declaration.update({
-                        where: { id: existing.id },
-                        data: {
-                            status: status,
-                            date: registeredAt || existing.date,
-                            declarantName: item.ccd_decl_name || existing.declarantName,
-                            senderName: item.ccd_sender_name || existing.senderName,
-                            recipientName: item.ccd_recipient_name || existing.recipientName,
-                            updatedAt: new Date()
-                        }
-                    });
-                } else {
-                    // If no summary yet, store only 60.1 and build summary.
-                    const updated = await db.declaration.update({
-                        where: { id: existing.id },
-                        data: {
-                            status: status,
-                            xmlData: JSON.stringify({ data60_1: data60_1 }),
-                            date: registeredAt || existing.date,
-                            declarantName: item.ccd_decl_name || existing.declarantName,
-                            senderName: item.ccd_sender_name || existing.senderName,
-                            recipientName: item.ccd_recipient_name || existing.recipientName,
-                            updatedAt: new Date()
-                        }
-                    });
-                    await updateDeclarationSummary(updated.id, JSON.stringify({ data60_1: data60_1 }));
-                }
-            } else {
-                // New declaration - store 60.1 data
-                const dataToStore = {
-                    data60_1: data60_1
-                };
-
-                const created = await db.declaration.create({
-                    data: {
+            const ids = syncedDeclarationIdentity(item.guid, item.MRN);
+            if (!ids.customsId && !ids.mrn) continue;
+            const saved = await writeSyncedDeclaration(access.companyId, ids, async tx => {
+                // Manual upsert logic
+                // IMPORTANT: avoid selecting xmlData here (it can be huge on large companies)
+                const existing = await tx.declaration.findFirst({
+                    where: {
                         companyId: access.companyId,
-                        customsId: item.guid,
-                        mrn: item.MRN,
-                        xmlData: JSON.stringify(dataToStore),
-                        status: status,
-                        date: registeredAt || new Date(),
+                        OR: [
+                            ...(ids.customsId ? [{ customsId: ids.customsId }] : []),
+                            ...(ids.mrn ? [{ mrn: ids.mrn }] : []),
+                        ]
+                    },
+                    select: {
+                        id: true,
+                        date: true,
+                        declarantName: true,
+                        senderName: true,
+                        recipientName: true,
+                        summary: { select: { id: true } }
                     }
                 });
 
-                // Update summary cache
-                await updateDeclarationSummary(created.id, JSON.stringify(dataToStore));
+                const isNew = !existing;
+
+                if (existing) {
+                    const has61_1Data = Boolean((existing as any).summary?.id);
+
+                    // If details were already processed (summary exists), do not touch xmlData.
+                    if (has61_1Data) {
+                        await tx.declaration.update({
+                            where: { id: existing.id },
+                            data: {
+                                status: status,
+                                date: registeredAt || existing.date,
+                                declarantName: item.ccd_decl_name || existing.declarantName,
+                                senderName: item.ccd_sender_name || existing.senderName,
+                                recipientName: item.ccd_recipient_name || existing.recipientName,
+                                updatedAt: new Date()
+                            }
+                        });
+                    } else {
+                        // If no summary yet, store only 60.1 and build summary.
+                        const updated = await tx.declaration.update({
+                            where: { id: existing.id },
+                            data: {
+                                status: status,
+                                xmlData: JSON.stringify({ data60_1: data60_1 }),
+                                date: registeredAt || existing.date,
+                                declarantName: item.ccd_decl_name || existing.declarantName,
+                                senderName: item.ccd_sender_name || existing.senderName,
+                                recipientName: item.ccd_recipient_name || existing.recipientName,
+                                updatedAt: new Date()
+                            }
+                        });
+                        return { isNew, projection: { id: updated.id, xmlData: JSON.stringify({ data60_1 }) } };
+                    }
+                } else {
+                    // New declaration - store 60.1 data
+                    const dataToStore = {
+                        data60_1: data60_1
+                    };
+
+                    const created = await tx.declaration.create({
+                        data: {
+                            companyId: access.companyId,
+                            customsId: ids.customsId,
+                            mrn: ids.mrn,
+                            xmlData: JSON.stringify(dataToStore),
+                            status: status,
+                            date: registeredAt || new Date(),
+                        }
+                    });
+
+                    return { isNew, projection: { id: created.id, xmlData: JSON.stringify(dataToStore) } };
+                }
+                return { isNew, projection: null };
+            });
+            if (!saved.applied) continue;
+            if (saved.value.isNew) {
+                newCount++;
+                if (ids.customsId) newGuidsList.push(ids.customsId);
+            }
+            if (saved.value.projection) {
+                await updateDeclarationSummary(saved.value.projection.id, saved.value.projection.xmlData);
             }
             count++; // Total processed (both new and existing)
         }
@@ -1658,131 +1642,132 @@ async function syncDeclarationsForChunk(
 
         const data60_1 = item;
 
-        const existing = await db.declaration.findFirst({
-            where: {
-                companyId: companyId,
-                OR: [
-                    { customsId: item.guid },
-                    { mrn: item.MRN }
-                ]
-            },
-            select: {
-                id: true,
-                date: true,
-                declarantName: true,
-                senderName: true,
-                recipientName: true,
-                summary: {
-                    select: { id: true }
-                }
-            }
-        });
-
-        logMemory('60.1 after findFirst');
-
-        const isNew = !existing;
-        if (isNew) {
-            count++;
-        }
-
-        if (existing) {
-            let has61_1Data = false;
-
-            // IMPORTANT: do not fetch/inspect xmlData here (it can be huge).
-            // If summary exists, it means 61.1 was already processed for this declaration.
-            if ((existing as any).summary?.id) {
-                has61_1Data = true;
-            }
-
-            // Parse and validate date for update
-            let declarationDate = existing.date;
-            if (item.ccd_registered) {
-                try {
-                    // ccd_registered format: "20230414T153127" (YYYYMMDDThhmmss)
-                    const dateStr = item.ccd_registered;
-                    if (dateStr.length >= 8) {
-                        const year = parseInt(dateStr.substring(0, 4));
-                        const month = parseInt(dateStr.substring(4, 6)) - 1; // Month is 0-indexed
-                        const day = parseInt(dateStr.substring(6, 8));
-                        const parsedDate = new Date(year, month, day);
-                        if (!isNaN(parsedDate.getTime())) {
-                            declarationDate = parsedDate;
-                        }
-                    }
-                } catch (e) {
-                    // If parsing fails, keep existing date
-                }
-            }
-
-            // IMPORTANT: avoid JSON.parse/JSON.stringify of huge xmlData when 61.1 already exists.
-            // If 61.1 exists, keep xmlData as-is and only update metadata.
-            // If 61.1 doesn't exist, store only 60.1 to enable later 61.1 batch processing.
-            if (has61_1Data) {
-                await db.declaration.update({
-                    where: { id: existing.id },
-                    data: {
-                        status: status,
-                        date: declarationDate,
-                        declarantName: item.ccd_decl_name || existing.declarantName,
-                        senderName: item.ccd_sender_name || existing.senderName,
-                        recipientName: item.ccd_recipient_name || existing.recipientName,
-                        updatedAt: new Date()
-                    }
-                });
-            } else {
-                await db.declaration.update({
-                    where: { id: existing.id },
-                    data: {
-                        xmlData: JSON.stringify({ data60_1: data60_1 }),
-                        status: status,
-                        date: declarationDate,
-                        declarantName: item.ccd_decl_name || existing.declarantName,
-                        senderName: item.ccd_sender_name || existing.senderName,
-                        recipientName: item.ccd_recipient_name || existing.recipientName,
-                        updatedAt: new Date()
-                    }
-                });
-            }
-
-            logMemory('60.1 after update');
-        } else {
-            // Parse and validate date
-            let declarationDate = new Date();
-            if (item.ccd_registered) {
-                try {
-                    // ccd_registered format: "20230414T153127" (YYYYMMDDThhmmss)
-                    const dateStr = item.ccd_registered;
-                    if (dateStr.length >= 8) {
-                        const year = parseInt(dateStr.substring(0, 4));
-                        const month = parseInt(dateStr.substring(4, 6)) - 1; // Month is 0-indexed
-                        const day = parseInt(dateStr.substring(6, 8));
-                        const parsedDate = new Date(year, month, day);
-                        if (!isNaN(parsedDate.getTime())) {
-                            declarationDate = parsedDate;
-                        }
-                    }
-                } catch (e) {
-                    // If parsing fails, use current date
-                    console.warn(`Failed to parse date ${item.ccd_registered}, using current date`);
-                }
-            }
-
-            await db.declaration.create({
-                data: {
+        const ids = syncedDeclarationIdentity(item.guid, item.MRN);
+        if (!ids.customsId && !ids.mrn) continue;
+        const saved = await writeSyncedDeclaration(companyId, ids, async tx => {
+            const existing = await tx.declaration.findFirst({
+                where: {
                     companyId: companyId,
-                    customsId: item.guid,
-                    mrn: item.MRN,
-                    xmlData: JSON.stringify({ data60_1: data60_1 }),
-                    status: status,
-                    date: declarationDate,
-                    declarantName: item.ccd_decl_name,
-                    senderName: item.ccd_sender_name,
-                    recipientName: item.ccd_recipient_name
+                    OR: [
+                        ...(ids.customsId ? [{ customsId: ids.customsId }] : []),
+                        ...(ids.mrn ? [{ mrn: ids.mrn }] : []),
+                    ]
+                },
+                select: {
+                    id: true,
+                    date: true,
+                    declarantName: true,
+                    senderName: true,
+                    recipientName: true,
+                    summary: {
+                        select: { id: true }
+                    }
                 }
             });
 
-            logMemory('60.1 after create');
-        }
+            logMemory('60.1 after findFirst');
+
+            if (existing) {
+                let has61_1Data = false;
+
+                // IMPORTANT: do not fetch/inspect xmlData here (it can be huge).
+                // If summary exists, it means 61.1 was already processed for this declaration.
+                if ((existing as any).summary?.id) {
+                    has61_1Data = true;
+                }
+
+                // Parse and validate date for update
+                let declarationDate = existing.date;
+                if (item.ccd_registered) {
+                    try {
+                        // ccd_registered format: "20230414T153127" (YYYYMMDDThhmmss)
+                        const dateStr = item.ccd_registered;
+                        if (dateStr.length >= 8) {
+                            const year = parseInt(dateStr.substring(0, 4));
+                            const month = parseInt(dateStr.substring(4, 6)) - 1; // Month is 0-indexed
+                            const day = parseInt(dateStr.substring(6, 8));
+                            const parsedDate = new Date(year, month, day);
+                            if (!isNaN(parsedDate.getTime())) {
+                                declarationDate = parsedDate;
+                            }
+                        }
+                    } catch (e) {
+                        // If parsing fails, keep existing date
+                    }
+                }
+
+                // IMPORTANT: avoid JSON.parse/JSON.stringify of huge xmlData when 61.1 already exists.
+                // If 61.1 exists, keep xmlData as-is and only update metadata.
+                // If 61.1 doesn't exist, store only 60.1 to enable later 61.1 batch processing.
+                if (has61_1Data) {
+                    await tx.declaration.update({
+                        where: { id: existing.id },
+                        data: {
+                            status: status,
+                            date: declarationDate,
+                            declarantName: item.ccd_decl_name || existing.declarantName,
+                            senderName: item.ccd_sender_name || existing.senderName,
+                            recipientName: item.ccd_recipient_name || existing.recipientName,
+                            updatedAt: new Date()
+                        }
+                    });
+                } else {
+                    await tx.declaration.update({
+                        where: { id: existing.id },
+                        data: {
+                            xmlData: JSON.stringify({ data60_1: data60_1 }),
+                            status: status,
+                            date: declarationDate,
+                            declarantName: item.ccd_decl_name || existing.declarantName,
+                            senderName: item.ccd_sender_name || existing.senderName,
+                            recipientName: item.ccd_recipient_name || existing.recipientName,
+                            updatedAt: new Date()
+                        }
+                    });
+                }
+
+                logMemory('60.1 after update');
+            } else {
+                // Parse and validate date
+                let declarationDate = new Date();
+                if (item.ccd_registered) {
+                    try {
+                        // ccd_registered format: "20230414T153127" (YYYYMMDDThhmmss)
+                        const dateStr = item.ccd_registered;
+                        if (dateStr.length >= 8) {
+                            const year = parseInt(dateStr.substring(0, 4));
+                            const month = parseInt(dateStr.substring(4, 6)) - 1; // Month is 0-indexed
+                            const day = parseInt(dateStr.substring(6, 8));
+                            const parsedDate = new Date(year, month, day);
+                            if (!isNaN(parsedDate.getTime())) {
+                                declarationDate = parsedDate;
+                            }
+                        }
+                    } catch (e) {
+                        // If parsing fails, use current date
+                        console.warn(`Failed to parse date ${item.ccd_registered}, using current date`);
+                    }
+                }
+
+                await tx.declaration.create({
+                    data: {
+                        companyId: companyId,
+                        customsId: ids.customsId,
+                        mrn: ids.mrn,
+                        xmlData: JSON.stringify({ data60_1: data60_1 }),
+                        status: status,
+                        date: declarationDate,
+                        declarantName: item.ccd_decl_name,
+                        senderName: item.ccd_sender_name,
+                        recipientName: item.ccd_recipient_name
+                    }
+                });
+
+                logMemory('60.1 after create');
+            }
+            return !existing;
+        });
+        if (saved.applied && saved.value) count++;
     }
 
     logMemory('60.1 chunk done');

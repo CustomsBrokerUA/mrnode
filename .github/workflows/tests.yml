@@ -8,6 +8,9 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -28,3 +31,87 @@ jobs:
 
       - name: Run tests
         run: npx vitest run
+
+  postgres-integration:
+    name: PostgreSQL integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: audit
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:55432:5432
+        options: >-
+          --health-cmd "pg_isready -U audit -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
+
+      - name: Run all database-backed suites
+        shell: bash
+        run: |
+          # These credentials and the fixed loopback address belong only to this job.
+          addr='127.0.0.1:55432'
+          base="postgresql://audit@$addr/postgres"
+          suites_run=0
+          tests_passed=0
+
+          sql() {
+            printf '%s;\n' "$1" | npx --no-install prisma db execute --url "$base" --stdin
+          }
+          sql 'CREATE ROLE otptest LOGIN'
+          sql 'CREATE ROLE mrnode_test LOGIN'
+          sql 'ALTER DATABASE postgres OWNER TO otptest'
+
+          run_suite() {
+            local owner="$1" database="$2" flag="$3"
+            shift 3
+            if [[ "$database" != postgres ]]; then
+              sql "CREATE DATABASE $database OWNER $owner"
+            fi
+            local url="postgresql://$owner@$addr/$database"
+            env DATABASE_URL="$url" npx --no-install prisma db push --skip-generate
+            local result
+            result="$(mktemp)"
+            env DATABASE_URL="$url" "$flag=1" AUTH_SECRET=ci-fixtures-only \
+              npx --no-install vitest run --no-file-parallelism --reporter=default \
+              --reporter=json --outputFile.json="$result" "$@"
+            local count
+            count="$(node -e '
+              const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+              if (!r.success || r.numPassedTests < 1 || r.numPassedTests !== r.numTotalTests) {
+                throw new Error("A PostgreSQL suite was skipped, empty or did not pass");
+              }
+              console.log(r.numPassedTests);
+            ' "$result")"
+            rm -f "$result"
+            suites_run=$((suites_run + $#))
+            tests_passed=$((tests_passed + count))
+          }
+
+          run_suite audit mrnode_overview_test MRNODE_OVERVIEW_TEST_DB src/actions/__tests__/pilot-overview.integration.test.ts
+          run_suite audit mrnode_archive_test MRNODE_ARCHIVE_PILOT_TEST_DB src/lib/__tests__/archive-form-pilot.integration.test.ts
+          run_suite audit mrnode_bg_test MRNODE_BACKGROUND_SYNC_TEST_DB src/lib/__tests__/background-sync-worker.integration.test.ts src/lib/__tests__/deleted-declarations.integration.test.ts
+          run_suite audit mrnode_restore_worker_test MRNODE_RESTORE_WORKER_TEST_DB src/lib/__tests__/declaration-restore-worker.integration.test.ts
+          run_suite audit mrnode_google_test MRNODE_GOOGLE_TEST_DB src/lib/__tests__/google-auth.integration.test.ts
+          run_suite mrnode_test mrnode_multi_archive_test MRNODE_MULTI_ARCHIVE_TEST_DB src/lib/__tests__/multi-company-archive.integration.test.ts
+          run_suite audit mrnode_recovery_test MRNODE_PASSWORD_RECOVERY_TEST_DB src/lib/__tests__/password-recovery.integration.test.ts
+          run_suite otptest postgres MRNODE_OTP_TEST_ISOLATED src/actions/__tests__/email-registration.integration.test.ts
+          printf 'PostgreSQL: %s tests passed across %s files.\n' "$tests_passed" "$suites_run"

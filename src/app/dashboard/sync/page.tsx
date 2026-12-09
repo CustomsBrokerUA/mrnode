@@ -1,10 +1,13 @@
 'use client';
 
+import { formatSyncHistoryLabel } from "@/lib/sync-display-labels";
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { Button, Input, Card, CardContent, CardHeader, CardTitle, Label } from "@/components/ui";
 import { RefreshCw, DownloadCloud, Clock, CheckCircle2, AlertCircle, Play, CheckSquare, Square, ChevronDown, Calendar } from "lucide-react";
 import { syncDeclarations, getDeclarationsWithoutDetails, fetchDeclarationDetail, getSyncHistory, syncAllPeriod, syncAllPeriodStaged, getSyncJobStatus, cancelSyncJob } from "@/actions/sync";
 import SyncPeriodsStatusBar from "@/components/sync-periods-status-bar";
+import { AutomaticSyncDashboard, SyncUnavailable, useSyncSummary } from "./automatic-sync";
+import DeletedDeclarations from "./deleted-declarations";
 
 type SyncHistoryItem = {
     id: string;
@@ -27,6 +30,19 @@ type DeclarationWithoutDetails = {
 };
 
 export default function SyncPage() {
+    const gate = useSyncSummary();
+    const main = gate.mode === "automatic" ? <AutomaticSyncDashboard snapshot={gate.snapshot} stale={gate.stale} />
+        : gate.mode === "manual" ? <LegacySyncPage />
+            : <SyncUnavailable loading={gate.mode === "checking"} />;
+    return (
+        <div className="max-w-5xl mx-auto space-y-8">
+            {main}
+            {(gate.mode === "automatic" || gate.mode === "manual") && <DeletedDeclarations />}
+        </div>
+    );
+}
+
+function LegacySyncPage() {
     const [isLoading, setIsLoading] = useState(false);
     const [progress, setProgress] = useState(0);
     const [currentAction, setCurrentAction] = useState("");
@@ -420,7 +436,7 @@ export default function SyncPage() {
         setCanCancelDetails(true);
         const totalGuids = selectedGuids.size;
         setDetailsProgress({ current: 0, total: totalGuids });
-        setCurrentAction(`Завантаження деталей 61.1...`);
+        setCurrentAction(`Завантаження деталей декларацій...`);
         setProgress(0);
 
         try {
@@ -444,7 +460,7 @@ export default function SyncPage() {
                 const progressPercent = Math.min(Math.round((processedCount / totalGuids) * 90), 90);
                 setProgress(progressPercent);
                 setDetailsProgress({ current: processedCount, total: totalGuids });
-                setCurrentAction(`Завантаження деталей 61.1: ${processedCount} з ${totalGuids}`);
+                setCurrentAction(`Завантаження деталей декларацій: ${processedCount} з ${totalGuids}`);
                 
                 // Fetch details for this GUID
                 const result = await fetchDeclarationDetail(guid);
@@ -549,7 +565,7 @@ export default function SyncPage() {
         }
 
         setIsLoading(true);
-        setCurrentAction(`Ініціалізація 60.1...`);
+        setCurrentAction(`Підготовка до завантаження списку декларацій...`);
         setProgress(10);
 
         setCurrentAction("З'єднання з сервером...");
@@ -687,9 +703,9 @@ export default function SyncPage() {
                                     <div className="w-12 h-12 bg-blue-500 dark:bg-blue-600 rounded-full flex items-center justify-center text-white mb-3 shadow-md group-hover:scale-110 transition-transform">
                                         <DownloadCloud className="w-6 h-6" />
                                     </div>
-                                    <h3 className="font-bold text-slate-900 dark:text-slate-100">Запит 60.1 (Список)</h3>
+                                    <h3 className="font-bold text-slate-900 dark:text-slate-100">Завантажити список декларацій</h3>
                                     <p className="text-xs text-center text-slate-500 mt-1">
-                                        Завантаження списку МД за період
+                                        За вибраний період
                                     </p>
                                 </button>
                                 
@@ -868,7 +884,7 @@ export default function SyncPage() {
                                     {syncJobStatus.totalChunks60_1 > 0 && (
                                         <div className="space-y-2">
                                             <div className="flex justify-between text-xs font-medium text-slate-600">
-                                                <span>Завантаження списків (60.1)</span>
+                                                <span>Завантаження списку декларацій</span>
                                                 <span>
                                                     {syncJobStatus.completedChunks60_1} з {syncJobStatus.totalChunks60_1} періодів
                                                 </span>
@@ -897,7 +913,7 @@ export default function SyncPage() {
                                     {syncJobStatus.totalGuids > 0 && (
                                         <div className="space-y-2">
                                             <div className="flex justify-between text-xs font-medium text-slate-600">
-                                                <span>Завантаження деталей (61.1)</span>
+                                                <span>Завантаження деталей декларацій</span>
                                                 <span>
                                                     {syncJobStatus.completed61_1} з {syncJobStatus.totalGuids} декларацій
                                                 </span>
@@ -985,7 +1001,7 @@ export default function SyncPage() {
                                                 ))}
                                             </div>
                                             <p className="text-xs text-slate-500 text-center italic">
-                                                Рекомендація: Спробуйте завантажити дані за цими періодами вручну через "Запит 60.1"
+                                                Рекомендація: Виберіть ці дати та натисніть «Завантажити список декларацій»
                                             </p>
                                         </div>
                                     )}
@@ -1049,7 +1065,7 @@ export default function SyncPage() {
                             <div className="flex items-center justify-between">
                                 <CardTitle className="flex items-center gap-2">
                                     <AlertCircle className="w-5 h-5 text-orange-500" />
-                                    МД без деталей (61.1)
+                                    Декларації без деталей
                                 </CardTitle>
                                 <Button
                                     variant="outline"
@@ -1067,7 +1083,7 @@ export default function SyncPage() {
                                 <div className="text-center py-8 text-slate-500">Завантаження...</div>
                             ) : declarationsWithoutDetails.length === 0 ? (
                                 <div className="text-center py-8 text-slate-500">
-                                    Всі декларації мають деталі 61.1
+                                    Усі декларації мають деталі
                                 </div>
                             ) : (
                                 <div className="space-y-4">
@@ -1191,7 +1207,7 @@ export default function SyncPage() {
                         <div>
                             <p className="text-white font-medium mb-1">Інформація щодо лімітів ДМСУ</p>
                             <ul className="space-y-1 list-disc list-inside">
-                                <li>Митниця дозволяє робити запит 60.1 не частіше ніж раз на 15 хвилин.</li>
+                                <li>Список декларацій можна завантажувати не частіше ніж раз на 15 хвилин (обмеження митниці).</li>
                                 <li>Максимальний період запиту: 45 днів (обмеження API митниці).</li>
                                 <li>Максимальний доступний період: поточний та повністю 3 попередні роки (з 1 січня).</li>
                             </ul>
@@ -1230,7 +1246,7 @@ export default function SyncPage() {
                                                 item.status === 'processing' ? 'bg-blue-500 animate-pulse' : 'bg-red-500'
                                                 }`} />
                                             <div className="flex-1 space-y-1">
-                                                <p className="text-sm font-medium text-slate-900 dark:text-slate-100">{item.type}</p>
+                                                <p className="text-sm font-medium text-slate-900 dark:text-slate-100">{formatSyncHistoryLabel(item.type)}</p>
                                                 <p className="text-xs text-slate-500">{item.date}</p>
                                                 {item.dateFrom && item.dateTo && (
                                                     <p className="text-xs text-slate-400">

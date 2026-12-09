@@ -8,6 +8,7 @@ import Link from 'next/link';
 import { Button } from '@/components/ui';
 import CompanyMembersModal from '@/components/company-members-modal';
 import CompanyAuditLogModal from '@/components/company-audit-log-modal';
+import { AddMobileCompany, MobileCompaniesList } from './mobile-companies';
 
 interface Company {
   id: string;
@@ -35,7 +36,7 @@ interface OperationLogEntry {
   createdAt: Date;
 }
 
-export default function CompaniesPageClient() {
+export default function CompaniesPageClient({ pilotCompanyId }: { pilotCompanyId?: string } = {}) {
   const [companies, setCompanies] = useState<Company[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [showDeleted, setShowDeleted] = useState(false);
@@ -43,10 +44,22 @@ export default function CompaniesPageClient() {
   const [operationLogs, setOperationLogs] = useState<OperationLogEntry[]>([]);
   const [isLoadingOps, setIsLoadingOps] = useState(false);
   const router = useRouter();
+  const [isPhone, setIsPhone] = useState(false);
+  const mobilePilot = isPhone && !!pilotCompanyId &&
+    companies.some(company => company.id === pilotCompanyId && company.isActiveCompany && !company.deletedAt);
+
+  useEffect(() => {
+    if (!pilotCompanyId) return;
+    const query = window.matchMedia('(max-width: 767px)');
+    const update = () => setIsPhone(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, [pilotCompanyId]);
 
   useEffect(() => {
     loadCompanies();
-  }, [showDeleted]);
+  }, [showDeleted, pilotCompanyId]);
 
   useEffect(() => {
     if (tab !== 'operations') return;
@@ -118,6 +131,8 @@ export default function CompaniesPageClient() {
 
         // Перезавантажити сторінку для оновлення даних
         router.refresh();
+      } else if (mobilePilot) {
+        alert(result.error || 'Помилка зміни активної компанії');
       }
     } catch (error) {
       console.error('Error setting active company:', error);
@@ -256,7 +271,16 @@ export default function CompaniesPageClient() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      {mobilePilot ? <div className="min-w-0 space-y-3">
+        <Link href="/dashboard" className="inline-flex min-h-[44px] items-center gap-2 rounded-lg px-2 font-semibold text-brand-blue dark:text-brand-teal">
+          <ArrowLeft size={18} aria-hidden="true" /> До дашборду
+        </Link>
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Мої компанії</h1>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Перемикайте робочий простір або відкривайте дані компанії.</p>
+        </div>
+        <AddMobileCompany />
+      </div> : <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
           <Link href="/dashboard">
             <Button variant="ghost" size="sm">
@@ -287,12 +311,14 @@ export default function CompaniesPageClient() {
             </Button>
           </Link>
         </div>
-      </div>
+      </div>}
 
+      <div className={mobilePilot ? "flex min-w-0 flex-wrap items-center gap-2" : ""}>
       <div className="bg-slate-100 dark:bg-slate-800 p-1 rounded-lg inline-flex gap-1">
         <button
           onClick={() => setTab('companies')}
-          className={`px-4 py-1.5 text-sm font-semibold rounded-md transition-all ${tab === 'companies'
+          aria-pressed={mobilePilot ? tab === 'companies' : undefined}
+          className={`${mobilePilot ? 'min-h-[44px] px-2' : 'px-4'} py-1.5 text-sm font-semibold rounded-md transition-all ${tab === 'companies'
             ? 'bg-white dark:bg-slate-700 text-brand-blue dark:text-white shadow-sm'
             : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
             }`}
@@ -301,7 +327,8 @@ export default function CompaniesPageClient() {
         </button>
         <button
           onClick={() => setTab('operations')}
-          className={`px-4 py-1.5 text-sm font-semibold rounded-md transition-all ${tab === 'operations'
+          aria-pressed={mobilePilot ? tab === 'operations' : undefined}
+          className={`${mobilePilot ? 'min-h-[44px] px-2' : 'px-4'} py-1.5 text-sm font-semibold rounded-md transition-all ${tab === 'operations'
             ? 'bg-white dark:bg-slate-700 text-brand-blue dark:text-white shadow-sm'
             : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
             }`}
@@ -309,10 +336,23 @@ export default function CompaniesPageClient() {
           Операції
         </button>
       </div>
+      {mobilePilot && tab === 'companies' && <Button type="button" className="min-h-[44px] whitespace-normal text-start"
+        aria-pressed={showDeleted} size="sm" variant="outline" onClick={() => setShowDeleted(!showDeleted)}>
+        <Trash2 className="mr-1.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        {showDeleted ? 'Приховати видалені' : 'Показати видалені'}
+      </Button>}
+      </div>
 
       {/* Companies Grid */}
       {tab === 'companies' ? (
-        companies.length === 0 ? (
+        mobilePilot ? <MobileCompaniesList companies={companies}
+          onActivate={company => handleSetActive(company.id)}
+          onMembers={company => handleOpenMembers(company.id, company.role)}
+          onHistory={company => handleOpenAuditLog(company.id, company.name)}
+          onDelete={company => { void handleDelete(company.id); }}
+          onLeave={company => { void handleLeave(company.id); }}
+          onRestore={company => { void handleRestore(company.id); }}
+        /> : companies.length === 0 ? (
           <div className="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 p-12 text-center">
             <Building2 className="w-16 h-16 text-slate-300 dark:text-slate-600 mx-auto mb-4" />
             <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-2">
@@ -471,7 +511,7 @@ export default function CompaniesPageClient() {
         )
       ) : (
         <div className="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800">
-          <div className="p-6 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <div className={`p-6 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between ${mobilePilot ? 'flex-wrap gap-3' : ''}`}>
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-lg bg-brand-blue/10 dark:bg-brand-teal/20 flex items-center justify-center">
                 <Activity className="w-5 h-5 text-brand-blue dark:text-brand-teal" />
@@ -579,7 +619,7 @@ export default function CompaniesPageClient() {
                             {formatDate(log.createdAt)}
                           </div>
                           {log.details && (
-                            <div className="text-sm text-slate-600 dark:text-slate-300 mt-2">
+                            <div className={`text-sm text-slate-600 dark:text-slate-300 mt-2 ${mobilePilot ? '[overflow-wrap:anywhere]' : ''}`}>
                               {log.details}
                             </div>
                           )}
@@ -596,6 +636,7 @@ export default function CompaniesPageClient() {
 
       {selectedCompanyId && selectedCompanyRole && (
         <CompanyMembersModal
+          mobilePilot={mobilePilot && selectedCompanyId === pilotCompanyId}
           isOpen={membersModalOpen}
           onClose={() => setMembersModalOpen(false)}
           companyId={selectedCompanyId}

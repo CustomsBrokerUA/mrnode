@@ -31,7 +31,7 @@ describe('CustomsService', () => {
     let service: CustomsService;
 
     beforeEach(() => {
-        vi.clearAllMocks();
+        vi.resetAllMocks();
         service = new CustomsService(mockToken, mockEdrpou);
     });
 
@@ -182,12 +182,21 @@ describe('CustomsService', () => {
             expect(result.error).toBeDefined();
         });
 
-        it('should handle empty GUID', async () => {
-            mockedAxios.post.mockRejectedValueOnce(new Error('Invalid GUID'));
+        it('places a valid MRN-only restoration lookup in the MRN field', async () => {
+            mockedAxios.post.mockResolvedValueOnce({ data: {}, status: 204 });
+            const mrn = '21UA120000012365U7';
+            await new CustomsService(mockToken, mockEdrpou, { background: true, detailTimeoutMs: 8_000 }).getDeclarationDetails(mrn, 'MRN');
+            expect(mockedAxios.post).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+                MessageBody: expect.stringContaining('<MRN>' + mrn + '</MRN>'),
+            }), expect.objectContaining({ timeout: 8_000 }));
+            expect(mockedAxios.post.mock.calls[0][1]).not.toMatchObject({ MessageBody: expect.stringContaining('<guid>') });
+        });
 
+        it('should handle empty GUID', async () => {
             const result = await service.getDeclarationDetails('');
 
             expect(result.success).toBe(false);
+            expect(mockedAxios.post).not.toHaveBeenCalled();
         });
     });
 

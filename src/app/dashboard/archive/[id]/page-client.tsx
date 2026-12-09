@@ -1,6 +1,10 @@
 'use client';
 
+import { declarationEventTimes } from '@/lib/customs-event-times';
 import * as React from "react";
+import { customsInspectionPlace } from "@/lib/customs-inspection-place";
+import { regionalCustomsOfficeName } from "@/lib/customs-regional-offices";
+import { formatPaymentCode, hasInvoiceNotice, invoiceNotice, paymentBaseUnit } from "@/lib/customs-print-fields";
 import {
     Button,
     Card,
@@ -44,6 +48,16 @@ import { useRouter } from "next/navigation";
 import { mapXmlToDeclaration, parseRawOnly, MappedClient, MappedGoods } from "@/lib/xml-mapper";
 import { getUSDExchangeRateForDate } from "@/lib/nbu-api";
 import DeclarationComments from "@/components/declaration-comments";
+import { createArchiveFormProjection } from "@/lib/archive-form-boxes";
+import { getCustomsValueUsdPerKg } from "@/lib/customs-value-usd-kg";
+import { DeclarationPaper } from "../components/pilot-declaration";
+import { projectDeclarationPdf } from "@/lib/declaration-pdf/model";
+import { withScreenCommonDocuments } from "@/lib/declaration-pdf/screen-face";
+import { hasArchiveReturnOrigin } from "../archive-return-state";
+import { MobileInvoice } from "./mobile-invoice";
+import { DownloadDeclarationPdf } from "./download-pdf";
+import { lockDialogBackground } from "@/lib/dialog-scroll-lock";
+
 
 type Declaration = {
     id: string;
@@ -54,9 +68,24 @@ type Declaration = {
     date: Date;
 };
 
-export default function DeclarationDetailsClient({ declaration }: { declaration: Declaration }) {
+const narrowMobile = '(max-width: 767px)';
+function subscribeNarrow(callback: () => void) {
+    if (typeof window.matchMedia !== 'function') return () => {};
+    const query = window.matchMedia(narrowMobile);
+    query.addEventListener('change', callback);
+    return () => query.removeEventListener('change', callback);
+}
+const isNarrow = () => typeof window.matchMedia === 'function' && window.matchMedia(narrowMobile).matches;
+const serverWide = () => false;
+
+export default function DeclarationDetailsClient({ declaration, formPilot = false, pdfPilot = false }: { declaration: Declaration; formPilot?: boolean; pdfPilot?: boolean }) {
     const router = useRouter();
-    const [activeTab, setActiveTab] = React.useState<'structured' | 'json' | 'raw' | 'protocol'>('structured');
+    const returnToArchive = () => {
+        if (!formPilot || hasArchiveReturnOrigin(window)) router.back();
+        else router.push("/dashboard/archive");
+    };
+    const isMobilePilot = React.useSyncExternalStore(subscribeNarrow, isNarrow, serverWide) && formPilot;
+    const [activeTab, setActiveTab] = React.useState<'form' | 'structured' | 'json' | 'raw' | 'protocol'>(formPilot ? 'form' : 'structured');
     const [classicPage, setClassicPage] = React.useState<'md2' | 'md3' | 'back'>('md2');
     const [selectedGoods, setSelectedGoods] = React.useState<MappedGoods | null>(null);
     const [showDiagnostic, setShowDiagnostic] = React.useState(false);
@@ -98,6 +127,13 @@ export default function DeclarationDetailsClient({ declaration }: { declaration:
     }, [declaration.xmlData]);
     
     const mappedData = React.useMemo(() => mapXmlToDeclaration(xmlDataForMapping), [xmlDataForMapping]);
+    const projectForm = React.useMemo(() => formPilot
+        ? createArchiveFormProjection(xmlDataForMapping)
+        : null, [formPilot, xmlDataForMapping]);
+
+    const printForm = React.useMemo(() => formPilot && pdfPilot
+        ? projectDeclarationPdf(xmlDataForMapping, declaration.mrn)
+        : null, [formPilot, pdfPilot, xmlDataForMapping, declaration.mrn]);
 
     const usdRateDateRaw = React.useMemo(() => {
         try {
@@ -117,33 +153,30 @@ export default function DeclarationDetailsClient({ declaration }: { declaration:
         return typeof v === 'string' && v.trim() ? v.trim() : v;
     }, [declaration.xmlData, mappedData?.header?.currencyRateDateRaw, mappedData?.header?.rawDate]);
 
-    // Load USD exchange rate
+    // Do not let a response for an earlier selected date overwrite current data.
     React.useEffect(() => {
+        let cancelled = false;
+        setUsdRate(null);
+        setUsdRateLoading(!!usdRateDateRaw);
         if (usdRateDateRaw) {
-            setUsdRateLoading(true);
-            getUSDExchangeRateForDate(usdRateDateRaw)
-                .then(rate => {
-                    setUsdRate(rate);
-                    setUsdRateLoading(false);
-                })
-                .catch(() => {
-                    setUsdRate(null);
-                    setUsdRateLoading(false);
-                });
+            getUSDExchangeRateForDate(usdRateDateRaw, formPilot ? { fallbackToCurrent: false } : undefined)
+                .then(rate => { if (!cancelled) setUsdRate(rate); })
+                .catch(() => { if (!cancelled) setUsdRate(null); })
+                .finally(() => { if (!cancelled) setUsdRateLoading(false); });
         }
-    }, [usdRateDateRaw]);
+        return () => { cancelled = true; };
+    }, [usdRateDateRaw, formPilot]);
 
-    // Handle body scroll locking
+    // The native mobile invoice owns its lock. Existing dialogs also lock the
+    // dashboard scroll surface in the mobile pilot instead of the body alone.
     React.useEffect(() => {
-        if (selectedGoods || showGoodsTable || showGraphCModal || showTotalPaymentsModal || showGoodSpecificationModal) {
-            document.body.style.overflow = 'hidden';
-        } else {
-            document.body.style.overflow = 'unset';
-        }
-        return () => {
-            document.body.style.overflow = 'unset';
-        };
-    }, [selectedGoods, showGoodsTable, showGraphCModal, showTotalPaymentsModal, showGoodSpecificationModal]);
+        if (!(selectedGoods || showGoodsTable || showGraphCModal || showTotalPaymentsModal ||
+            (showGoodSpecificationModal && !isMobilePilot))) return;
+        if (isMobilePilot) return lockDialogBackground();
+        const original = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        return () => { document.body.style.overflow = original; };
+    }, [selectedGoods, showGoodsTable, showGraphCModal, showTotalPaymentsModal, showGoodSpecificationModal, isMobilePilot]);
 
     // Reset prevDocIndex when switching goods
     React.useEffect(() => {
@@ -151,30 +184,42 @@ export default function DeclarationDetailsClient({ declaration }: { declaration:
         setExpandedSpecIndex(null);
     }, [currentGoodIndex]);
 
+    const generalPaymentsForSummary = mappedData?.generalPayments;
+
+    // Calculate total payments sum
+    const totalPaymentsSum = React.useMemo(() => {
+        const sumByCurrency: Record<string, number> = {};
+        generalPaymentsForSummary?.forEach(payment => {
+            const currency = payment.currency || 'UAH';
+            sumByCurrency[currency] = (sumByCurrency[currency] || 0) + payment.amount;
+        });
+        return sumByCurrency;
+    }, [generalPaymentsForSummary]);
+
     if (!mappedData) {
         return (
             <div className="flex flex-col items-center justify-center min-h-[400px] space-y-4">
                 <FileText className="w-12 h-12 text-slate-300" />
                 <div className="text-center">
                     <h3 className="text-lg font-medium">Дані відсутні або завантажуються</h3>
-                    <p className="text-slate-500">Виконайте синхронізацію</p>
+                    <p className="text-slate-500">{formPilot ? "Повні дані ще не отримано." : "Виконайте синхронізацію"}</p>
                 </div>
-                <Button variant="outline" onClick={() => router.back()}>Назад</Button>
+                <Button variant="outline" onClick={returnToArchive}>Назад</Button>
             </div>
         );
     }
 
     const { header, goods, taxes, generalPayments, protocol, documents, banks, clients, paymentDocs, invoiceCosts, dccCosts, licenses, backContent, obligations, transports } = mappedData;
+    const customsTimes = formPilot ? declarationEventTimes(protocol) : null;
+    const formBoxes = formPilot ? projectForm?.(goods.length ? currentGoodIndex : undefined) : null;
+    const currentFormGood = goods[currentGoodIndex];
+    const printedGood = currentFormGood && printForm?.goods.find(g => Number(g.number) === currentFormGood.index);
+    const closeInvoice = () => {
+        setShowGoodSpecificationModal(false);
+        setExpandedSpecIndex(null);
+    };
+    const pilotUsdPerKg = getCustomsValueUsdPerKg(currentFormGood?.customsValue, usdRate, currentFormGood?.netWeight);
 
-    // Calculate total payments sum
-    const totalPaymentsSum = React.useMemo(() => {
-        const sumByCurrency: Record<string, number> = {};
-        generalPayments.forEach(payment => {
-            const currency = payment.currency || 'UAH';
-            sumByCurrency[currency] = (sumByCurrency[currency] || 0) + payment.amount;
-        });
-        return sumByCurrency;
-    }, [generalPayments]);
 
     // Parse MD number from ccd_07_01, ccd_07_02, ccd_07_03
     const getMDNumber = () => {
@@ -279,22 +324,34 @@ export default function DeclarationDetailsClient({ declaration }: { declaration:
         return types[code] || code;
     };
 
+    const printWorkspace = !!(formPilot && activeTab === 'form' && printForm && printedGood);
     return (
-        <div className="space-y-6 max-w-5xl mx-auto pb-20 relative">
+        <div className={cn("min-w-0 space-y-6 max-w-5xl mx-auto pb-20 relative", isMobilePilot && activeTab === 'form' && "pb-36")}>
             {/* Header / Actions */}
-            <div className="flex items-center justify-between bg-white p-4 rounded-lg border border-slate-200 sticky top-0 z-10 shadow-sm">
-                <div className="flex items-center gap-4">
-                    <Button variant="ghost" size="sm" onClick={() => router.back()} className="border border-slate-200 h-9 w-9 p-0">
+            <div className={cn("bg-white p-4 rounded-lg border border-slate-200 z-10 shadow-sm", printWorkspace ? "flex flex-wrap items-center justify-between gap-2 dark:border-slate-700 dark:bg-slate-900" : formPilot ? "flex flex-wrap items-center gap-x-4 gap-y-3 md:sticky md:top-0" : pdfPilot ? "flex flex-wrap items-center justify-between gap-3 sticky top-0" : "flex items-center justify-between sticky top-0")}>
+                <div className={cn("flex min-w-0 items-center gap-4",printWorkspace && "flex-1 gap-2 sm:gap-3")}>
+                    <Button variant="ghost" size="sm" aria-label="До архіву" onClick={returnToArchive} className={cn("border border-slate-200 h-9 w-9 shrink-0 p-0",printWorkspace && "h-11 w-11 dark:border-slate-700")}>
                         <ArrowLeft className="w-4 h-4" />
                     </Button>
                     <div>
                         <div className="flex items-center gap-2">
-                            <h1 className="text-lg font-bold">МД: {header.mrn}</h1>
-                            <Badge variant="success">{header.displayStatus}</Badge>
+                            {printWorkspace ? <div className="min-w-0">
+                                <h1 className="text-lg font-bold leading-tight sm:text-xl">Бланк МД</h1>
+                                <p className="break-all text-xs text-slate-600 dark:text-slate-300 sm:text-sm">{header.mrn}</p>
+                            </div> : <h1 className="min-w-0 break-all text-lg font-bold">МД: {header.mrn}</h1>}
+                            {!formPilot && <Badge variant="success">{header.displayStatus}</Badge>}
                         </div>
                     </div>
                 </div>
-                <div className="flex gap-2 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg">
+                {pdfPilot && <DownloadDeclarationPdf id={declaration.id} prominent={printWorkspace} />}
+                {customsTimes && (customsTimes.registered || customsTimes.cleared) && (
+                    <dl aria-label="Час подій митниці за Києвом" className="basis-full flex flex-wrap gap-x-5 gap-y-2 text-xs text-slate-700 dark:text-slate-300">
+                        {customsTimes.registered && <div><dt className="font-semibold">Зареєстровано</dt><dd>{customsTimes.registered}</dd></div>}
+                        {customsTimes.cleared && <div><dt className="font-semibold">Оформлено</dt><dd>{customsTimes.cleared}</dd></div>}
+                    </dl>
+                )}
+                <div className={cn("flex gap-2 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg", (formPilot || pdfPilot) && "min-w-0 flex-wrap", printWorkspace && "basis-full")}>
+                    {formPilot && <TabControl active={activeTab === 'form'} onClick={() => setActiveTab('form')} label="Бланк МД" />}
                     <TabControl active={activeTab === 'structured'} onClick={() => setActiveTab('structured')} label="ТАБЛИЦЯ ГРАФ" />
                     <TabControl active={activeTab === 'protocol'} onClick={() => setActiveTab('protocol')} label="ІСТОРІЯ СТАТУСІВ" />
                     <TabControl active={activeTab === 'json'} onClick={() => setActiveTab('json')} label="JSON (DEBUG)" />
@@ -302,7 +359,37 @@ export default function DeclarationDetailsClient({ declaration }: { declaration:
                 </div>
             </div>
 
-            {activeTab === 'structured' ? (
+            {formPilot && activeTab === 'form' ? (
+                <Card className={cn("min-w-0 p-3 sm:p-5",printWorkspace && "border-slate-200 bg-slate-50 px-2 shadow-none sm:px-6 dark:border-slate-700 dark:bg-slate-900")}>
+                    {!formBoxes && <p className="mb-3 text-sm text-slate-600" role="status">
+                        Бланк не вдалося заповнити. Повні дані доступні у вкладці «Таблиця граф».
+                    </p>}
+                    <DeclarationPaper mobileGraphSheet={isMobilePilot}
+                        printFace={printForm && printedGood ? { data: printForm, good: withScreenCommonDocuments(printForm, printedGood) } : undefined}
+                        boxes={{ ...formBoxes, ...(!formBoxes?.A && header.mrn ? { A: header.mrn } : {}) }}
+                        controls={{
+                            items: goods.map(item => ({
+                                number: item.index,
+                                label: item.hsCode && item.hsCode !== '---' ? item.hsCode : 'Товар',
+                            })),
+                            activeItem: currentGoodIndex,
+                            selectItem: setCurrentGoodIndex,
+                            description: typeof formBoxes?.['31'] === 'string'
+                                ? formBoxes['31']
+                                : formBoxes?.['31']?.join('\n') || (
+                                    currentFormGood?.description && !['---', 'Опис відсутній'].includes(currentFormGood.description)
+                                        ? currentFormGood.description : null
+                                ),
+                            openInvoice: currentFormGood?.invoiceSpecification?.length ? () => setShowGoodSpecificationModal(true) : undefined,
+                            usdPerKg: pilotUsdPerKg,
+                            rateLoading: usdRateLoading,
+                            openGoods: () => setShowGoodsTable(true),
+                            openPayments: () => setShowTotalPaymentsModal(true),
+                            openCustomsOffice: () => setShowGraphCModal(true),
+                        }}
+                    />
+                </Card>
+            ) : activeTab === 'structured' ? (
                 <div className="space-y-4">
                     {/* General Section - First Row */}
                     <SectionTitle title="Загальна інформація (Заголовки)" />
@@ -754,6 +841,7 @@ export default function DeclarationDetailsClient({ declaration }: { declaration:
                                         <div className="space-y-1">
                                             <span className="text-[8px] font-bold text-slate-400 uppercase">Графа 29: Митниця на кордоні</span>
                                             <p className="text-xs font-black text-slate-800 break-words">{header.borderCustoms || '---'}</p>
+                                            {pdfPilot && regionalCustomsOfficeName(header.borderCustoms) && <p className="text-xs text-slate-700">{regionalCustomsOfficeName(header.borderCustoms)}</p>}
                     </div>
                                     </CardContent>
                                 </Card>
@@ -764,10 +852,8 @@ export default function DeclarationDetailsClient({ declaration }: { declaration:
                                         <div className="space-y-1">
                                             <span className="text-[8px] font-bold text-slate-400 uppercase">Графа 30: Місце знах. товару</span>
                                             <p className="text-xs font-black text-slate-800 break-words">
-                                                {[
-                                                    header.inspectionPlace || '',
-                                                    mappedData.header.custDest || ''
-                                                ].filter(Boolean).join(' ') || '---'}
+                                                {(pdfPilot ? customsInspectionPlace(header.inspectionPlace, mappedData.header.custDest) :
+                                                    [header.inspectionPlace, mappedData.header.custDest].filter(Boolean).join(' ')) || '---'}
                                             </p>
                                                 </div>
                         </CardContent>
@@ -861,6 +947,10 @@ export default function DeclarationDetailsClient({ declaration }: { declaration:
                                 </CardHeader>
                                 <CardContent className="p-4 overflow-y-auto" style={{ height: 'calc(300px - 42px)' }}>
                                     <p className="text-sm font-bold text-slate-800 leading-tight whitespace-pre-wrap">{goods[currentGoodIndex]?.description || '---'}</p>
+                                    {pdfPilot && /^\d{10}$/.test(goods[currentGoodIndex]?.hsCode||'') && !!goods[currentGoodIndex]?.invoiceSpecification?.length &&
+                                        !hasInvoiceNotice(goods[currentGoodIndex]?.description||'') && (
+                                            <button type="button" className="mt-2 text-left text-xs font-semibold text-brand-blue" onClick={() => setShowGoodSpecificationModal(true)}>{invoiceNotice}</button>
+                                    )}
                                     {/* Container info if exists */}
                                     {header.containersIndicator === '1' && goods[currentGoodIndex]?.containers && goods[currentGoodIndex].containers.length > 0 && (
                                         <div className="mt-3 pt-3 border-t border-slate-200">
@@ -1200,9 +1290,11 @@ export default function DeclarationDetailsClient({ declaration }: { declaration:
                                                 
                                                 // Convert customs value from UAH to USD
                                                 const customsValueUSD = currentGood.customsValue / usdRate;
-                                                const perKg = currentGood.netWeight && currentGood.netWeight > 0 
-                                                    ? (customsValueUSD / currentGood.netWeight).toFixed(4) 
-                                                    : '0.0000';
+                                                const perKg = formPilot
+                                                    ? (pilotUsdPerKg == null ? null : pilotUsdPerKg.toFixed(4))
+                                                    : currentGood.netWeight && currentGood.netWeight > 0
+                                                        ? (customsValueUSD / currentGood.netWeight).toFixed(4)
+                                                        : '0.0000';
                                                 const perUnit = currentGood.additionalUnits && parseFloat(currentGood.additionalUnits) > 0
                                                     ? (customsValueUSD / parseFloat(currentGood.additionalUnits)).toFixed(4)
                                                     : null;
@@ -1211,7 +1303,7 @@ export default function DeclarationDetailsClient({ declaration }: { declaration:
                                                     <div className="space-y-2 text-[10px]">
                                                         <div>
                                                             <span className="text-slate-500">За 1 кг:</span>
-                                                            <p className="font-bold text-slate-800">${perKg}</p>
+                                                            <p className="font-bold text-slate-800">{perKg == null ? "—" : `$${perKg}`}</p>
                                                 </div>
                                                         {perUnit && (
                                                             <div>
@@ -1317,7 +1409,9 @@ export default function DeclarationDetailsClient({ declaration }: { declaration:
                                             <div className="space-y-1 text-[10px] text-slate-800">
                                                 {generalPayments.map((payment, i) => (
                                                     <div key={i}>
-                                                        {payment.code} ({payment.currency}): {payment.amount.toLocaleString()}
+                                                        {pdfPilot ? formatPaymentCode(payment.code) : payment.code} ({payment.currency}): {payment.amount.toLocaleString()}
+                                                        {pdfPilot && payment.payer && <span> · {payment.payer}</span>}
+                                                        {pdfPilot && formatPaymentCode(payment.code)==='028' && /^\d{8,12}$/.test(payment.vatCreditCode||'') && <span> [{payment.vatCreditCode}]</span>}
                                                         {payment.date && <span className="text-slate-500 text-[9px]"> • {payment.date}</span>}
                                     </div>
                                 ))}
@@ -1980,7 +2074,7 @@ export default function DeclarationDetailsClient({ declaration }: { declaration:
                                                             <div className="text-[8px] text-slate-400">Спосіб: {p.method}</div>
                                                         </td>
                                                         <td className="p-2 text-right font-mono">
-                                                            {p.base.toLocaleString()} <span className="text-[7px] text-slate-400">{p.baseType}</span>
+                                                            {p.base.toLocaleString()} <span className="text-[7px] text-slate-400">{pdfPilot ? paymentBaseUnit(p.baseType) : p.baseType}</span>
                                                         </td>
                                                         <td className="p-2 text-center">
                                                             {p.tax} {p.taxType} {p.taxDiv > 1 ? `/ ${p.taxDiv}` : ''}
@@ -2374,7 +2468,10 @@ export default function DeclarationDetailsClient({ declaration }: { declaration:
             )}
 
             {/* Good Specification Modal */}
-            {showGoodSpecificationModal && goods[currentGoodIndex] && (
+            {showGoodSpecificationModal && currentFormGood && isMobilePilot &&
+                <MobileInvoice number={currentFormGood.index || currentGoodIndex + 1}
+                    positions={currentFormGood.invoiceSpecification ?? []} onClose={closeInvoice} />}
+            {showGoodSpecificationModal && currentFormGood && !isMobilePilot && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 md:p-10 animate-in fade-in duration-200">
                     <div className="absolute inset-0 bg-slate-950/40 backdrop-blur-sm" onClick={() => {
                         setShowGoodSpecificationModal(false);
@@ -2656,7 +2753,9 @@ function SimpleRow({ label, value, vertical = false, highlight = false }: { labe
 function TabControl({ active, onClick, label }: { active: boolean, onClick: () => void, label: string }) {
     return (
         <button
+            type="button"
             onClick={onClick}
+            aria-pressed={active}
             className={cn(
                 "px-4 py-1.5 text-[10px] font-black rounded-md transition-all uppercase tracking-wider",
                 active 

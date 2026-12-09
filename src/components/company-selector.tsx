@@ -1,9 +1,11 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Building2, ChevronDown, Plus, Check } from 'lucide-react';
 import { getUserCompanies, setActiveCompany } from '@/actions/companies';
 import { useRouter, usePathname } from 'next/navigation';
+import { MobileWorkspaceSheet } from '@/app/dashboard/mobile/workspace-sheet';
+import mobileStyles from '@/app/dashboard/mobile/workspace-mobile.module.css';
 
 interface Company {
   id: string;
@@ -14,18 +16,24 @@ interface Company {
   declarationsCount: number;
 }
 
-export default function CompanySelector() {
+export default function CompanySelector({ mobileSheet = false, onActiveCompanyResolved }: {
+  mobileSheet?: boolean;
+  onActiveCompanyResolved?: (companyId: string | null) => void;
+} = {}) {
   const [companies, setCompanies] = useState<Company[]>([]);
   const [activeCompany, setActiveCompanyState] = useState<Company | null>(null);
   const [isOpen, setIsOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const loadVersion = useRef(0);
   const router = useRouter();
   const pathname = usePathname();
 
   const loadCompanies = useCallback(async () => {
+    const version = ++loadVersion.current;
     try {
       setIsLoading(true);
       const result = await getUserCompanies();
+      if (version !== loadVersion.current) return;
       if (result.success && result.companies) {
         const validCompanies = result.companies.map((c: any) => ({
           ...c,
@@ -34,13 +42,14 @@ export default function CompanySelector() {
         setCompanies(validCompanies);
         const active = validCompanies.find((c: any) => c.isActiveCompany);
         setActiveCompanyState(active || validCompanies[0] || null);
+        onActiveCompanyResolved?.(active?.id ?? null);
       }
     } catch (error) {
       console.error('Error loading companies:', error);
     } finally {
-      setIsLoading(false);
+      if (version === loadVersion.current) setIsLoading(false);
     }
-  }, []);
+  }, [onActiveCompanyResolved]);
 
   // Завантажити компанії при монтуванні
   useEffect(() => {
@@ -91,6 +100,8 @@ export default function CompanySelector() {
 
       const result = await setActiveCompany(companyId);
       if (result.success) {
+        ++loadVersion.current;
+        onActiveCompanyResolved?.(companyId);
         // Оновити локальний стан одразу
         const newActive = companies.find(c => c.id === companyId);
         if (newActive) {
@@ -127,6 +138,54 @@ export default function CompanySelector() {
       window.dispatchEvent(new CustomEvent('companySwitchEnd'));
     }
   };
+
+  if (mobileSheet) {
+    const close = () => setIsOpen(false);
+    const manage = () => {
+      close();
+      router.push('/dashboard/companies');
+    };
+    return (
+      <div className="min-w-0">
+        <button type="button" className={`${mobileStyles.control} ${mobileStyles.companyControl}`}
+          aria-label={`Активна компанія: ${activeCompany?.name || 'не вибрано'}`}
+          aria-haspopup="dialog" aria-expanded={isOpen} onClick={handleToggleDropdown}
+          disabled={isLoading && !activeCompany && !companies.length}>
+          <span className="min-w-0">
+            <small>Активна компанія</small>
+            <strong>{activeCompany?.name || (isLoading ? 'Завантажуємо…' : 'Не вибрано')}</strong>
+          </span>
+          <ChevronDown size={17} aria-hidden="true" />
+        </button>
+        <MobileWorkspaceSheet
+          open={isOpen} onClose={close} title="Активна компанія"
+          footer={<button type="button" className={mobileStyles.sheetRow} onClick={manage}>
+            <Plus size={18} aria-hidden="true" /> Мої компанії
+          </button>}>
+          {!companies.length && <p className="p-2 text-sm" role="status">
+            {isLoading ? 'Завантажуємо компанії…' : 'У цьому акаунті ще немає компаній.'}
+          </p>}
+          <ul className="space-y-2">
+            {companies.map(company => <li key={company.id}>
+              <button type="button" className={mobileStyles.sheetRow}
+                aria-current={company.isActiveCompany || undefined} disabled={company.isActiveCompany}
+                onClick={() => void handleCompanyChange(company.id)}>
+                <Building2 size={18} aria-hidden="true" />
+                <span className="min-w-0 flex-1">
+                  <span className="block font-semibold">{company.name}</span>
+                  <span className="block text-xs">
+                    {company.edrpou} · {company.role === 'OWNER' ? 'Власник' : company.role === 'MEMBER' ? 'Учасник' : 'Переглядач'}
+                    {company.isActiveCompany ? ' · Активна' : ''}
+                  </span>
+                </span>
+                {company.isActiveCompany && <Check size={17} aria-hidden="true" />}
+              </button>
+            </li>)}
+          </ul>
+        </MobileWorkspaceSheet>
+      </div>
+    );
+  }
 
   if (isLoading) {
     return (

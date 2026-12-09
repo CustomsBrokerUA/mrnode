@@ -13,7 +13,8 @@ datasource db {
 model User {
   id             String   @id @default(uuid())
   email          String   @unique
-  passwordHash   String
+  passwordHash   String?
+  sessionVersion Int      @default(0)
   fullName       String?
   role           String   @default("BROKER") // ADMIN, BROKER, MANAGER
   activeCompanyId String? // ID активної компанії (для швидкого доступу)
@@ -28,6 +29,39 @@ model User {
   operationLogs OperationLog[]
   operationLocks OperationLock[]
   notifications Notification[]
+  passwordReset PasswordReset?
+  googleIdentity GoogleIdentity?
+}
+
+model PasswordReset {
+  userId              String    @id
+  user                User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenDigest         String    @unique
+  credentialDigest    String
+  destination         String
+  expiresAt           DateTime
+  consumedAt          DateTime?
+}
+
+model RegistrationChallenge {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  invitationId String?
+  codeDigest   String
+  expiresAt    DateTime
+  lastSentAt   DateTime
+  attempts     Int      @default(0)
+  sends        Int      @default(1)
+
+  @@index([expiresAt])
+}
+
+model RegistrationMailBudget {
+  windowKey String @id
+  count     Int
+  expiresAt DateTime
+
+  @@index([expiresAt])
 }
 
 model Company {
@@ -51,6 +85,10 @@ model Company {
   declarations  Declaration[]
   syncHistory   SyncHistory[]
   syncJobs      SyncJob[]
+  backgroundSync BackgroundSyncState?
+  deletedDeclarations DeletedDeclaration[]
+  declarationRestoreJobs DeclarationRestoreJob[]
+  backgroundSyncActivities BackgroundSyncActivity[]
 }
 
 model Declaration {
@@ -261,6 +299,12 @@ model CompanyInvitation {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   acceptedAt DateTime?
+  requiresEmailConfirmation Boolean @default(false)
+  emailCodeHash String?
+  emailCodeExpiresAt DateTime?
+  emailCodeAttempts Int @default(0)
+  emailCodeSends Int @default(0)
+  registrationVerifiedUserId String?
   
   @@index([companyId])
   @@index([email])
@@ -354,4 +398,131 @@ model Notification {
 
   @@index([userId])
   @@index([read])
+}
+
+// Operational checkpoints only. Existing declarations are never expired by this scheduler.
+model BackgroundSyncState {
+  companyId         String   @id
+  company           Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  credentialVersion String
+  lastSeenAt        DateTime
+  nextRunAt         DateTime?
+  nextListAt        DateTime?
+  lastRecentAt      DateTime?
+  lastListKind      String?
+  lastCompletedAt   DateTime?
+  blockedReason     String?
+  days              BackgroundSyncDay[]
+  details           BackgroundSyncDetail[]
+
+  @@index([nextRunAt])
+}
+
+model BackgroundSyncDay {
+  companyId   String
+  state       BackgroundSyncState @relation(fields: [companyId], references: [companyId], onDelete: Cascade)
+  day         String
+  verifiedAt  DateTime?
+  closed      Boolean  @default(false)
+  retryAt     DateTime?
+  attempts    Int  @default(0)
+
+  @@id([companyId, day])
+}
+
+model BackgroundSyncDetail {
+  companyId   String
+  state       BackgroundSyncState @relation(fields: [companyId], references: [companyId], onDelete: Cascade)
+  guid        String
+  priorityDay String
+  retryAt     DateTime
+  attempts    Int      @default(0)
+
+  @@id([companyId, guid])
+  @@index([companyId, retryAt, priorityDay])
+}
+
+model BackgroundSyncGate {
+  id           String    @id
+  leaseId      String?
+  leaseUntil   DateTime?
+  nextRequestAt DateTime?
+  activeCompanyId String?
+}
+
+// A marker retains identifiers only, not the deleted declaration or its XML.
+model DeletedDeclaration {
+  id          String   @id @default(uuid())
+  companyId   String
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customsId   String?
+  mrn         String?
+  archiveDate DateTime
+  archiveStatus String @default("PROCESSING")
+  deletedAt   DateTime @default(now())
+  deletedBy   String
+
+  @@unique([companyId, customsId])
+  @@unique([companyId, mrn])
+  @@index([companyId, deletedAt, id])
+}
+
+// Recent aggregate outcomes for the status screen, not declaration contents.
+model BackgroundSyncActivity {
+  id             String   @id @default(uuid())
+  companyId      String
+  company        Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  fromDay        String
+  toDay          String
+  checkedAt      DateTime
+  received       Int
+  added          Int
+  updated        Int
+  skippedDeleted Int
+
+  @@index([companyId, checkedAt, id])
+}
+
+
+// One durable request per deletion marker; the receipt survives a successful restore.
+model DeclarationRestoreJob {
+  id          String   @id @default(uuid())
+  companyId   String
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  deletionId  String   @unique
+  requestedBy String
+  mrn         String?
+  status      String   @default("queued")
+  notBefore   DateTime @default(now())
+  attempts    Int      @default(0)
+  leaseId     String?
+  leaseUntil  DateTime?
+  lastError   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  finishedAt  DateTime?
+
+  @@index([status, notBefore, id])
+  @@index([status, leaseUntil])
+  @@index([companyId, updatedAt, id])
+}
+
+
+// Only synthetic mail checks. No mailbox data, user codes or provider payloads.
+model InviteMailHealth {
+  id              String   @id
+  subject         String?
+  probeStartedAt  DateTime?
+  probeAcceptedAt DateTime?
+  observedAt      DateTime
+  status          String
+  incident        String?
+  lastDeliveredAt DateTime?
+}
+
+model GoogleIdentity {
+  subject   String   @id
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
 }

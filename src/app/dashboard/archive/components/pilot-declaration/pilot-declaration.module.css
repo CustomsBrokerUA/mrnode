@@ -1,0 +1,207 @@
+.drawer {
+    position: fixed;
+    inset: auto 0 0;
+    margin: 0;
+    width: 100%;
+    max-width: none;
+    height: 91vh;
+    height: min(91dvh, 100%);
+    max-height: none;
+    padding: 0;
+    border: 0;
+    border-radius: 1rem 1rem 0 0;
+    background: white;
+    color: #0f172a;
+    overflow: hidden;
+    box-shadow: 0 12px 40px #0f172a55;
+}
+
+.drawer::backdrop {
+    background: rgb(15 23 42 / 56%);
+}
+
+:global(.dark) .drawer {
+    background: #0f172a;
+    color: #f1f5f9;
+}
+
+.frame {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-width: 0;
+}
+
+.frame > header {
+    flex: none;
+}
+
+.scrollPane {
+    flex: 1 1 auto;
+    min-height: 0;
+    min-width: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 1rem 1rem max(1.25rem, env(safe-area-inset-bottom));
+}
+
+@media (min-width: 768px) {
+    .drawer {
+        inset: 0 0 0 auto;
+        width: min(48rem, 100%);
+        height: 100vh;
+        height: 100dvh;
+        border-radius: 0;
+    }
+
+    .scrollPane {
+        padding-inline: 1.5rem;
+    }
+}
+
+.detailsLink {
+    display: inline-flex;
+    align-items: center;
+    margin-top: .75rem;
+    font-size: .875rem;
+    text-decoration: underline;
+    text-underline-offset: .2rem;
+}
+
+.graphSelect {
+    display: block;
+    width: 100%;
+    max-width: 36rem;
+    border: 1px solid #94a3b8;
+    border-radius: .5rem;
+    padding: .5rem .75rem;
+    color: inherit;
+    background: inherit;
+    font-size: .875rem;
+}
+
+.paper {
+    display: block;
+    width: 100%;
+    height: auto;
+    border: 1px solid #cbd5e1;
+    border-radius: .375rem;
+    background: #fffefa;
+    color: #172554;
+    font-family: Arial, sans-serif;
+}
+
+.paperLabel { fill: currentColor; font-size: 9px; }
+.paperValue { fill: #111827; font-size: 11px; font-weight: 600; }
+.staticBands { font-size: 10px; fill: currentColor; }
+.staticBands rect { stroke: #475569; stroke-width: 1; fill: #f4f5f2; }
+.field { cursor: pointer; outline: none; }
+.fieldBorder { stroke: #475569; stroke-width: 1; fill: transparent; }
+.field:hover .fieldBorder,
+.field:focus-visible .fieldBorder,
+.field[aria-pressed="true"] .fieldBorder { fill: #dbeafe; stroke: #1d4ed8; stroke-width: 2.5; }
+.taxGrid { font-size: 7px; fill: currentColor; }
+.taxGrid path { fill: none; stroke: #94a3b8; stroke-width: 1; }
+
+.paperWrap { position: relative; container: paper / inline-size; min-width: 0; }
+.itemPicker, .itemActions { position: absolute; z-index: 1; color: #154f94; }
+.itemPicker { inset: 39.3% 41.8% auto auto; display: flex; flex-wrap: nowrap; align-items: stretch; border: 1px solid #9ab4d0; border-radius: 5px; background: #f8fbff; font: 700 .75rem system-ui,sans-serif; }
+.itemPicker button, .itemActions button { display: grid; place-items: center; padding: 0; cursor: pointer; }
+.itemPicker button { width: 29px; height: 29px; border: 0; background: transparent; }
+.itemPicker button:hover, .itemActions button:hover { background: #dbeafe; }
+.itemPicker button:disabled, .itemActions button:disabled { opacity: .38; cursor: default; }
+.itemPicker svg, .itemActions svg { width: min(18px, 90%); height: 70%; }
+.itemSelect { position: relative; display: grid; place-items: center; min-width: 41px; padding: 0 3px; border-inline: 1px solid #d2e1ef; white-space: nowrap; }
+.itemSelect select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.itemSelect:focus-within, .itemPicker button:focus-visible, .itemActions button:focus-visible { outline: 2px solid #286cb9; outline-offset: 1px; }
+.itemActions { inset: 39.3% auto auto .75%; width: 7%; height: 12.9%; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 2px; }
+.itemActions button { width: min(39px, 100%); height: min(38px, 45%); border: 1px solid #9ab4d0; border-radius: 4px; background: #f2f8ff; }
+.descriptionText { height: 126px; overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; font: 600 14px/18px system-ui,sans-serif; color: #102235; }
+.descriptionSpace { float: right; width: 165px; height: 13px; }
+.metricBorder { stroke: #869ab4; stroke-width: .75; fill: #eef5fb; }
+.descriptionDialog { margin: auto; width: min(630px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); padding: 0; border: 1px solid #cbd5e1; border-radius: .75rem; background: white; color: #0f172a; overflow: hidden; }
+.descriptionDialog::backdrop { background: #0f172a88; }
+.descriptionDialog > section { display: flex; flex-direction: column; max-height: inherit; }
+.descriptionDialog header { display: flex; justify-content: space-between; align-items: start; gap: .75rem; padding: 1rem; border-bottom: 1px solid #cbd5e1; font-weight: 700; }
+.descriptionBody { padding: 1rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+@container paper (max-width: 600px) { .descriptionSpace { width: 193px; height: 24px; } }
+@container paper (max-width: 470px) {
+    .itemPicker button { width: 25px; height: 27px; }
+    .itemSelect { min-width: 37px; }
+    .descriptionSpace { width: 220px; height: 34px; }
+}
+@container paper (max-width: 360px) { .descriptionSpace { width: 290px; height: 53px; } }
+
+.mobileActions { display: none; }
+@media (max-width: 767px) {
+    .mobileActions { position: fixed; z-index: 20; inset: auto 0 0; display: grid; gap: 5px; padding: 7px 8px max(7px, env(safe-area-inset-bottom)); color: #153755; background: #f7fbff; border: 1px solid #c8daeb; border-radius: 10px 10px 0 0; box-shadow: 0 -4px 14px #123c6024; }
+    .mobilePicker, .mobileDocuments { display: grid; gap: 5px; min-width: 0; }
+    .mobilePicker { grid-template-columns: 44px minmax(0, 1fr) 44px; }
+    .mobileDocuments { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .mobileActions :is(button,select) { min-height: 44px; min-width: 0; padding: 0 .4rem; color: #154f94; background: white; border: 1px solid #bbcee1; border-radius: 7px; font-weight: 650; font-size: .88rem; }
+    .mobileActions select { font-size: 1rem; }
+    .mobileActions button:disabled { opacity: .48; cursor: default; }
+    .mobilePicker button { display: grid; place-items: center; }
+    .mobilePicker svg { width: 20px; height: 20px; }
+    .descriptionDialog { position: fixed; inset: auto 0 0; margin: 0 auto; width: 100%; max-width: 100%; max-height: 92dvh; border-radius: 16px 16px 0 0; }
+    .descriptionDialog header button { min-width: 44px; min-height: 44px; }
+    .descriptionBody { overscroll-behavior: contain; padding-bottom: max(1rem, env(safe-area-inset-bottom)); min-height: 0; }
+    :global(.dark) .mobileActions, :global(.dark) .descriptionDialog { background: #13263c; color: #e3efff; border-color: #405978; }
+    :global(.dark) .mobileActions :is(button,select) { background: #203953; color: #e3efff; border-color: #55728e; }
+}
+
+/* A selected graph remains exactly where it was when the dashboard main locks. */
+:global(main):has(.graphMobile) { scrollbar-gutter: stable; }
+/* The in-form picker remains as a visual shortcut; the separate dock has 44px controls. */
+.graphMobile .paperWrap .itemPicker button { width: 22px; height: 18px; }
+.graphMobile .paperWrap .itemPicker svg { width: 14px; height: 14px; }
+.graphMobile .paperWrap .itemSelect { min-width: 29px; font-size: .63rem; }
+
+@font-face {
+    font-family: MRNodePaperMono;
+    src: url('../../../../../../assets/declaration-pdf/NimbusMonoPS-Regular.ttf') format('truetype');
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+}
+@font-face {
+    font-family: MRNodePaperNarrow;
+    src: url('../../../../../../assets/declaration-pdf/LiberationSansNarrow-Regular.ttf') format('truetype');
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+}
+@font-face {
+    font-family: MRNodePaperLabel;
+    src: url('../../../../../../assets/declaration-pdf/LiberationSans-Regular.ttf') format('truetype');
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+}
+
+.printFace { background: #fff; color: #000; border-radius: 0; }
+.printFace .fieldBorder { stroke: transparent; }
+.printFace .field:hover .fieldBorder,
+.printFace .field:focus-visible .fieldBorder,
+.printFace .field[aria-pressed='true'] .fieldBorder {
+    fill: #2563eb; fill-opacity: .10; stroke: #2563eb; stroke-width: 1;
+}
+.printPaperWrap { max-width: 60rem; margin-inline: auto; }
+.printPaperWrap .itemPicker { top: 39.32%; right: 42.4%; }
+.printPaperWrap .itemActions { top: 39.5%; left: 2.4%; width: 6.8%; }
+.printPaperWrap .itemActions button { max-width: 100%; }
+.printPaperWrap .itemPicker button { width: clamp(12px, 2.7cqw, 26px); height: clamp(9px, 2.42cqw, 23px); }
+.printPaperWrap .itemSelect { min-width: 3.2cqw; font-size: clamp(6px, 1.3cqw, 11px); }
+/* The mobile dock already exposes the picker at a full-size touch target. */
+@media (max-width: 767px) {
+    .graphMobile .printPaperWrap .itemPicker { display: none; }
+}
+
+/* Reserve the dashboard scrollbar even while a modal locks the document. */
+:global(main):has(.printWorkspace) { scrollbar-gutter: stable; }
+.printWorkspace .printPaperWrap { max-width: 48rem; }
+.printWorkspace .printFace {
+    background: white;
+    box-shadow: 0 8px 24px rgb(30 41 59 / 9%);
+}

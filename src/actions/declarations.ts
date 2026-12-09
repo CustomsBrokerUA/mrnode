@@ -2,7 +2,11 @@
 
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
+import { isReportDatesFiltersPilot } from "@/lib/report-dates-filters-pilot";
+import { getArchiveDayBound } from "@/lib/report-periods";
+import { getArchivePartySummaryFilters } from "@/lib/archive-party-filters";
 import { Prisma } from "@prisma/client";
+import { multiCompanyHydrationFilter, readMultiCompanyArchivePage, readMultiCompanyArchiveStatistics } from "@/lib/multi-company-archive";
 import { revalidatePath } from "next/cache";
 import iconv from "iconv-lite";
 import crypto from "crypto";
@@ -203,19 +207,18 @@ export async function getDeclarationsPaginated(
     }
 
     // Date range filter - check both date and summary.registeredDate
+    const fixedCalendar = Boolean((filters.dateFrom || filters.dateTo) && await isReportDatesFiltersPilot(targetCompanyIds));
     if (filters.dateFrom || filters.dateTo) {
         const dateFilter: any = {};
         const summaryDateFilter: any = {};
 
         if (filters.dateFrom) {
-            const fromDate = new Date(filters.dateFrom);
-            fromDate.setHours(0, 0, 0, 0);
+            const fromDate = getArchiveDayBound(filters.dateFrom, 'start', fixedCalendar);
             dateFilter.gte = fromDate;
             summaryDateFilter.gte = fromDate;
         }
         if (filters.dateTo) {
-            const toDate = new Date(filters.dateTo);
-            toDate.setHours(23, 59, 59, 999);
+            const toDate = getArchiveDayBound(filters.dateTo, 'end', fixedCalendar);
             dateFilter.lte = toDate;
             summaryDateFilter.lte = toDate;
         }
@@ -230,7 +233,7 @@ export async function getDeclarationsPaginated(
     }
 
     // Build summary filters
-    const summaryFilters: any = {};
+    const summaryFilters: any = getArchivePartySummaryFilters(filters);
 
     // Customs office filter (from summary)
     if (filters.customsOffice) {
@@ -263,27 +266,6 @@ export async function getDeclarationsPaginated(
         summaryFilters.recipientName = {
             contains: filters.consignee,
             mode: 'insensitive' as const
-        };
-    }
-
-    if (filters.representative) {
-        summaryFilters.representativeName = {
-            contains: filters.representative,
-            mode: 'insensitive' as const,
-        };
-    }
-
-    if (filters.carrier) {
-        summaryFilters.carrierName = {
-            contains: filters.carrier,
-            mode: 'insensitive' as const,
-        };
-    }
-
-    if (filters.bank) {
-        summaryFilters.bankName = {
-            contains: filters.bank,
-            mode: 'insensitive' as const,
         };
     }
 
@@ -356,7 +338,7 @@ export async function getDeclarationsPaginated(
     }
 
     // Build orderBy clause
-    let orderBy: any = { date: 'desc' }; // Default sort
+    let orderBy: Prisma.DeclarationOrderByWithRelationInput | Prisma.DeclarationOrderByWithRelationInput[] = { date: 'desc' };
 
     if (sortColumn) {
         switch (sortColumn) {
@@ -393,41 +375,55 @@ export async function getDeclarationsPaginated(
         }
     }
 
-    // Calculate skip
+    // A unique last key makes offset pagination stable for otherwise tied rows.
+    // Preserve the existing primary/secondary sort and append only the tie-break.
+    const stableOrderBy: Prisma.DeclarationOrderByWithRelationInput[] = [
+        ...(Array.isArray(orderBy) ? orderBy : [orderBy]),
+        { id: 'asc' },
+    ];
     const skip = (page - 1) * pageSize;
 
-    // Get total count and declarations in parallel
-    const [total, declarations] = await Promise.all([
-        db.declaration.count({ where }),
-        db.declaration.findMany({
-            where,
-            skip,
-            take: pageSize,
-            orderBy,
+    const select = {
+        id: true,
+        customsId: true,
+        mrn: true,
+        status: true,
+        date: true,
+        updatedAt: true,
+        companyId: true,
+        // xmlData is heavy; we need it mostly for list60 parsing.
+        xmlData: activeTab === 'list60',
+        summary: activeTab === 'list61' || !!filters.customsOffice || !!filters.currency ||
+            !!filters.consignor || !!filters.consignee || !!filters.representative || !!filters.carrier || !!filters.bank ||
+            !!filters.contractHolder || !!filters.declarationType ||
+            sortColumn === 'type' || sortColumn === 'consignor' ||
+            sortColumn === 'consignee' || sortColumn === 'invoiceValue' ||
+            sortColumn === 'goodsCount' || sortColumn === 'registeredDate',
+        hsCodes: activeTab === 'list61' || !!filters.hsCode ? {
             select: {
-                id: true,
-                customsId: true,
-                mrn: true,
-                status: true,
-                date: true,
-                updatedAt: true,
-                companyId: true,
-                // xmlData is heavy; we need it mostly for list60 parsing.
-                xmlData: activeTab === 'list60',
-                summary: activeTab === 'list61' || !!filters.customsOffice || !!filters.currency ||
-                    !!filters.consignor || !!filters.consignee || !!filters.representative || !!filters.carrier || !!filters.bank ||
-                    !!filters.contractHolder || !!filters.declarationType ||
-                    sortColumn === 'type' || sortColumn === 'consignor' ||
-                    sortColumn === 'consignee' || sortColumn === 'invoiceValue' ||
-                    sortColumn === 'goodsCount' || sortColumn === 'registeredDate',
-                hsCodes: activeTab === 'list61' || !!filters.hsCode ? {
-                    select: {
-                        hsCode: true
-                    }
-                } : false,
-            } as any
-        })
-    ]);
+                hsCode: true
+            }
+        } : false,
+    } satisfies Prisma.DeclarationSelect;
+    const multi = new Set(targetCompanyIds).size > 1
+        ? { companyIds: targetCompanyIds, activeCompanyId: effectiveCompanyId, email: session.user.email, showEeDeclarations }
+        : null;
+    let total: number;
+    let declarations;
+    if (multi) {
+        const result = await readMultiCompanyArchivePage(multi, filters, fixedCalendar, sortColumn, sortDirection, skip, pageSize);
+        total = result.total;
+        const rows = result.ids.length > 0 ? await db.declaration.findMany({
+            where: { ...multiCompanyHydrationFilter(multi), id: { in: result.ids } }, select,
+        }) : [];
+        const byId = new Map(rows.map(row => [row.id, row]));
+        declarations = result.ids.flatMap(id => byId.has(id) ? [byId.get(id)!] : []);
+    } else {
+        [total, declarations] = await Promise.all([
+            db.declaration.count({ where }),
+            db.declaration.findMany({ where, skip, take: pageSize, orderBy: stableOrderBy, select }),
+        ]);
+    }
 
     const totalPages = Math.ceil(total / pageSize);
 
@@ -527,19 +523,25 @@ export async function getArchiveStatistics(
     }
 
     // Date range filter
+    const fixedCalendar = Boolean((filters.dateFrom || filters.dateTo) && await isReportDatesFiltersPilot(targetCompanyIds));
+    if (new Set(targetCompanyIds).size > 1) {
+        // Do not reuse the legacy statistics cache for delegated access.
+        return readMultiCompanyArchiveStatistics({
+            companyIds: targetCompanyIds, activeCompanyId: access.companyId,
+            email: session.user.email, showEeDeclarations,
+        }, filters, fixedCalendar);
+    }
     if (filters.dateFrom || filters.dateTo) {
         const dateFilter: any = {};
         const summaryDateFilter: any = {};
 
         if (filters.dateFrom) {
-            const fromDate = new Date(filters.dateFrom);
-            fromDate.setHours(0, 0, 0, 0);
+            const fromDate = getArchiveDayBound(filters.dateFrom, 'start', fixedCalendar);
             dateFilter.gte = fromDate;
             summaryDateFilter.gte = fromDate;
         }
         if (filters.dateTo) {
-            const toDate = new Date(filters.dateTo);
-            toDate.setHours(23, 59, 59, 999);
+            const toDate = getArchiveDayBound(filters.dateTo, 'end', fixedCalendar);
             dateFilter.lte = toDate;
             summaryDateFilter.lte = toDate;
         }
@@ -622,12 +624,14 @@ export async function getArchiveStatistics(
         delete where.companyId;
     }
 
+    const datesFiltersPilot = Boolean(fixedCalendar && filters.currency && filters.currency !== 'all');
+
     // Try to get cached statistics first
     // Create unique cache key based on filters, tab and companyIds
     const { getCachedArchiveStatistics, setCachedArchiveStatistics } = await import("@/lib/statistics-cache");
     const filtersKey = JSON.stringify({ filters, companyIds: targetCompanyIds, showEeDeclarations });
     const cacheHash = crypto.createHash('sha256').update(filtersKey).digest('hex');
-    const cacheKey = `stats_archive_${activeTab}_${cacheHash}`;
+    const cacheKey = `stats_archive_${activeTab}_${cacheHash}${fixedCalendar ? "_calendar_pilot" : ""}`;
     const cached = getCachedArchiveStatistics(cacheKey);
     if (cached) {
         return cached;
@@ -650,10 +654,15 @@ export async function getArchiveStatistics(
     }
 
     if (filters.currency && filters.currency !== 'all') {
-        summaryWhere.OR = [
+        const currencyMatch = [
             { currency: filters.currency },
-            { invoiceCurrency: filters.currency }
+            { invoiceCurrency: filters.currency },
         ];
+        if (datesFiltersPilot) {
+            summaryWhere.AND = [{ OR: currencyMatch }];
+        } else {
+            summaryWhere.OR = currencyMatch;
+        }
     }
 
     if (filters.consignor) {
@@ -692,20 +701,18 @@ export async function getArchiveStatistics(
         const summaryDateFilter: any = {};
 
         if (filters.dateFrom) {
-            const fromDate = new Date(filters.dateFrom);
-            fromDate.setHours(0, 0, 0, 0);
+            const fromDate = getArchiveDayBound(filters.dateFrom, 'start', fixedCalendar);
             dateFilter.gte = fromDate;
             summaryDateFilter.gte = fromDate;
         }
         if (filters.dateTo) {
-            const toDate = new Date(filters.dateTo);
-            toDate.setHours(23, 59, 59, 999);
+            const toDate = getArchiveDayBound(filters.dateTo, 'end', fixedCalendar);
             dateFilter.lte = toDate;
             summaryDateFilter.lte = toDate;
         }
 
         summaryWhere.OR = [
-            ...(Array.isArray(summaryWhere.OR) ? summaryWhere.OR : []),
+            ...(summaryWhere.OR ?? []),
             { declaration: { date: dateFilter } },
             { registeredDate: summaryDateFilter },
         ];
@@ -1090,7 +1097,8 @@ export async function getArchiveAutocompleteSuggestions(
         searchTerm?: string;
     } = {},
     companyIds?: string[],
-    limit: number = 10
+    limit: number = 10,
+    allowInitialOptions: boolean = false
 ): Promise<string[]> {
     const session = await auth();
 
@@ -1098,8 +1106,8 @@ export async function getArchiveAutocompleteSuggestions(
         return [];
     }
 
-    const trimmed = (query || '').trim();
-    if (!trimmed) {
+    const trimmed = typeof query === 'string' ? query.trim() : '';
+    if (!trimmed && allowInitialOptions !== true) {
         return [];
     }
 
@@ -1140,10 +1148,10 @@ export async function getArchiveAutocompleteSuggestions(
     }
 
     if (filters.currency && filters.currency !== 'all') {
-        summaryWhere.OR = [
+        summaryWhere.AND = [{ OR: [
             { currency: filters.currency },
             { invoiceCurrency: filters.currency },
-        ];
+        ] }];
     }
 
     if (field !== 'consignor' && filters.consignor) {
@@ -1177,26 +1185,24 @@ export async function getArchiveAutocompleteSuggestions(
         }
     }
 
+    const fixedCalendar = Boolean((filters.dateFrom || filters.dateTo) && await isReportDatesFiltersPilot(targetCompanyIds));
     if (filters.dateFrom || filters.dateTo) {
         const dateFilter: any = {};
         const summaryDateFilter: any = {};
 
         if (filters.dateFrom) {
-            const fromDate = new Date(filters.dateFrom);
-            fromDate.setHours(0, 0, 0, 0);
+            const fromDate = getArchiveDayBound(filters.dateFrom, 'start', fixedCalendar);
             dateFilter.gte = fromDate;
             summaryDateFilter.gte = fromDate;
         }
 
         if (filters.dateTo) {
-            const toDate = new Date(filters.dateTo);
-            toDate.setHours(23, 59, 59, 999);
+            const toDate = getArchiveDayBound(filters.dateTo, 'end', fixedCalendar);
             dateFilter.lte = toDate;
             summaryDateFilter.lte = toDate;
         }
 
         summaryWhere.OR = [
-            ...(Array.isArray(summaryWhere.OR) ? summaryWhere.OR : []),
             { declaration: { date: dateFilter } },
             { registeredDate: summaryDateFilter },
         ];
@@ -1244,14 +1250,12 @@ export async function getArchiveAutocompleteSuggestions(
             const summaryDateFilter: any = {};
 
             if (filters.dateFrom) {
-                const fromDate = new Date(filters.dateFrom);
-                fromDate.setHours(0, 0, 0, 0);
+                const fromDate = getArchiveDayBound(filters.dateFrom, 'start', fixedCalendar);
                 dateFilter.gte = fromDate;
                 summaryDateFilter.gte = fromDate;
             }
             if (filters.dateTo) {
-                const toDate = new Date(filters.dateTo);
-                toDate.setHours(23, 59, 59, 999);
+                const toDate = getArchiveDayBound(filters.dateTo, 'end', fixedCalendar);
                 dateFilter.lte = toDate;
                 summaryDateFilter.lte = toDate;
             }
@@ -1285,6 +1289,9 @@ export async function getArchiveAutocompleteSuggestions(
             declAnd.push({ summary: { recipientName: { contains: filters.consignee, mode: 'insensitive' as const } } });
         }
 
+        const parties = getArchivePartySummaryFilters(filters);
+        if (Object.keys(parties).length > 0) declAnd.push({ summary: parties });
+
         if (filters.contractHolder) {
             declAnd.push({ summary: { contractHolder: { contains: filters.contractHolder, mode: 'insensitive' as const } } });
         }
@@ -1311,18 +1318,12 @@ export async function getArchiveAutocompleteSuggestions(
             });
         }
 
-        const hs = await db.declarationHsCode.findMany({
+        const hs = await db.declarationHsCode.groupBy({
+            by: ['hsCode'],
             where: {
-                hsCode: { contains: trimmed, mode: 'insensitive' as const },
-                declaration: {
-                    AND: [
-                        baseDeclarationWhere,
-                        ...declAnd,
-                    ]
-                },
+                hsCode: trimmed ? { contains: trimmed, mode: 'insensitive' } : { not: '' },
+                declaration: { AND: [baseDeclarationWhere, ...declAnd] },
             },
-            distinct: ['hsCode'],
-            select: { hsCode: true },
             take: safeLimit,
             orderBy: { hsCode: 'asc' },
         });
@@ -1330,7 +1331,7 @@ export async function getArchiveAutocompleteSuggestions(
         return (hs || []).map(x => x.hsCode).filter(Boolean);
     }
 
-    const summaryFieldMap: Record<typeof field, keyof any> = {
+    const summaryFieldMap = {
         customsOffice: 'customsOffice',
         consignor: 'senderName',
         consignee: 'recipientName',
@@ -1338,28 +1339,25 @@ export async function getArchiveAutocompleteSuggestions(
         carrier: 'carrierName',
         bank: 'bankName',
         contractHolder: 'contractHolder',
-        hsCode: 'hsCode',
         declarationType: 'declarationType',
-    } as any;
+    } as const;
 
-    const summaryField = summaryFieldMap[field] as string;
-    const rows = await db.declarationSummary.findMany({
+    if (!Object.hasOwn(summaryFieldMap, field)) return [];
+    const summaryField = summaryFieldMap[field];
+    const rows = await db.declarationSummary.groupBy({
+        by: [summaryField],
         where: {
             AND: [
                 summaryWhere,
                 { [summaryField]: { not: null } },
-                { [summaryField]: { contains: trimmed, mode: 'insensitive' as const } },
-            ]
+                { [summaryField]: trimmed ? { contains: trimmed, mode: 'insensitive' } : { not: '' } },
+            ],
         },
-        distinct: [summaryField] as any,
-        select: { [summaryField]: true } as any,
         take: safeLimit,
-        orderBy: { [summaryField]: 'asc' } as any,
+        orderBy: { [summaryField]: 'asc' } as Record<typeof summaryField, 'asc'>,
     });
 
-    return (rows || [])
-        .map((r: any) => String(r?.[summaryField] || ''))
-        .filter(Boolean);
+    return rows.map(row => row[summaryField]).filter((value): value is string => !!value);
 }
 
 // Helper function to decode windows-1251 text that was incorrectly saved
@@ -1480,15 +1478,9 @@ export async function deleteDeclaration(id: string) {
             meta: { kind: 'single', id },
         });
 
-        // Verify that the declaration belongs to the user's company
-        const declaration = await db.declaration.findFirst({
-            where: {
-                id: id,
-                companyId: access.companyId
-            }
-        });
-
-        if (!declaration) {
+        const { deleteDeclarationsAndRemember } = await import("@/lib/deleted-declarations");
+        const result = await deleteDeclarationsAndRemember(access.companyId, userId, { id }, 1);
+        if (!result.found) {
             await finishOperationLog({
                 id: op.id,
                 status: 'error',
@@ -1496,10 +1488,6 @@ export async function deleteDeclaration(id: string) {
             });
             return { error: "Декларацію не знайдено або немає доступу" };
         }
-
-        await db.declaration.delete({
-            where: { id: id }
-        });
 
         await finishOperationLog({
             id: op.id,
@@ -1745,15 +1733,11 @@ export async function deleteDeclarationsByPeriod(dateFrom: Date, dateTo: Date) {
         const endOfDay = new Date(dateTo);
         endOfDay.setHours(23, 59, 59, 999);
 
-        const result = await db.declaration.deleteMany({
-            where: {
-                companyId: access.companyId,
-                date: {
-                    gte: startOfDay,
-                    lte: endOfDay
-                }
-            }
+        const { deleteDeclarationsAndRemember } = await import("@/lib/deleted-declarations");
+        const result = await deleteDeclarationsAndRemember(access.companyId, userId, {
+            date: { gte: startOfDay, lte: endOfDay },
         });
+        if (!result.found) return { error: "Недостатньо прав для видалення." };
 
         await finishOperationLog({
             id: op.id,
@@ -1879,30 +1863,20 @@ export async function deleteDeclarationsByIds(ids: string[]) {
             meta: { kind: 'ids', idsCount: ids.length },
         });
 
-        // Verify all declarations belong to the user's company
-        const declarations = await db.declaration.findMany({
-            where: {
-                id: { in: ids },
-                companyId: access.companyId
-            }
-        });
-
-        if (declarations.length !== ids.length) {
+        const selectedIds = [...new Set(ids)];
+        const { deleteDeclarationsAndRemember } = await import("@/lib/deleted-declarations");
+        const result = await deleteDeclarationsAndRemember(access.companyId, userId, {
+            id: { in: selectedIds },
+        }, selectedIds.length);
+        if (!result.found) {
             await finishOperationLog({
                 id: op.id,
                 status: 'error',
                 details: 'Some declarations not found or no access',
-                meta: { idsCount: ids.length, foundCount: declarations.length },
+                meta: { idsCount: selectedIds.length },
             });
             return { error: "Деякі декларації не знайдено або немає доступу" };
         }
-
-        const result = await db.declaration.deleteMany({
-            where: {
-                id: { in: ids },
-                companyId: access.companyId
-            }
-        });
 
         await finishOperationLog({
             id: op.id,

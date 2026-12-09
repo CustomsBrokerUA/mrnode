@@ -1,0 +1,148 @@
+.root {
+  /* Match Card/Button and the dashboard shell; keep bespoke chart tokens local. */
+  --ink: var(--color-slate-900, #0f172a);
+  --muted: var(--color-slate-600, #475569);
+  --surface: #fff;
+  --subtle: var(--color-slate-50, #f8fafc);
+  --control: var(--color-slate-100, #f1f5f9);
+  --line: var(--color-slate-200, #e2e8f0);
+  --field: var(--color-slate-300, #cbd5e1);
+  --accent-ink: #0369a1;
+  --accent-soft: #e0f2fe;
+  --solid: var(--color-brand-blue, #1e293b);
+  --solid-ink: #fff;
+  --solid-hover: var(--color-slate-700, #334155);
+  --focus: #0369a1;
+  --chart-fill: #0284c7;
+  --chart-hover: #0369a1;
+  --chart-partial: #bae6fd;
+  --chart-partial-stripe: #0369a1;
+  --chart-gap-a: var(--color-slate-100, #f1f5f9);
+  --chart-gap-b: var(--color-slate-300, #cbd5e1);
+  --notice-bg: #fffbeb;
+  --notice-line: #d97706;
+  --notice-ink: #92400e;
+  --backdrop: rgb(15 23 42 / 55%);
+  margin: 0 auto;
+  max-width: 1200px;
+  min-width: 0;
+  color: var(--ink);
+  color-scheme: light;
+  display: grid;
+  gap: .85rem;
+}
+
+:global(html.dark) .root,
+:global([data-theme="dark"]) .root {
+  --ink: var(--color-slate-100, #f1f5f9);
+  --muted: var(--color-slate-300, #cbd5e1);
+  --surface: var(--color-slate-800, #1e293b);
+  --subtle: var(--color-slate-900, #0f172a);
+  --control: var(--color-slate-900, #0f172a);
+  --line: var(--color-slate-700, #334155);
+  --field: var(--color-slate-500, #64748b);
+  --accent-ink: #7dd3fc;
+  --accent-soft: #0c4a6e;
+  --solid: var(--color-brand-teal, #0ea5e9);
+  --solid-ink: var(--color-slate-900, #0f172a);
+  --solid-hover: #38bdf8;
+  --focus: #7dd3fc;
+  --chart-fill: #38bdf8;
+  --chart-hover: #7dd3fc;
+  --chart-partial: #0c4a6e;
+  --chart-partial-stripe: #7dd3fc;
+  --chart-gap-a: var(--color-slate-800, #1e293b);
+  --chart-gap-b: var(--color-slate-600, #475569);
+  --notice-bg: #422006;
+  --notice-line: #fbbf24;
+  --notice-ink: #fde68a;
+  --backdrop: rgb(2 6 23 / 72%);
+  color-scheme: dark;
+}
+
+.root h1{font-size:clamp(1.5rem,3vw,1.875rem);font-weight:700;line-height:1.2;letter-spacing:-.025em;margin:.25rem 0}
+.root h2{font-size:clamp(1.125rem,2vw,1.25rem);font-weight:600;letter-spacing:-.015em;margin:.25rem 0}
+.kicker{font-weight:600;color:var(--accent-ink);letter-spacing:.015em;font-size:.78rem}
+.muted{color:var(--muted);font-size:.94rem}
+.intro,.toolbar,.cardHead,.foot,.drawerHead,.drawerFoot{display:flex;justify-content:space-between;gap:.75rem;align-items:center}
+.headActions,.buttons{display:flex;flex-wrap:wrap;gap:.45rem;align-items:center}
+.intro{align-items:end}
+.pill{white-space:nowrap;background:var(--accent-soft);color:var(--accent-ink);padding:.27rem .6rem;border-radius:999px;font-size:.84rem;font-weight:750}
+.segment{display:flex;flex-wrap:wrap;gap:.2rem;border-radius:.75rem;background:var(--control);padding:.2rem;border:1px solid var(--line)}
+.segment button,.outline,.primary{border-radius:.52rem;padding:.45rem .65rem;min-height:44px;font-size:.9rem;font-weight:680;white-space:nowrap}
+.segment button{border:0;color:var(--muted);background:transparent}
+.segment button[aria-pressed=true]{background:var(--surface);box-shadow:inset 0 0 0 1px var(--field);color:var(--accent-ink)}
+.toolbar .segment:last-child button[aria-pressed=true],.primary{color:var(--solid-ink);background:var(--solid);box-shadow:none}
+.outline{display:inline-flex;align-items:center;justify-content:center;color:var(--ink);border:1px solid var(--field);background:var(--surface)}
+.outline:hover,.segment button:not([aria-pressed=true]):not(:disabled):hover{background:var(--subtle);color:var(--ink)}
+.primary{border:1px solid transparent}
+.primary:not(:disabled):hover{background:var(--solid-hover)}
+.root button:focus-visible,.root select:focus-visible,.root a:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.root button:disabled{opacity:.55;cursor:default}
+.totals,.bottom{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.75rem}
+.bottom{grid-template-columns:1fr 1fr}
+.card{min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:.75rem;padding:1.05rem;box-shadow:0 1px 2px rgb(15 23 42 / 5%)}
+.totals .card{color:var(--muted);padding:.82rem .95rem;font-weight:680;font-size:.89rem}
+.totals strong{display:block;font-size:clamp(1.35rem,3vw,2rem);line-height:1.18;letter-spacing:-.04em;color:var(--ink);overflow-wrap:anywhere;margin:.25rem 0;font-variant-numeric:tabular-nums}
+.totals small{font-weight:500;font-size:.81rem;display:block}
+.totals svg{color:var(--accent-ink);margin-bottom:.35rem}
+.textButton{color:var(--accent-ink);text-decoration:underline;min-height:36px;background:transparent;border:0;font-weight:700}
+
+.chartLayout{--height:178px;display:grid;grid-template-columns:42px minmax(0,1fr);gap:.35rem;margin-top:1.05rem}
+.axis{height:var(--height);display:flex;flex-direction:column;justify-content:space-between;text-align:right;color:var(--muted);font-size:.75rem;line-height:1}
+.plotWrap{min-width:0}
+.plot{height:var(--height);display:grid;gap:clamp(1px,.25vw,5px);border-bottom:1px solid var(--field);background:repeating-linear-gradient(to top, transparent 0%,transparent calc(25% - 1px),var(--line) 25%);padding:0 1px}
+.bar{border:0;padding:0;background:transparent;position:relative;min-width:0;height:100%;display:block;border-radius:.2rem .2rem 0 0}
+.bar i{position:absolute;left:50%;width:100%;max-width:49px;min-height:3px;transform:translateX(-50%);background:var(--chart-fill);border-radius:.22rem .22rem 0 0;pointer-events:none}
+.gap{background:repeating-linear-gradient(135deg,var(--chart-gap-a) 0 3px,var(--chart-gap-b) 3px 5px)}
+.bar.partial i,.legend i.partial{background:repeating-linear-gradient(135deg,var(--chart-partial) 0 3px,var(--chart-partial-stripe) 3px 5px)}
+.bar:not(.partial):hover i,.bar:not(.partial):focus-visible i{background:var(--chart-hover)}
+.bar:focus-visible{z-index:1;outline-offset:1px}
+.ticks{display:grid;min-height:1.2rem;margin-top:.35rem;color:var(--muted);font-size:.73rem;line-height:1.1}
+.ticks span{white-space:nowrap}
+.foot{margin-top:.55rem;align-items:end}
+.legend{display:flex;gap:.65rem;flex-wrap:wrap;color:var(--muted);font-size:.8rem}
+.legend span{display:flex;gap:.3rem;align-items:center}
+.legend i{display:inline-block;width:.75rem;height:.75rem;border-radius:.17rem;background:var(--chart-fill)}
+ .legend i.gap{background:repeating-linear-gradient(135deg,var(--chart-gap-a) 0 3px,var(--chart-gap-b) 3px 5px);border:1px solid var(--field)}
+.foot label{display:grid;gap:.18rem;font-size:.84rem;color:var(--muted);font-weight:650}
+.foot select{min-height:44px;border:1px solid var(--field);border-radius:.55rem;background:var(--surface);color:var(--ink);padding:.35rem;max-width:100%}
+.bottom .buttons,.card>.buttons{margin-top:.65rem}
+.notice{margin:.6rem 0;padding:.5rem .65rem;background:var(--notice-bg);border-left:3px solid var(--notice-line);color:var(--notice-ink);font-size:.89rem}
+.fees>div{display:flex;justify-content:space-between;gap:.7rem;padding:.55rem 0;border-bottom:1px solid var(--line)}
+.fees strong{min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.fees strong:last-child{text-align:right}
+.drawer{background:var(--surface);color:var(--ink);border:0;padding:0;margin:0 0 0 auto;max-width:100%;width:min(590px,100%);height:100dvh;max-height:none;box-shadow:-12px 0 36px rgb(2 6 23 / 26%)}
+.drawer[open]{display:flex;flex-direction:column}
+.drawer::backdrop{background:var(--backdrop)}
+.drawerHead,.drawerFoot{padding:1rem 1.1rem;background:var(--subtle);border-bottom:1px solid var(--line)}
+.drawerFoot{border-top:1px solid var(--line);border-bottom:0}
+.drawerBody{overflow:auto;flex:1;min-height:0;padding:.4rem 1.1rem 1rem}
+.entry{display:flex;align-items:center;gap:.55rem;justify-content:space-between;padding:.55rem 0;border-bottom:1px solid var(--line)}
+.entry strong{overflow-wrap:anywhere}
+.entry small{display:block;color:var(--muted);font-size:.81rem}
+
+@media(max-width:850px){.cardHead{align-items:flex-start;flex-direction:column}
+.ticks span:not([data-highlight=true]){visibility:hidden}
+.toolbar{flex-wrap:wrap}
+.axis{font-size:.68rem}
+}
+
+@media(max-width:560px){.intro{display:grid}
+.toolbar>.segment{width:100%}
+.toolbar>.segment button{flex:1;padding:.4rem .25rem;font-size:.8rem}
+.totals,.bottom{gap:.45rem}
+.bottom{grid-template-columns:1fr}
+.totals .card{padding:.62rem .45rem;font-size:.79rem}
+.totals strong{font-size:clamp(.94rem,4.4vw,1.22rem)}
+.totals small{font-size:.75rem}
+.totals .textButton{font-size:.78rem;text-align:left;line-height:1.2}
+.card{padding:.8rem}
+.chartLayout{--height:145px;grid-template-columns:30px minmax(0,1fr)}
+.plot{gap:1px}
+.foot{align-items:stretch;flex-direction:column;gap:.45rem}
+.legend{font-size:.73rem;gap:.25rem .5rem}
+.drawerHead,.drawerBody,.drawerFoot{padding-left:.75rem;padding-right:.75rem}
+.fees>div{font-size:.9rem}
+}
+

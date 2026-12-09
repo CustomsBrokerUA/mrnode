@@ -1,0 +1,123 @@
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import DashboardLayoutClient from '../layout-client';
+
+const mock = vi.hoisted(() => ({
+    path: '/dashboard/archive',
+    current: 'fop',
+    mobile: true,
+    router: { push: vi.fn(), refresh: vi.fn() },
+    sync: vi.fn(),
+    switchCompany: vi.fn(),
+    logout: vi.fn(),
+}));
+vi.mock('next/navigation', () => ({ usePathname: () => mock.path, useRouter: () => mock.router }));
+vi.mock('@/actions/logout', () => ({ logout: mock.logout }));
+vi.mock('@/actions/companies', () => ({
+    getUserCompanies: async () => ({
+        success: true,
+        companies: [
+            { id: 'fop', name: 'Довга пілотна назва ФОП', isActiveCompany: mock.current === 'fop', edrpou: '0000000001', role: 'OWNER', declarationsCount: 1 },
+            { id: 'outside', name: 'Інша компанія', isActiveCompany: mock.current === 'outside', edrpou: '0000000002', role: 'OWNER', declarationsCount: 0 },
+        ],
+    }),
+    setActiveCompany: mock.switchCompany,
+    acceptInvitation: vi.fn(),
+    rejectInvitation: vi.fn(),
+}));
+vi.mock('@/actions/notifications', () => ({
+    getUserNotifications: async () => ({ notifications: [
+        { id: 'one', title: 'Оновлення', message: 'Тестове сповіщення', read: false, createdAt: '2026-12-07T10:00:00Z' },
+    ] }),
+    markNotificationAsRead: vi.fn(),
+}));
+vi.mock('@/actions/sync-incremental', () => ({ syncFromLastSync: mock.sync, triggerAutoSyncOnLogin: vi.fn() }));
+vi.mock('@/actions/exchange-rates', () => ({ getExchangeRatesForDate: vi.fn(async () => []) }));
+vi.mock('@/components/exchange-rates-modal', () => ({ default: () => null }));
+vi.mock('@/components/global-sync-progress', () => ({ default: () => <p>Глобальний ручний прогрес</p> }));
+vi.mock('@/components/background-sync-indicator', () => ({ default: () => <p role="status">Автоматичний статус</p> }));
+vi.mock('@/components/company-switching-loader', () => ({ default: () => null }));
+
+const fop = { fullName: 'Демо', email: 'audit@example.invalid', activeCompanyId: 'fop', company: { name: 'Довга пілотна назва ФОП' } };
+const legacyCompany = { ...fop, activeCompanyId: 'outside', company: { name: 'Інша компанія' } };
+function Page({ mobilePilotCompanyId, outside = false }: { mobilePilotCompanyId?: string; outside?: boolean }) {
+    return <DashboardLayoutClient userProfile={outside ? legacyCompany : fop} mobilePilotCompanyId={mobilePilotCompanyId}>
+        <h2>Архів для перевірки</h2>
+    </DashboardLayoutClient>;
+}
+
+beforeEach(() => {
+    mock.path = '/dashboard/archive';
+    mock.current = 'fop';
+    mock.mobile = true;
+    vi.clearAllMocks();
+    mock.switchCompany.mockImplementation(async (companyId: string) => {
+        mock.current = companyId;
+        return { success: true, companyId };
+    });
+    vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: mock.mobile,
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+    }));
+});
+
+afterEach(() => { vi.unstubAllGlobals(); });
+
+describe('mobile workspace scope and controls', () => {
+    it('uses one accessible menu panel and opens only sync status by navigation', async () => {
+        const { rerender } = render(<Page mobilePilotCompanyId="fop" />);
+        const trigger = await screen.findByRole('button', { name: 'Меню кабінету' });
+        trigger.focus();
+        fireEvent.click(trigger);
+        const sheet = screen.getByRole('dialog', { name: 'Меню кабінету' });
+        expect(within(sheet).getByRole('button', { name: 'Закрити панель' })).toHaveFocus();
+        expect(screen.getByRole('main')).toHaveStyle({ overflow: 'hidden' });
+        const sync = within(sheet).getByRole('link', { name: 'Стан синхронізації' });
+        expect(sync).toHaveAttribute('href', '/dashboard/sync');
+        expect(screen.getByRole('link', { name: 'Архів МД' })).toHaveAttribute('aria-current', 'page');
+        expect(screen.queryByTitle('Синхронізувати з останнього завантаження')).not.toBeInTheDocument();
+        fireEvent(sheet, new Event('cancel', { cancelable: true }));
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(trigger).toHaveFocus();
+        expect(screen.getByRole('main').style.overflow).toBe('');
+        expect(mock.sync).not.toHaveBeenCalled();
+
+        fireEvent.click(trigger);
+        expect(screen.getByRole('dialog')).toBeInTheDocument();
+        mock.path = '/dashboard/sync';
+        await act(async () => { rerender(<Page mobilePilotCompanyId="fop" />); });
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(screen.getByRole('main').style.overflow).toBe('');
+    });
+
+    it('uses actual notification and company lists and drops pilot UI after a verified switch', async () => {
+        render(<Page mobilePilotCompanyId="fop" />);
+        fireEvent.click(await screen.findByRole('button', { name: /Сповіщення: непрочитаних 1/i }));
+        const notices = screen.getByRole('dialog', { name: 'Сповіщення' });
+        expect(within(notices).getByText('Тестове сповіщення')).toBeInTheDocument();
+        fireEvent.click(within(notices).getByRole('button', { name: 'Закрити панель' }));
+
+        fireEvent.click(await screen.findByRole('button', { name: /Активна компанія: Довга/ }));
+        const company = screen.getByRole('dialog', { name: 'Активна компанія' });
+        expect(within(company).getByRole('button', { name: /Довга пілотна назва/ })).toBeDisabled();
+        fireEvent.click(within(company).getByRole('button', { name: /Інша компанія/ }));
+        await waitFor(() => expect(mock.switchCompany).toHaveBeenCalledWith('outside'));
+        await waitFor(() => expect(screen.queryByRole('button', { name: 'Меню кабінету' })).not.toBeInTheDocument());
+        expect(screen.getByTitle('Синхронізувати з останнього завантаження')).toBeInTheDocument();
+        expect(mock.router.refresh).toHaveBeenCalled();
+    });
+
+    it('uses legacy controls on desktop, without server approval, or when the active company differs', async () => {
+        mock.mobile = false;
+        const { rerender } = render(<Page mobilePilotCompanyId="fop" />);
+        expect(await screen.findByTitle('Синхронізувати з останнього завантаження')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Меню кабінету' })).not.toBeInTheDocument();
+        mock.mobile = true;
+        mock.current = 'outside';
+        await act(async () => { rerender(<Page outside />); });
+        expect(screen.queryByRole('button', { name: 'Меню кабінету' })).not.toBeInTheDocument();
+    });
+});
