@@ -1,5 +1,6 @@
 "use client";
 
+import { GooglePrivacyNotice } from "@/components/google-privacy-notice";
 import { Button } from "@/components/ui";
 import { startGoogleAuth } from "@/actions/google-auth";
 
@@ -17,6 +18,7 @@ export function GoogleAuthButton({ mode, invite }: { mode: "login" | "register";
                 </svg>
                 {mode === "login" ? "Увійти через Google" : "Продовжити з Google"}
             </Button>
+            <GooglePrivacyNotice />
         </form>
     );
 }

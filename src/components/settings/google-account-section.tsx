@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { GooglePrivacyNotice } from "@/components/google-privacy-notice";
 import { startGoogleAuth } from "@/actions/google-auth";
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Label, PasswordInput } from "@/components/ui";
 
@@ -16,6 +17,7 @@ export function GoogleAccountSection({ enabled, linked, hasPassword, message }: 
                     "Підключіть свій Google-акаунт, щоб надалі входити без пароля MRNode."}</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
+                <GooglePrivacyNotice />
                 {message && <p role="status" className="text-sm">{message}</p>}
                 {enabled && !linked && hasPassword && (
                     <form action={startGoogleAuth} className="max-w-sm space-y-3">
