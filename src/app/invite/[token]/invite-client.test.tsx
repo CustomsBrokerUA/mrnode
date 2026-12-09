@@ -37,3 +37,16 @@ describe('company invitation screen', () => {
         await waitFor(() => expect(mocks.accept).toHaveBeenCalledWith('test-invite', '012345', true));
     });
 });
+
+it('gives a signed-out colleague both paths with the invitation preserved', () => {
+    render(<InviteClient token="ordinary-invite" data={{ ...recipient, mode: 'guest', needsEmailCode: false }} />);
+    expect(screen.getByRole('link', { name: 'Створити акаунт' })).toHaveAttribute('href', '/register?invite=ordinary-invite');
+    expect(screen.getByRole('link', { name: 'Увійти' })).toHaveAttribute('href', '/login?invite=ordinary-invite');
+    expect(screen.queryByRole('button', { name: /Прийняти/ })).not.toBeInTheDocument();
+});
+
+it('lets a different signed-in account change login without losing the invitation', () => {
+    render(<InviteClient token="ordinary-invite" data={{ ...recipient, mode: 'other', needsEmailCode: false }} />);
+    expect(screen.getByRole('link', { name: 'Змінити акаунт' })).toHaveAttribute('href',
+        '/api/auth/signout?callbackUrl=' + encodeURIComponent('/login?invite=ordinary-invite'));
+});

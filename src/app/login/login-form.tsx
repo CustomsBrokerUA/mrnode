@@ -7,7 +7,7 @@ import { loginForInvitation } from "@/actions/invitation-login";
 import { Button, Input, PasswordInput, Label } from "@/components/ui";
 import { ArrowLeft, Loader2 } from "lucide-react";
 
-export default function LoginForm({ invite, recoveryEnabled = false, googleButton, googleStatus }: { invite?: string; recoveryEnabled?: boolean; googleButton?: React.ReactNode; googleStatus?: string | null }) {
+export default function LoginForm({ invite, inviteUnavailable = false, recoveryEnabled = false, googleButton, googleStatus }: { invite?: string; inviteUnavailable?: boolean; recoveryEnabled?: boolean; googleButton?: React.ReactNode; googleStatus?: string | null }) {
     const [error, setError] = useState<string | undefined>("");
     const [isPending, startTransition] = useTransition();
     const [ready, setReady] = useState(false);
@@ -50,6 +50,7 @@ export default function LoginForm({ invite, recoveryEnabled = false, googleButto
                         </p>
                     </div>
 
+                    {inviteUnavailable && <p role="status" className="text-sm text-amber-800 dark:text-amber-300">Посилання на запрошення більше не діє. Попросіть власника надіслати нове. Ви все ще можете увійти або створити акаунт.</p>}
                     {invite && <p className="text-sm text-slate-600">Використайте пошту, на яку вас запросили. Після входу ви повернетеся до запрошення.</p>}
                     <form method="post" onSubmit={onSubmit} className="space-y-4">
                         <div className="space-y-2">

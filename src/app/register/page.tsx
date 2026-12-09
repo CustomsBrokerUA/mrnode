@@ -1,5 +1,5 @@
 import RegisterForm from "./register-form";
-import { readPilotAuthInvite } from "@/lib/invitation-pilot-auth";
+import { readCompanyAuthInvite, readPilotAuthInvite } from "@/lib/invitation-pilot-auth";
 import { GoogleAuthButton } from "@/components/google-auth-button";
 import { googleAuthConfig, googleMessage } from "@/lib/google-auth-policy";
 export const metadata = { referrer: "no-referrer" as const };
@@ -8,10 +8,11 @@ export default async function RegisterPage({ searchParams }: {
     searchParams: Promise<{ invite?: string | string[]; google?: string | string[] }>;
 }) {
     const { invite, google } = await searchParams;
-    const inviteToken = await readPilotAuthInvite(invite);
+    const inviteToken = await readCompanyAuthInvite(invite);
     const config = googleAuthConfig();
-    const googleEnabled = !!config && !config.adminPilotUserId && (!invite || !!inviteToken);
-    const googleButton = googleEnabled ? <GoogleAuthButton mode="register" invite={inviteToken} /> : undefined;
+    const googleInvite = config && !config.adminPilotUserId && inviteToken ? await readPilotAuthInvite(inviteToken) : undefined;
+    const googleEnabled = !!config && !config.adminPilotUserId && (!invite || !!googleInvite);
+    const googleButton = googleEnabled ? <GoogleAuthButton mode="register" invite={googleInvite} /> : undefined;
     const googleStatus = googleEnabled ? googleMessage(google) : null;
-    return <RegisterForm invite={inviteToken} googleButton={googleButton} googleStatus={googleStatus} />;
+    return <RegisterForm inviteUnavailable={!!invite && !inviteToken} invite={inviteToken} googleButton={googleButton} googleStatus={googleStatus} />;
 }

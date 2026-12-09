@@ -8,6 +8,7 @@ import {
     AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction
 } from '@/components/ui';
 import { X, UserMinus, Shield, ShieldCheck, User, Mail, Search, CheckCircle2 } from 'lucide-react';
+import { CompanyInvitations } from './company-invitations';
 import { lockDialogBackground } from '@/lib/dialog-scroll-lock';
 import { getCompanyMembers, updateMemberRole, removeCompanyMember, inviteUser } from '@/actions/companies';
 
@@ -39,6 +40,7 @@ export default function CompanyMembersModal({ isOpen, onClose, companyId, curren
     const [emailInvite, setEmailInvite] = useState('');
     const [inviteLink, setInviteLink] = useState("");
     const [inviteFeedback, setInviteFeedback] = useState("");
+    const [inviteRevision, setInviteRevision] = useState(0);
     const [roleInvite, setRoleInvite] = useState<'MEMBER' | 'VIEWER'>('MEMBER');
     const [isInviting, setIsInviting] = useState(false);
 
@@ -90,7 +92,8 @@ export default function CompanyMembersModal({ isOpen, onClose, companyId, curren
         try {
             const result = await removeCompanyMember(companyId, memberToRemove.userId);
             if (result.success) {
-                toast.success('Учасника видалено');
+                toast.success('Доступ відкликано');
+                setInviteRevision(r => r + 1);
                 setMemberToRemove(null);
                 loadMembers();
             } else {
@@ -112,18 +115,14 @@ export default function CompanyMembersModal({ isOpen, onClose, companyId, curren
             const result = await inviteUser(companyId, emailInvite, roleInvite);
 
             if (result.success) {
+                setInviteRevision(r => r + 1);
                 if (result.method === 'NOTIFICATION') {
                     toast.success(result.message || 'Користувача сповіщено!');
                     setEmailInvite('');
                 } else if (result.token) {
                     const link = `${window.location.origin}/invite/${result.token}`;
-                    if (result.pilotLink) {
-                        setInviteLink(link);
-                        setInviteFeedback("Запрошення створено. Передайте посилання учаснику.");
-                    } else {
-                        try { await navigator.clipboard.writeText(link); } catch { /* The legacy alert still shows the link. */ }
-                        toast.success(`Запрошення створено! Посилання: ${link}`);
-                    }
+                    setInviteLink(link);
+                    setInviteFeedback("Запрошення створено. Передайте посилання учаснику.");
                     setEmailInvite('');
                 } else {
                     toast.success('Запрошення надіслано');
@@ -217,6 +216,8 @@ export default function CompanyMembersModal({ isOpen, onClose, companyId, curren
                             </div>}
                         </div>
                     )}
+
+                    {canManage && isOpen && <CompanyInvitations key={companyId} companyId={companyId} revision={inviteRevision} />}
 
                     {/* Members List */}
                     {mobilePilot ? <div className="space-y-2">
@@ -332,7 +333,7 @@ export default function CompanyMembersModal({ isOpen, onClose, companyId, curren
                         <AlertDialogTitle>Видалити учасника?</AlertDialogTitle>
                         <AlertDialogDescription>
                             Ви впевнені, що хочете видалити <b className="[overflow-wrap:anywhere]">{memberToRemove?.email}</b> з компанії?
-                            Вони втратять доступ до всіх даних компанії.
+                            Доступ до даних компанії буде відкликано, а невикористані запрошення скасовано.
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>

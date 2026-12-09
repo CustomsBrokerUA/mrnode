@@ -42,9 +42,9 @@ export function InviteClient({ data, token }: { data: InviteData; token: string 
 
     function join(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
-        void run(() => acceptInvitation(token, code, data.needsEmailCode), () => {
+        void run(() => acceptInvitation(token, code, true), () => {
             setDone(true);
-            router.replace(data.needsEmailCode ? "/dashboard/archive" : "/dashboard/companies");
+            router.replace("/dashboard/archive");
         });
     }
 
@@ -57,7 +57,7 @@ export function InviteClient({ data, token }: { data: InviteData; token: string 
             </CardHeader>
             <CardContent className="space-y-4">
                 {done ? <p role="status">Запрошення прийнято. Відкриваємо кабінет…</p> :
-                    data.mode === "guest" && data.needsEmailCode ? (
+                    data.mode === "guest" ? (
                         <>
                             <p>Зареєструйтеся або увійдіть із поштою, на яку вас запросили. Токен митниці не потрібен.</p>
                             <div className="grid gap-3 sm:grid-cols-2">
@@ -65,12 +65,10 @@ export function InviteClient({ data, token }: { data: InviteData; token: string 
                                 <Link className="rounded-md border px-4 py-3 text-center font-medium" href={`/login?invite=${token}`}>Увійти</Link>
                             </div>
                         </>
-                    ) : data.mode === "guest" ? (
-                        <p>Увійдіть у MRNode і повторно відкрийте це посилання, щоб прийняти запрошення.</p>
                     ) : data.mode === "other" ? (
                         <>
                             <p>Ви увійшли з іншою поштою. Змініть акаунт, щоб прийняти запрошення.</p>
-                            <Link className="underline underline-offset-4" href={data.needsEmailCode ? switchUrl : "/api/auth/signout"}>Змінити акаунт</Link>
+                            <Link className="underline underline-offset-4" href={switchUrl}>Змінити акаунт</Link>
                         </>
                     ) : (
                         <form onSubmit={join} className="space-y-4">

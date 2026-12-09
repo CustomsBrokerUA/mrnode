@@ -7,7 +7,7 @@ import { Prisma } from '@prisma/client';
 import { RegisterSchema } from '@/schemas';
 import { getRegistrationMailer } from '@/lib/invitation-email';
 import { readInviteToken } from '@/lib/invitation-token';
-import { usesInvitationEmailVerification, usesRegistrationEmailVerification } from '@/lib/invitation-pilot';
+import { invitationAuthMode, usesRegistrationEmailVerification } from '@/lib/invitation-pilot';
 import { emailCodeDigest, EMAIL_CODE_LIFETIME_MS, EMAIL_CODE_MAX_ATTEMPTS, EMAIL_CODE_MAX_SENDS,
     EMAIL_CODE_RESEND_MS, hasEmailCodeSecret, newEmailCode, verifyEmailCode } from '@/lib/email-verification-code';
 import { z } from 'zod';
@@ -58,20 +58,20 @@ export async function beginRegistration(value: unknown, rawInvite?: string, rawP
         if (existing) return { error: present };
         const token = readInviteToken(rawInvite);
         const invitation = token ? await db.companyInvitation.findFirst({
-            where: { token, requiresEmailConfirmation: true, status: 'PENDING', expiresAt: { gt: now },
+            where: { token, status: 'PENDING', expiresAt: { gt: now },
                 company: { isActive: true, deletedAt: null } },
-            select: { id: true, email: true, companyId: true, targetUserId: true, role: true },
+            select: { id: true, email: true, companyId: true, targetUserId: true, role: true, requiresEmailConfirmation: true },
         }) : null;
         if (rawInvite && (!invitation || invitation.email.toLowerCase() !== email || invitation.targetUserId ||
             !['MEMBER', 'VIEWER'].includes(invitation.role) ||
-            !usesInvitationEmailVerification(invitation.companyId, invitation.email, process.env, now))) {
+            invitationAuthMode(invitation, process.env, now) !== 'code')) {
             return { error: 'Використайте пошту із чинного запрошення.' };
         }
 
-        if (!usesRegistrationEmailVerification(email, !!invitation, process.env, now)) {
+        if (!invitation && !usesRegistrationEmailVerification(email, false, process.env, now)) {
             const passwordHash = await bcrypt.hash(password, 10);
             // Don't create a legacy account if the pilot was switched on while preparing the hash.
-            if (usesRegistrationEmailVerification(email, !!invitation)) return { error: 'Налаштування змінилися. Спробуйте ще раз.' };
+            if (usesRegistrationEmailVerification(email, false)) return { error: 'Налаштування змінилися. Спробуйте ще раз.' };
             try {
                 await db.user.create({ data: { email, passwordHash } });
                 return { registered: true as const };
@@ -118,7 +118,7 @@ export async function resendRegistrationCode(id: string) {
         const now = new Date();
         const row = await db.registrationChallenge.findUnique({ where: { id } });
         if (!row || row.expiresAt <= now ||
-            !usesRegistrationEmailVerification(row.email, !!row.invitationId, process.env, now)) return { error: expired };
+            (!row.invitationId && !usesRegistrationEmailVerification(row.email, false, process.env, now))) return { error: expired };
         if (row.attempts >= EMAIL_CODE_MAX_ATTEMPTS || row.sends >= EMAIL_CODE_MAX_SENDS) {
             return { error: 'Вичерпано ліміт. Спробуйте знову після завершення строку дії коду.' };
         }
@@ -163,7 +163,7 @@ export async function confirmRegistration(id: string, code: string, password: st
         const startedAt = new Date();
         const row = await db.registrationChallenge.findUnique({ where: { id } });
         if (!row || row.expiresAt <= startedAt ||
-            !usesRegistrationEmailVerification(row.email, !!row.invitationId, process.env, startedAt)) return { error: expired };
+            (!row.invitationId && !usesRegistrationEmailVerification(row.email, false, process.env, startedAt))) return { error: expired };
         if (row.attempts >= EMAIL_CODE_MAX_ATTEMPTS) return { error: 'Забагато спроб. Зачекайте, доки код прострочиться.' };
         if (!verifyEmailCode('registration', [id, row.email], code, row.codeDigest)) {
             await db.registrationChallenge.updateMany({
@@ -176,7 +176,7 @@ export async function confirmRegistration(id: string, code: string, password: st
 
         return await db.$transaction(async tx => {
             const now = new Date();
-            if (!usesRegistrationEmailVerification(row.email, !!row.invitationId, process.env, now)) return { error: expired };
+            if (!row.invitationId && !usesRegistrationEmailVerification(row.email, false, process.env, now)) return { error: expired };
             const claimed = await tx.registrationChallenge.deleteMany({
                 where: { id, codeDigest: row.codeDigest, expiresAt: { gt: now }, attempts: { lt: EMAIL_CODE_MAX_ATTEMPTS } },
             });
@@ -186,11 +186,11 @@ export async function confirmRegistration(id: string, code: string, password: st
             const user = await tx.user.create({ data: { email: row.email, passwordHash }, select: { id: true } });
 
             const invitation = row.invitationId ? await tx.companyInvitation.findUnique({
-                where: { id: row.invitationId }, select: { token: true, email: true, companyId: true, role: true },
+                where: { id: row.invitationId }, select: { token: true, email: true, companyId: true, role: true, requiresEmailConfirmation: true, targetUserId: true },
             }) : null;
-            if (invitation && usesInvitationEmailVerification(invitation.companyId, invitation.email, process.env, now)) {
+            if (invitation && invitationAuthMode(invitation, process.env, now) === 'code') {
                 const verified = await tx.companyInvitation.updateMany({
-                    where: { id: row.invitationId!, requiresEmailConfirmation: true,
+                    where: { id: row.invitationId!, requiresEmailConfirmation: invitation.requiresEmailConfirmation,
                         status: 'PENDING', expiresAt: { gt: now }, targetUserId: null,
                         registrationVerifiedUserId: null, role: { in: ['MEMBER', 'VIEWER'] },
                         email: { equals: row.email, mode: 'insensitive' }, company: { isActive: true, deletedAt: null } },
