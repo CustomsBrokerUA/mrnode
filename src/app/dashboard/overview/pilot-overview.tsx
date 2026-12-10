@@ -127,7 +127,7 @@ export default function PilotOverview({snapshot}:{snapshot:OverviewSnapshot & {c
     const unknownPayment=payment?.ok&&payment.incomplete>0;
 
     return <div className={css.root}>
-        <header className={css.intro}><div><p className={css.kicker}>Митна аналітика</p><h1>Огляд і звіти</h1><p className={css.muted}>Дані активної компанії за датою реєстрації МД. Якщо її немає, використовуємо збережену дату декларації.</p></div><div className={css.headActions}><Link href="/dashboard?view=classic" className={css.outline}>Попередній дашборд</Link></div></header>
+        <header className={css.intro}><div><p className={css.kicker}>Митна аналітика</p><h1>Огляд і звіти</h1><p className={css.muted}>Дані активної компанії за датою реєстрації МД. Якщо її немає, використовуємо збережену дату декларації.</p></div></header>
         <div className={css.toolbar}>
             <div className={css.segment} role="group" aria-label="Розділ">
                 <button type="button" aria-pressed={view==='overview'} onClick={()=>setView('overview')}>Огляд</button>

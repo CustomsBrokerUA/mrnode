@@ -28,6 +28,13 @@ describe('dashboard overview controls', () => {
         actions.getPilotOverviewPayments.mockResolvedValue({ ok: true, values: [], days: [], scanned: 0, incomplete: 0 });
     });
 
+    it('does not offer a way to switch to the old dashboard', () => {
+        render(<PilotOverview snapshot={fixture} />);
+        expect(screen.getByRole('heading', { name: 'Огляд і звіти' })).toBeInTheDocument();
+        expect(screen.queryByRole('link', { name: 'Попередній дашборд' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('link', { name: 'Весь архів' })).toBeInTheDocument();
+    });
+
     it('opens the registration-date month drawer; the unfiltered archive remains separate', async () => {
         // JSDOM does not implement native dialog layout.
         const proto = HTMLDialogElement.prototype;

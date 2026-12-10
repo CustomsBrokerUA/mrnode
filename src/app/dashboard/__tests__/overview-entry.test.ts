@@ -17,8 +17,9 @@ vi.mock('../overview/pilot-overview', () => ({ default: () => null }));
 vi.mock('../loading', () => ({ default: () => null }));
 
 async function resolveDashboardEntry(view?: string) {
-    const page = await DashboardPage({ searchParams: Promise.resolve({ view }) });
-    type Child = { type: (props: { classic: boolean }) => Promise<ReactElement>; props: { classic: boolean } };
+    // Next still passes route props for legacy bookmarks even though the page ignores them.
+    const page = Reflect.apply(DashboardPage, undefined, [{ searchParams: Promise.resolve({ view }) }]) as ReactElement;
+    type Child = { type: (props: object) => Promise<ReactElement>; props: object };
     const child = (page as ReactElement<{ children: Child }>).props.children;
     return child.type(child.props);
 }
@@ -35,13 +36,18 @@ describe('dashboard overview route entry', () => {
         expect(result.key).toBe('fixture-company');
     });
 
-    it('skips the overview read for the classic route', async () => {
-        expect((await resolveDashboardEntry('classic')).type).toBe(ClassicDashboard);
-        expect(getOverview).not.toHaveBeenCalled();
+    it('does not expose the old dashboard through a legacy view parameter', async () => {
+        expect((await resolveDashboardEntry('classic')).type).toBe(PilotOverview);
+        expect(getOverview).toHaveBeenCalledOnce();
     });
 
     it('falls back to the classic dashboard when the overview is unavailable', async () => {
         getOverview.mockResolvedValue(null);
+        expect((await resolveDashboardEntry()).type).toBe(ClassicDashboard);
+    });
+
+    it('falls back to the classic dashboard if the overview cannot load', async () => {
+        getOverview.mockRejectedValue(new Error('fixture read failure'));
         expect((await resolveDashboardEntry()).type).toBe(ClassicDashboard);
     });
 });

@@ -10,11 +10,10 @@ import PilotOverview from "./overview/pilot-overview";
 
 export const dynamic = 'force-dynamic';
 
-async function DashboardContent({ classic }: { classic: boolean }) {
-    if (!classic) {
-        const overview = await getPilotOverview().catch(() => null);
-        if (overview) return <PilotOverview key={overview.companyId} snapshot={overview} />;
-    }
+async function DashboardContent() {
+    // The classic view is a technical fallback, not a second selectable dashboard.
+    const overview = await getPilotOverview().catch(() => null);
+    if (overview) return <PilotOverview key={overview.companyId} snapshot={overview} />;
 
     const session = await auth();
 
@@ -43,11 +42,10 @@ async function DashboardContent({ classic }: { classic: boolean }) {
     return <DashboardPageClient analytics={analytics} activeCompanyId={activeCompanyId} companyFilterPilot={pilot?.companyId === activeCompanyId} />;
 }
 
-export default async function DashboardPage({ searchParams }: { searchParams?: Promise<{ view?: string | string[] }> }) {
-    const classic = (await searchParams)?.view === "classic";
+export default function DashboardPage() {
     return (
         <Suspense fallback={<DashboardLoading />}>
-            <DashboardContent classic={classic} />
+            <DashboardContent />
         </Suspense>
     );
 }
