@@ -26,6 +26,7 @@ import NotificationsPopover from "@/components/notifications-popover";
 import { syncFromLastSync, triggerAutoSyncOnLogin } from "@/actions/sync-incremental";
 import { getExchangeRatesForDate } from "@/actions/exchange-rates";
 import { MobileWorkspaceSheet } from "./mobile/workspace-sheet";
+import { MOBILE_CABINET_MEDIA_QUERY } from "./mobile/workspace-breakpoint";
 import mobileStyles from "./mobile/workspace-mobile.module.css";
 
 const sidebarItems = [
@@ -48,21 +49,27 @@ export default function DashboardLayoutClient({
     children,
     userProfile,
     mobilePilotCompanyId,
+    mobileCabinetRollout = false,
     automaticSyncOnly = false,
 }: {
     children: React.ReactNode;
     userProfile: UserProfile;
     mobilePilotCompanyId?: string;
+    mobileCabinetRollout?: boolean;
     automaticSyncOnly?: boolean;
 }) {
     const [isSidebarOpen, setIsSidebarOpen] = useState(true);
     const [isMobileNav, setIsMobileNav] = useState(false);
-    const [isPilotViewport, setIsPilotViewport] = useState(false);
+    const [isCabinetViewport, setIsCabinetViewport] = useState(false);
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
     const [resolvedCompany, setResolvedCompany] = useState<{ serverCompanyId: string | null; companyId: string | null } | null>(null);
     const serverCompanyId = userProfile?.activeCompanyId ?? null;
     const selectedCompanyId = resolvedCompany?.serverCompanyId === serverCompanyId ? resolvedCompany.companyId : serverCompanyId;
-    const pilotMobile = isPilotViewport && !!mobilePilotCompanyId && mobilePilotCompanyId === selectedCompanyId;
+    const pilotMobile = isCabinetViewport && !!mobilePilotCompanyId && mobilePilotCompanyId === selectedCompanyId;
+    const mobileCabinet = isCabinetViewport && (mobileCabinetRollout || pilotMobile);
+    // The temporary pilot was status-only. A UI rollout must not remove manual
+    // controls from a deployment still using the legacy sync mode.
+    const showManualSync = !automaticSyncOnly && (!mobileCabinet || mobileCabinetRollout);
     const observeCompany = useCallback((companyId: string | null) => {
         setResolvedCompany({ serverCompanyId, companyId });
     }, [serverCompanyId]);
@@ -122,17 +129,17 @@ export default function DashboardLayoutClient({
     }, []);
 
     useEffect(() => {
-        if (!mobilePilotCompanyId) return;
-        const mq = window.matchMedia('(max-width: 767px)');
-        const update = () => setIsPilotViewport(mq.matches);
+        if (!mobilePilotCompanyId && !mobileCabinetRollout) return;
+        const mq = window.matchMedia(MOBILE_CABINET_MEDIA_QUERY);
+        const update = () => setIsCabinetViewport(mq.matches);
         update();
         mq.addEventListener('change', update);
         return () => mq.removeEventListener('change', update);
-    }, [mobilePilotCompanyId]);
+    }, [mobilePilotCompanyId, mobileCabinetRollout]);
 
     useEffect(() => {
-        if (!pilotMobile) setMobileMenuOpen(false);
-    }, [pilotMobile]);
+        if (!mobileCabinet) setMobileMenuOpen(false);
+    }, [mobileCabinet]);
 
     useEffect(() => {
         if (isIdleLoggingOut) return;
@@ -266,10 +273,10 @@ export default function DashboardLayoutClient({
     };
 
     return (
-        <div className={`${pilotMobile ? 'h-dvh' : 'h-screen'} overflow-hidden bg-slate-50 dark:bg-slate-950 flex`}
-            data-theme-test="container" data-mobile-workspace-pilot={pilotMobile || undefined}>
+        <div className={`${mobileCabinet ? 'h-dvh' : 'h-screen'} overflow-hidden bg-slate-50 dark:bg-slate-950 flex`}
+            data-theme-test="container" data-mobile-workspace={mobileCabinet || undefined} data-mobile-workspace-pilot={pilotMobile || undefined}>
             {/* Mobile Overlay */}
-            {!pilotMobile && isMobileNav && isSidebarOpen && (
+            {!mobileCabinet && isMobileNav && isSidebarOpen && (
                 <div
                     className="fixed inset-0 bg-black/20 z-40 lg:hidden"
                     onClick={() => setIsSidebarOpen(false)}
@@ -277,7 +284,7 @@ export default function DashboardLayoutClient({
             )}
 
             {/* Sidebar */}
-            {!pilotMobile && <aside
+            {!mobileCabinet && <aside
                 className={`fixed inset-y-0 left-0 z-50 w-64 bg-white dark:bg-slate-900 text-slate-800 dark:text-white border-r border-slate-200 dark:border-slate-800 transition-transform duration-300 ease-in-out ${isMobileNav
                     ? (isSidebarOpen ? 'translate-x-0' : '-translate-x-full')
                     : (!isSidebarOpen ? '-translate-x-full lg:translate-x-0 lg:w-20' : 'translate-x-0')
@@ -389,7 +396,7 @@ export default function DashboardLayoutClient({
                 className={`flex-1 flex flex-col min-w-0 overflow-hidden ml-0 ${isSidebarOpen ? 'lg:ml-64' : 'lg:ml-20'}`}
             >
                 {/* Global Sync Progress Bar */}
-                {!pilotMobile && <GlobalSyncProgress />}
+                {(!mobileCabinet || showManualSync) && <GlobalSyncProgress />}
                 {userProfile && userProfile.email !== 'test@gmail.com' && (
                     <BackgroundSyncIndicator
                         key={userProfile.email}
@@ -415,7 +422,7 @@ export default function DashboardLayoutClient({
                 )}
 
                 {/* Top Header */}
-                {pilotMobile ? <header className={mobileStyles.header} aria-label="Панель кабінету">
+                {mobileCabinet ? <header className={mobileStyles.header} aria-label="Панель кабінету">
                     <div className={mobileStyles.brand}><span className={mobileStyles.logo} aria-hidden="true">M</span> MRNode</div>
                     <div className={mobileStyles.actions}>
                         <button type="button" aria-label="Меню кабінету" aria-haspopup="dialog" aria-expanded={mobileMenuOpen}
@@ -436,9 +443,13 @@ export default function DashboardLayoutClient({
                                         aria-current={pathname === item.href || pathname.startsWith(item.href + '/') && item.href !== '/dashboard' ? 'page' : undefined}
                                         onClick={() => setMobileMenuOpen(false)}>
                                         <item.icon size={19} aria-hidden="true" />
-                                        {item.href === '/dashboard/sync' ? 'Стан синхронізації' : item.label}
+                                        {!showManualSync && item.href === '/dashboard/sync' ? 'Стан синхронізації' : item.label}
                                     </Link>
                                 </li>)}
+                                {showManualSync && <li><button type="button" className={mobileStyles.sheetRow}
+                                    disabled={isSyncButtonLoading} onClick={() => { setMobileMenuOpen(false); void handleQuickSync(); }}>
+                                    <RefreshCw size={19} aria-hidden="true" /> Синхронізувати з останнього завантаження
+                                </button></li>}
                                 <li><Link href="/dashboard/companies" className={mobileStyles.sheetRow}
                                     aria-current={pathname.startsWith('/dashboard/companies') ? 'page' : undefined}
                                     onClick={() => setMobileMenuOpen(false)}>Мої компанії</Link></li>
@@ -498,7 +509,7 @@ export default function DashboardLayoutClient({
                 </header>}
 
                 {/* Scrollable Page Content */}
-                <main className={`flex-1 overflow-auto bg-slate-50 dark:bg-slate-950 lg:p-8 ${pilotMobile ? 'min-h-0 min-w-0 p-3' : 'p-4'}`}>
+                <main className={`flex-1 overflow-auto bg-slate-50 dark:bg-slate-950 lg:p-8 ${mobileCabinet ? 'min-h-0 min-w-0 p-3' : 'p-4'}`}>
                     {isCompanySwitching ? (
                         <div className="max-w-7xl mx-auto space-y-6">
                             <CompanySwitchingLoader />
@@ -518,7 +529,7 @@ export default function DashboardLayoutClient({
 
             {/* Exchange Rates Modal */}
             <ExchangeRatesModal
-                mobilePilot={pilotMobile}
+                mobilePilot={mobileCabinet}
                 isOpen={isExchangeRatesModalOpen}
                 onClose={() => setIsExchangeRatesModalOpen(false)}
             />
