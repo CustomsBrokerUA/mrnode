@@ -73,4 +73,33 @@ describe.runIf(enabled)('pilot archive on isolated PostgreSQL', () => {
         vi.stubEnv('MRNODE_BACKGROUND_SYNC_PILOT_UNTIL', '2020-01-01T00:00:00Z');
         expect((await read('archive-old')).status).toBe(404);
     });
+    it('opens rollout archive and PDF only while company access is active', async () => {
+        vi.stubEnv('MRNODE_ARCHIVE_FORM_ROLLOUT_ENABLED', '1');
+        vi.stubEnv('MRNODE_PDF_ROLLOUT_ENABLED', '1');
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_ENABLED', '0');
+        const { canDownloadDeclarationPdf, getDeclarationPdfSource } = await import('@/lib/declaration-pdf/archive-source');
+        const { isReportDatesFiltersPilot } = await import('@/lib/report-dates-filters-pilot');
+        const { GET: getPdf } = await import('@/app/api/archive/pdf/[id]/route');
+        await db.user.update({ where: { id: user }, data: { activeCompanyId: own } });
+        await db.userCompany.update({ where: { userId_companyId: { userId: user, companyId: own } }, data: { role: 'VIEWER' } });
+        const request = new Request('http://localhost/filter');
+        const input = { params: Promise.resolve({ id: 'archive-old' }) };
+        expect((await get(request, input)).status).toBe(200);
+        expect(await isReportDatesFiltersPilot([own])).toBe(true);
+        expect(await canDownloadDeclarationPdf('archive-old')).toBe(true);
+        expect(await getDeclarationPdfSource('archive-old')).toMatchObject({ mrn: '26UA-TEST-OLD' });
+        const pdf = await getPdf(request, input);
+        expect(pdf.status).toBe(200);
+        expect(pdf.headers.get('Content-Type')).toBe('application/pdf');
+        expect(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString()).toBe('%PDF-');
+        expect(await canDownloadDeclarationPdf('archive-new-0')).toBe(false); // no full data
+
+        await db.userCompany.update({ where: { userId_companyId: { userId: user, companyId: own } }, data: { isActive: false } });
+        expect((await get(request, input)).status).toBe(404);
+        expect(await isReportDatesFiltersPilot([own])).toBe(false);
+        expect(await canDownloadDeclarationPdf('archive-old')).toBe(false);
+        expect((await getPdf(request, input)).status).toBe(404);
+        expect(await canDownloadDeclarationPdf('archive-other')).toBe(true); // separate active membership
+    });
+
 });

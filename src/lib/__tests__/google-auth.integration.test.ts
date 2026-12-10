@@ -114,6 +114,39 @@ describe.runIf(enabled)("Google auth with isolated PostgreSQL", () => {
         expect(await callback({ mode: "login", stateHash }, google)).toEqual({ ok: true });
         expect(await db.user.findUniqueOrThrow({ where: { id: owner.id } })).toMatchObject({ email: GOOGLE_ADMIN_EMAIL, passwordHash: hash, sessionVersion: 2 });
     });
+    it("lets public linking open first, then protects each new Google-only account with independent recovery", async () => {
+        const scope = { publicLogin: true, publicRegistration: false };
+        const intent = { mode: "register" as const, stateHash };
+        expect(await service.applyGoogleIdentity(intent, profile, profile.sub, undefined, undefined, undefined, scope)).toMatchObject({ ok: false });
+        expect(await db.user.count({ where: { email: pilot } })).toBe(0);
+        const open = { ...scope, publicRegistration: true };
+        expect(await service.applyGoogleIdentity(intent, profile, profile.sub, undefined, undefined, undefined, open)).toEqual({ ok: true });
+        const user = await db.user.findUniqueOrThrow({ where: { email: pilot }, include: { googleIdentity: true } });
+        expect(user.googleIdentity?.canRecoverByEmail).toBe(true);
+        expect(await service.applyGoogleIdentity({ mode: "login", stateHash }, profile, profile.sub, undefined, undefined, undefined, scope)).toEqual({ ok: true });
+        const recovered = await import("../password-recovery");
+        const recovery = { googleRegistration: true, origin: "https://app.example.test" };
+        let url = "";
+        expect(await recovered.issueRecoveryLink(db, recovery, peer, async () => { throw Error("Unexpected mail"); })).toBe(false);
+        expect(await recovered.issueRecoveryLink(db, recovery, pilot, async (email, link) => {
+            expect(email).toBe(pilot); url = link;
+        })).toBe(true);
+        const token = new URLSearchParams(new URL(url).hash.slice(1)).get("token");
+        // Recovery policy is independent from public Google login and registration toggles.
+        expect(await recovered.consumeRecoveryLink(db, recovery, token, "local-fallback-password", "local-fallback-password")).toMatchObject({ ok: true });
+        expect(await recovered.consumeRecoveryLink(db, recovery, token, "local-fallback-password", "local-fallback-password")).toMatchObject({ ok: false });
+        const changed = await db.user.findUniqueOrThrow({ where: { id: user.id } });
+        expect(changed.sessionVersion).toBe(user.sessionVersion + 1);
+        expect(await bcrypt.compare("local-fallback-password", changed.passwordHash!)).toBe(true);
+    });
+    it("keeps public linking explicit and requires the same confirmed email", async () => {
+        const user = await db.user.create({ data: { email: pilot, passwordHash: hash } });
+        const intent = { mode: "link" as const, stateHash, userId: user.id, version: 0, credential: getDigest(hash) };
+        const publicLaunch = { publicLogin: true, publicRegistration: false };
+        expect(await service.applyGoogleIdentity(intent, {...profile, email: peer}, profile.sub, user.id, undefined, undefined, publicLaunch)).toEqual({ ok: false, code: "email-mismatch" });
+        expect(await service.applyGoogleIdentity(intent, profile, profile.sub, user.id, undefined, undefined, publicLaunch)).toEqual({ ok: true });
+        expect((await db.googleIdentity.findUniqueOrThrow({ where: { userId: user.id } })).canRecoverByEmail).toBe(false);
+    });
     it("keeps invitation pending and does not change roles when signing up with an invitation", async () => {
         const company = await db.company.create({ data: { name: "Synthetic Invite", edrpou: "1122334455" } });
         const admin = await db.user.create({ data: { email: peer, passwordHash: hash } });
@@ -131,5 +164,20 @@ describe.runIf(enabled)("Google auth with isolated PostgreSQL", () => {
             vi.unstubAllEnvs();
             await db.company.delete({ where: { id: company.id } });
         }
+    });
+    it("only allows administrator Google sign-in through the existing pinned identity", async () => {
+        const owner = await db.user.create({ data: { email: GOOGLE_ADMIN_EMAIL, passwordHash: hash, role: "ADMIN" } });
+        const ownerProfile = { sub: "google-owner-existing", email: GOOGLE_ADMIN_EMAIL, email_verified: true, hd: "brokerua.com" };
+        const scope = { publicLogin: true, publicRegistration: true, adminOwnerLogin: true };
+        const params = [undefined, GOOGLE_ADMIN_EMAIL, owner.id, scope] as const;
+        expect(await service.applyGoogleIdentity({ mode: "login", stateHash }, ownerProfile, ownerProfile.sub, ...params)).toMatchObject({ ok: false });
+        const link = { mode: "link" as const, stateHash, userId: owner.id, version: owner.sessionVersion, credential: getDigest(hash) };
+        expect(await service.applyGoogleIdentity(link, ownerProfile, ownerProfile.sub, owner.id, GOOGLE_ADMIN_EMAIL, owner.id, scope)).toMatchObject({ ok: false });
+        await db.googleIdentity.create({ data: { userId: owner.id, subject: ownerProfile.sub } });
+        expect(await service.applyGoogleIdentity({ mode: "login", stateHash }, ownerProfile, ownerProfile.sub, ...params)).toEqual({ ok: true });
+        expect(await service.applyGoogleIdentity({ mode: "register", stateHash }, ownerProfile, ownerProfile.sub, ...params)).toMatchObject({ ok: false });
+        expect(await service.applyGoogleIdentity({ mode: "login", stateHash }, { ...ownerProfile, hd: undefined }, ownerProfile.sub, ...params)).toMatchObject({ ok: false });
+        expect(await service.applyGoogleIdentity({ mode: "login", stateHash }, { ...ownerProfile, sub: "unlinked-owner" }, "unlinked-owner", ...params)).toMatchObject({ ok: false });
+        expect(await service.applyGoogleIdentity({ mode: "login", stateHash }, ownerProfile, ownerProfile.sub, undefined, GOOGLE_ADMIN_EMAIL, undefined, { publicLogin: true })).toMatchObject({ ok: false });
     });
 });

@@ -1,5 +1,6 @@
 import 'server-only';
 import type { Prisma } from '@prisma/client';
+import { isTokenBasedBackgroundSync } from './background-sync-mode';
 
 function parseList(raw: string | undefined): string[] {
     return [...new Set((raw ?? '').split(',').map((value) => value.trim()).filter(Boolean))];
@@ -15,7 +16,7 @@ function isBeforePilotEnd(now: Date): boolean {
     return Number.isFinite(end.getTime()) && end.toISOString() === canonical && now < end;
 }
 
-/** Both browser requests and the durable worker must use this verified Company scope. */
+/** Legacy allowlist retained for the independent archive preview. */
 export function getBackgroundSyncPilotCompanyWhere(now = new Date()): Prisma.CompanyWhereInput | null {
     if (process.env.MRNODE_BACKGROUND_SYNC_ENABLED !== '1' || !isBeforePilotEnd(now)) return null;
     const ids = parseList(process.env.MRNODE_BACKGROUND_SYNC_COMPANY_IDS);
@@ -24,4 +25,28 @@ export function getBackgroundSyncPilotCompanyWhere(now = new Date()): Prisma.Com
     if (ids.length) allowed.push({ id: { in: ids } });
     if (codes.length) allowed.push({ edrpou: { in: codes } });
     return allowed.length ? { isActive: true, deletedAt: null, OR: allowed } : null;
+}
+
+/** Management/status is available even if a company has no token. */
+export function getBackgroundSyncStatusCompanyWhere(): Prisma.CompanyWhereInput | null {
+    return isTokenBasedBackgroundSync()
+        ? { isActive: true, deletedAt: null }
+        : getBackgroundSyncCompanyWhere();
+}
+
+/** Global availability is explicit; the broad token mode is separately switched. */
+export function getBackgroundSyncCompanyWhere(now = new Date()): Prisma.CompanyWhereInput | null {
+    if (process.env.MRNODE_BACKGROUND_SYNC_ENABLED !== '1') return null;
+    if (isTokenBasedBackgroundSync()) {
+        return { isActive: true, deletedAt: null, customsToken: { not: null, notIn: [''] } };
+    }
+    if (process.env.MRNODE_BACKGROUND_SYNC_ALL_OPTED_IN === '1') {
+        return {
+            isActive: true,
+            deletedAt: null,
+            customsToken: { not: null, notIn: [''] },
+            syncSettings: { path: ['autoSyncEnabled'], equals: true },
+        };
+    }
+    return getBackgroundSyncPilotCompanyWhere(now);
 }

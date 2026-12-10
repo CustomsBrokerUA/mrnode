@@ -2,11 +2,13 @@ import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import SettingsPageClient from './page-client';
+import { saveExcelPreference } from '@/actions/excel-preferences';
 import { getSyncSettings, updateSyncSettings } from '@/actions/company-settings';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock('@/actions/user', () => ({ updateUserProfile: vi.fn(), changeUserPassword: vi.fn() }));
 vi.mock('@/actions/company', () => ({ updateCustomsToken: vi.fn() }));
+vi.mock('@/actions/excel-preferences', () => ({ saveExcelPreference: vi.fn() }));
 vi.mock('@/actions/company-settings', () => ({ getSyncSettings: vi.fn(), updateSyncSettings: vi.fn() }));
 vi.mock('@/components/customs-token-instruction-modal', () => ({ default: () => null }));
 vi.mock('@/components/settings/delete-account-section', () => ({ DeleteAccountSection: () => <p>Перевірка форми видалення</p> }));
@@ -48,6 +50,35 @@ describe('settings user entry point', () => {
         expect(getSyncSettings).not.toHaveBeenCalled();
     });
 
+    it('preserves the old browser order and waits for explicit save before storing it in the account', async () => {
+        const oldColumns = JSON.stringify({ goodsCount: false });
+        const oldOrder = JSON.stringify(['consignee', 'mrn', 'goodsCount']);
+        localStorage.setItem('exportColumns', oldColumns);
+        localStorage.setItem('exportColumnOrder', oldOrder);
+        vi.mocked(saveExcelPreference).mockResolvedValue({ ok: true, storage: 'account', preset: null });
+        render(<SettingsPageClient area="appearance" showExportSettings userProfile={profile} companyInfo={null}
+            excelPreference={{ ok: true, storage: 'account', preset: null }} />);
+        expect(saveExcelPreference).not.toHaveBeenCalled();
+        await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Зберегти шаблон Excel' })); });
+        const [preset] = vi.mocked(saveExcelPreference).mock.calls[0] as [{ columns: string[]; order: string[] }];
+        expect(preset.order.slice(0, 3)).toEqual(['consignee', 'mrn', 'goodsCount']);
+        expect(preset.columns.slice(0, 2)).toEqual(['consignee', 'mrn']);
+        expect(preset.columns).not.toContain('goodsCount');
+        expect(localStorage.getItem('exportColumns')).toBe(oldColumns);
+        expect(localStorage.getItem('exportColumnOrder')).toBe(oldOrder);
+    });
+
+    it('prefers a saved account preset over old browser settings and saves the selected columns to the account', async () => {
+        localStorage.setItem('exportColumns', '{"mrn":false}');
+        vi.mocked(saveExcelPreference).mockResolvedValue({ ok: true, storage: 'account', preset: null });
+        render(<SettingsPageClient area="appearance" showExportSettings userProfile={profile} companyInfo={null}
+            excelPreference={{ ok: true, storage: 'account', preset: { columns: ['mrn'], order: ['mrn', 'mdNumber'] } }} />);
+        await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Зберегти шаблон Excel' })); });
+        expect(saveExcelPreference).toHaveBeenCalledWith({ columns: ['mrn'], order: ['mrn', 'mdNumber'] });
+        expect(screen.getByText(/Шаблон збережено в акаунті/).closest('[role=status]')).toBeVisible();
+        expect(localStorage.getItem('exportColumns')).toBe('{"mrn":false}');
+    });
+
     it('keeps the account recovery route visible when there is no local password', () => {
         render(<SettingsPageClient userProfile={profile} companyInfo={null} hasLocalPassword={false}
             googleSection={<div id="google-account">Google</div>} />);
@@ -61,15 +92,26 @@ describe('settings user entry point', () => {
         expect(screen.getByText('Додаткові параметри завантаження').closest('details')).not.toHaveAttribute('open');
         expect(screen.queryByText(/Поки не реалізовано/)).not.toBeInTheDocument();
         await act(async () => { fireEvent.click(save); });
-        const payload = vi.mocked(updateSyncSettings).mock.calls[0][0];
+        const [payload, targetCompany] = vi.mocked(updateSyncSettings).mock.calls[0];
+        expect(targetCompany).toBe(company.id);
         expect(payload.get('requestDelay')).toBe('3');
         expect(payload.get('chunkSize')).toBe('14');
         expect(payload.get('showEeDeclarations')).toBe('on');
     });
 
+    it('shows company sync status without a legacy checkbox when token mode is on', async () => {
+        render(<SettingsPageClient area="company" userProfile={profile} companyInfo={{ ...company, role: 'OWNER' }} automaticSyncOnly />);
+        const message = await screen.findByText('Декларації оновлюються автоматично після підключення токена митниці.');
+        expect(message).toBeVisible();
+        expect(screen.queryByRole('checkbox', { name: /Увімкнути автоматичну синхронізацію/ })).not.toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'Стан синхронізації' })).toHaveAttribute('href', '/dashboard/sync');
+        expect(screen.getByRole('button', { name: 'Зберегти налаштування' })).toBeVisible();
+    });
+
     it.each([['MEMBER', true], ['VIEWER', false]] as const)('renders the permitted controls for %s', async (role, canEditToken) => {
         render(<SettingsPageClient area="company" userProfile={profile} companyInfo={{ ...company, role }} />);
         expect(await screen.findByText('Ці параметри може змінити лише власник компанії.')).toBeVisible();
+        expect(getSyncSettings).toHaveBeenCalledWith(company.id);
         expect(screen.queryByRole('button', { name: 'Зберегти налаштування' })).not.toBeInTheDocument();
         expect(Boolean(screen.queryByRole('heading', { name: 'Токен митниці' }))).toBe(canEditToken);
     });

@@ -3,6 +3,7 @@ import { auth } from '@/auth';
 import { db } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
+const privacy = { headers: { 'Cache-Control': 'private, no-store' } };
 
 export async function GET(
   _req: Request,
@@ -10,7 +11,7 @@ export async function GET(
 ) {
   const session = await auth();
   if (!session?.user?.email) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    return NextResponse.json({ error: 'Unauthorized' }, { ...privacy, status: 401 });
   }
 
   const { id } = await ctx.params;
@@ -21,6 +22,7 @@ export async function GET(
       company: {
         userCompanies: {
           some: {
+            isActive: true,
             user: {
               email: session.user.email
             }
@@ -36,8 +38,8 @@ export async function GET(
   });
 
   if (!declaration) {
-    return NextResponse.json({ error: 'Not found' }, { status: 404 });
+    return NextResponse.json({ error: 'Not found' }, { ...privacy, status: 404 });
   }
 
-  return NextResponse.json({ id: declaration.id, xmlData: declaration.xmlData });
+  return NextResponse.json({ id: declaration.id, xmlData: declaration.xmlData }, privacy);
 }

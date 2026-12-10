@@ -19,11 +19,7 @@ export async function readCompanyCustomsStatuses(
             id: true, isActive: true, customsToken: true,
             backgroundSync: { select: { credentialVersion: true, blockedReason: true } },
             backgroundSyncActivities: {
-                orderBy: { checkedAt: 'desc' }, take: 1, select: { checkedAt: true },
-            },
-            syncHistory: {
-                where: { type: '60.1', status: 'success', errorsCount: 0 },
-                orderBy: { createdAt: 'desc' }, take: 1, select: { createdAt: true },
+                orderBy: [{ checkedAt: 'desc' }, { id: 'desc' }], take: 1, select: { checkedAt: true },
             },
         },
     });
@@ -38,7 +34,6 @@ export async function readCompanyCustomsStatuses(
             hasToken: Boolean(token),
             backgroundAccessBlocked: blocked,
             backgroundCheckAt: company.backgroundSyncActivities[0]?.checkedAt,
-            manualSyncAt: company.syncHistory[0]?.createdAt,
         })];
     }));
 }

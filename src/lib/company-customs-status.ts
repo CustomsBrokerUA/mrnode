@@ -8,11 +8,9 @@ export function projectCompanyCustomsStatus(input: {
     hasToken: boolean;
     backgroundAccessBlocked: boolean;
     backgroundCheckAt?: Date | null;
-    manualSyncAt?: Date | null;
 }): CompanyCustomsStatus {
-    const dates = [input.backgroundCheckAt, input.manualSyncAt]
-        .flatMap(date => date && Number.isFinite(date.getTime()) ? [date.getTime()] : []);
-    const lastSuccessfulAt = dates.length ? new Date(Math.max(...dates)).toISOString() : null;
+    const check = input.backgroundCheckAt;
+    const lastSuccessfulAt = check && Number.isFinite(check.getTime()) ? check.toISOString() : null;
     return {
         state: !input.isActive ? 'inactive' : !input.hasToken ? 'not-configured'
             : input.backgroundAccessBlocked ? 'attention' : 'configured',

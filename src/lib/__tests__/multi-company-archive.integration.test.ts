@@ -22,6 +22,7 @@ let list: typeof import('@/actions/declarations').getDeclarationsPaginated;
 let statistics: typeof import('@/actions/declarations').getArchiveStatistics;
 let dashboard: typeof import('@/actions/analytics').getDashboardAnalytics;
 let details: typeof import('@/actions/analytics').getDeclarationById;
+let raw: typeof import('@/app/api/declarations/[id]/route').GET;
 let download: typeof import('@/app/api/archive/export-extended/route').GET;
 
 function detailXml(mrn: string, value: number, goods: number) {
@@ -51,6 +52,7 @@ describe.runIf(enabled)('combined archive and reports on isolated PostgreSQL', (
         ({ db } = await import('@/lib/db'));
         ({ getDeclarationsPaginated: list, getArchiveStatistics: statistics } = await import('@/actions/declarations'));
         ({ getDashboardAnalytics: dashboard, getDeclarationById: details } = await import('@/actions/analytics'));
+        ({ GET: raw } = await import('@/app/api/declarations/[id]/route'));
         ({ GET: download } = await import('@/app/api/archive/export-extended/route'));
         await db.company.createMany({ data: [own, client, foreign].map((id, n) => ({
             id, edrpou: '8765432' + n, name: id, syncSettings: { showEeDeclarations: true },
@@ -144,9 +146,18 @@ describe.runIf(enabled)('combined archive and reports on isolated PostgreSQL', (
     });
 
     it('keeps the broker copy, but none of the client data after access is revoked', async () => {
+        const read = (id: string) => raw(new Request('http://localhost/api/declarations/fixture'), { params: Promise.resolve({ id }) });
+        const allowed = await read('client-b');
+        expect(allowed.status).toBe(200);
+        expect(allowed.headers.get('Cache-Control')).toBe('private, no-store');
+        expect(await read('foreign-b')).toHaveProperty('status', 404);
         await db.userCompany.update({ where: { userId_companyId: { userId: user, companyId: client } }, data: { isActive: false } });
         expect((await page()).declarations.map(row => row.id).sort()).toEqual(['own-a', 'own-b']);
         expect(await details('client-b')).toBeNull();
+        const revoked = await read('client-b');
+        expect(revoked.status).toBe(404);
+        expect(await revoked.json()).toEqual({ error: 'Not found' });
+        expect(await read('own-a')).toHaveProperty('status', 200);
         expect(await statistics(dates, 'list61', scope)).toMatchObject({ total: 2, totalCustomsValue: 1000 });
         expect(await workbook()).toEqual([A]);
     });

@@ -9,7 +9,6 @@ vi.mock('server-only', () => ({}));
 vi.mock('@/lib/db', () => ({ db: { company: { findMany } } }));
 beforeEach(() => findMany.mockReset());
 
-const latestManual = new Date('2026-12-10T04:37:00Z');
 const latestBackground = new Date('2026-12-10T04:40:00Z');
 const fixture = (id: string, extras: Record<string, unknown> = {}) => ({
     id,
@@ -17,7 +16,6 @@ const fixture = (id: string, extras: Record<string, unknown> = {}) => ({
     customsToken: 'fixture-ciphertext',
     backgroundSync: null,
     backgroundSyncActivities: [{ checkedAt: latestBackground }],
-    syncHistory: [{ createdAt: latestManual }],
     ...extras,
 });
 
@@ -39,7 +37,7 @@ it('requires active membership, uses confirmed list history and never returns cr
     findMany.mockResolvedValue([
         fixture('active', { backgroundSync: { blockedReason: 'CUSTOMS_ACCESS', credentialVersion } }),
         fixture('replaced', { backgroundSync: { blockedReason: 'CUSTOMS_ACCESS', credentialVersion: 'old' }, backgroundSyncActivities: [] }),
-        fixture('blank', { customsToken: null, backgroundSyncActivities: [], syncHistory: [] }),
+        fixture('blank', { customsToken: null, backgroundSyncActivities: [] }),
     ]);
     const rows = await readCompanyCustomsStatuses('fixture-user', ['active', 'replaced', 'blank']);
     expect(findMany).toHaveBeenCalledOnce();
@@ -51,12 +49,12 @@ it('requires active membership, uses confirmed list history and never returns cr
         },
         select: {
             backgroundSyncActivities: { take: 1, select: { checkedAt: true } },
-            syncHistory: { where: { type: '60.1', status: 'success', errorsCount: 0 }, take: 1, select: { createdAt: true } },
         },
     });
+    expect(findMany.mock.calls[0][0].select).not.toHaveProperty('syncHistory');
     expect(Object.fromEntries(rows)).toEqual({
         active: { state: 'attention', lastSuccessfulAt: latestBackground.toISOString() },
-        replaced: { state: 'configured', lastSuccessfulAt: latestManual.toISOString() },
+        replaced: { state: 'configured', lastSuccessfulAt: null },
         blank: { state: 'not-configured', lastSuccessfulAt: null },
     });
 });

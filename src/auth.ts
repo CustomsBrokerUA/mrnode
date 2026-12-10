@@ -24,17 +24,24 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             const currentGoogle = googleAuthConfig();
             if (!intent || !currentGoogle) return false;
             const activeUserId = (await auth())?.user?.id;
-            const result = await applyGoogleIdentity(intent, profile, account.providerAccountId, activeUserId, currentGoogle.pilotEmail, currentGoogle.adminPilotUserId);
+            const result = await applyGoogleIdentity(intent, profile, account.providerAccountId, activeUserId, currentGoogle.pilotEmail, currentGoogle.adminPilotUserId, currentGoogle);
             return result.ok || googleErrorPath(intent.mode, result.code, intent.invite);
         },
         async jwt({ token, user, account }) {
             if (account?.provider === "google") {
                 const currentGoogle = googleAuthConfig();
                 if (!currentGoogle || !user?.id) return null;
-                if (currentGoogle.adminPilotUserId) {
-                    if (user.id !== currentGoogle.adminPilotUserId) return null;
-                    token.googleAdminPilotUntil = currentGoogle.adminPilotUntil;
+                if (user.id === currentGoogle.adminPilotUserId) {
+                    if (currentGoogle.adminOwnerLogin) token.googleAdminOwnerLogin = true;
+                    else token.googleAdminPilotUntil = currentGoogle.adminPilotUntil;
                 }
+            }
+            if (token.googleAdminOwnerLogin === true) {
+                const currentGoogle = googleAuthConfig();
+                const ownerId = user?.id ?? token.sub;
+                if (!ownerId || !currentGoogle?.adminOwnerLogin || currentGoogle.adminPilotUserId !== ownerId) return null;
+                const currentLink = await db.googleIdentity.findUnique({ where: { userId: ownerId }, select: { userId: true } });
+                if (!currentLink) return null;
             }
             if (token.googleAdminPilotUntil !== undefined) {
                 const currentGoogle = googleAuthConfig();

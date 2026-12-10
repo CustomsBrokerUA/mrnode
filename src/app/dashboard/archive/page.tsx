@@ -1,14 +1,14 @@
 import { Suspense } from "react";
 import { getDeclarations, getDeclarationsPaginated } from "@/actions/declarations";
 import { auth } from "@/auth";
-import { getArchiveFormPilotContext } from "@/lib/archive-form-pilot-access";
+import { getArchiveFormContext } from "@/lib/archive-form-pilot-access";
 import ArchivePageClient from "./page-client";
 import ArchiveLoading from "./loading";
 
 export const dynamic = 'force-dynamic';
 
 async function ArchiveContent() {
-    const [pilot, session] = await Promise.all([getArchiveFormPilotContext(), auth()]);
+    const [pilot, session] = await Promise.all([getArchiveFormContext(), auth()]);
     if (pilot) {
         const firstPage = await getDeclarationsPaginated(1, 20, {}, null, 'desc', 'list61', [pilot.companyId]);
         const userId = session?.user?.id || '';

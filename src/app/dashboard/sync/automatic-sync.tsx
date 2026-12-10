@@ -194,7 +194,7 @@ export function AutomaticSyncDashboard({ snapshot, stale }: { snapshot: Snapshot
                     <p role="status">{stale ? 'Не вдалося перевірити поточний стан. Показуємо останні доступні дані.'
                         : statusCopy[snapshot.status]}</p>
                     {snapshot.status === 'blocked' && !stale && (
-                        <Link href="/dashboard/settings" className="underline underline-offset-4">Відкрити налаштування</Link>
+                        <Link href="/dashboard/settings?section=company" className="underline underline-offset-4">Відкрити налаштування</Link>
                     )}
                     <dl className="grid gap-4 sm:grid-cols-3">
                         <div>
