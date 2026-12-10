@@ -15,7 +15,7 @@ export type MultiCompanyArchiveFilters = Partial<Record<
     string
 >>;
 
-type Period = { from?: Date; to?: Date; registeredOnly?: boolean };
+type Period = { from?: Date; to?: Date; registeredOnly?: boolean; utcEncoded?: boolean };
 const groupFields = {
     topConsignors: [Prisma.sql`"senderName"`, 'name'],
     topConsignees: [Prisma.sql`"recipientName"`, 'name'],
@@ -37,10 +37,15 @@ const archiveParties = {
 // LIKE treats underscores and percent signs as wildcards. They are literals in a user search.
 const pattern = (value: string) => '%' + value.replace(/[\\%_]/g, '\\$&') + '%';
 
-function periodFilter(column: Prisma.Sql, { from, to }: Period) {
+function periodFilter(column: Prisma.Sql, { from, to, utcEncoded }: Period) {
+    // Report bounds are UTC-encoded wall times in PostgreSQL's timestamp
+    // without time zone columns. Do not let the DB session's timezone shift them.
+    const bound = (date: Date) => utcEncoded
+        ? Prisma.sql`${date.toISOString()}::timestamptz AT TIME ZONE 'UTC'`
+        : Prisma.sql`${date}`;
     return Prisma.sql`(${Prisma.join([
-        ...(from ? [Prisma.sql`${column} >= ${from}`] : []),
-        ...(to ? [Prisma.sql`${column} <= ${to}`] : []),
+        ...(from ? [Prisma.sql`${column} >= (${bound(from)})`] : []),
+        ...(to ? [Prisma.sql`${column} <= (${bound(to)})`] : []),
     ], ' AND ')})`;
 }
 
@@ -217,7 +222,7 @@ interface DashboardRecord {
 
 export async function readMultiCompanyDashboardRows(scope: MultiCompanyArchiveScope, period: Period) {
     return db.$queryRaw<DashboardRecord[]>(Prisma.sql`
-        ${selection(scope, {}, period)}
+        ${selection(scope, {}, { ...period, utcEncoded: true })}
         SELECT "id", "date", "registeredDate", "customsValue", "invoiceValueUah", "totalItems",
             "headerSender", "headerRecipient", "senderName", "recipientName", "customsOffice", "declarationType"
         FROM selected ORDER BY "date" DESC, "id" ASC
@@ -226,7 +231,7 @@ export async function readMultiCompanyDashboardRows(scope: MultiCompanyArchiveSc
 
 export async function readMultiCompanyPeriodTotals(scope: MultiCompanyArchiveScope, period: Period) {
     const [result] = await db.$queryRaw<MultiCompanyTotals[]>(Prisma.sql`
-        ${selection(scope, {}, period)}
+        ${selection(scope, {}, { ...period, utcEncoded: true })}
         SELECT ${aggregate} FROM selected
     `);
     return result;
