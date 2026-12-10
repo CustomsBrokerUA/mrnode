@@ -44,6 +44,34 @@ describe("Google authentication pilot policy", () => {
         expect(eligibleGoogleUser({ ...owner, id: "not-the-owner" }, scope)).toBe(false);
         expect(eligibleGoogleUser(owner, { pilotEmail: GOOGLE_ADMIN_EMAIL })).toBe(false);
     });
+    it("requires an explicit, matching effective Auth.js URL on the custom production origin", () => {
+        const now = Date.parse("2026-12-10T15:00:00Z");
+        const origin = "https://mrnode.brokerua.com";
+        const legacy = "https://mrnode.onrender.com";
+        const env = { ...config, MRNODE_GOOGLE_PILOT_EMAIL: GOOGLE_ADMIN_EMAIL,
+            MRNODE_GOOGLE_BROKERUA_PILOT: "1", MRNODE_GOOGLE_BROKERUA_ID_PENDING: "new-test.apps.googleusercontent.com",
+            MRNODE_GOOGLE_BROKERUA_SECRET_PENDING: "synthetic-new-secret", MRNODE_GOOGLE_ORIGIN: origin, MRNODE_GOOGLE_ADMIN_PILOT_USER_ID: "b415790f-bd6f-4460-b2ce-e876fdfa658f",
+            MRNODE_GOOGLE_ADMIN_PILOT_UNTIL: "2026-12-11T15:00:00Z" };
+        expect(googleAuthConfig(env, now)).toBeNull();
+        expect(googleAuthConfig({ ...env, AUTH_URL: legacy, NEXTAUTH_URL: origin }, now)).toBeNull();
+        expect(googleAuthConfig({ ...env, AUTH_URL: origin, NEXTAUTH_URL: legacy }, now)?.origin).toBe(origin);
+        expect(googleAuthConfig({ ...env, NEXTAUTH_URL: origin + "/" }, now)?.origin).toBe(origin);
+        for (const value of [`${origin}/login`, `${origin}?oauth=1`, `${origin}.example.test`, origin.replace("https", "http")]) {
+            expect(googleAuthConfig({ ...env, AUTH_URL: value }, now)).toBeNull();
+        }
+        const selected = { ...env, AUTH_URL: origin };
+        expect(googleAuthConfig({ ...selected, AUTH_GOOGLE_ID: undefined, AUTH_GOOGLE_SECRET: undefined }, now))
+            .toMatchObject({ clientId: env.MRNODE_GOOGLE_BROKERUA_ID_PENDING, clientSecret: env.MRNODE_GOOGLE_BROKERUA_SECRET_PENDING });
+        for (const override of [
+            { MRNODE_GOOGLE_BROKERUA_PILOT: undefined }, { MRNODE_GOOGLE_BROKERUA_PILOT: "0" },
+            { MRNODE_GOOGLE_BROKERUA_ID_PENDING: undefined }, { MRNODE_GOOGLE_BROKERUA_SECRET_PENDING: undefined },
+            { MRNODE_GOOGLE_BROKERUA_SECRET_PENDING: " " },
+        ]) expect(googleAuthConfig({ ...selected, ...override }, now)).toBeNull();
+        expect(googleAuthConfig({ ...selected, AUTH_URL: legacy, MRNODE_GOOGLE_ORIGIN: legacy }, now))
+            .toMatchObject({ origin: legacy, clientId: config.AUTH_GOOGLE_ID, clientSecret: config.AUTH_GOOGLE_SECRET });
+        expect(googleAuthConfig({ ...selected, NODE_ENV: "test" }, now))
+            .toMatchObject({ clientId: config.AUTH_GOOGLE_ID, clientSecret: config.AUTH_GOOGLE_SECRET });
+    });
     it("explains next steps with internal routes and safe messages", () => {
         expect(googleErrorPath("link", "failed")).toBe("/dashboard/settings?google=failed#google-account");
         expect(googleErrorPath("register", "existing")).toBe("/register?google=existing");
