@@ -4,6 +4,7 @@ import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { revalidatePath } from "next/cache";
 import { randomBytes } from "crypto";
+import type { CompanyCustomsStatus } from "@/lib/company-customs-status";
 import { COMPANY_IDENTIFIER_ERROR, normalizeCompanyIdentifier } from "@/lib/company-identifier";
 import { readInviteToken } from "@/lib/invitation-token";
 import { invitationAuthMode, matchesInvitationPilot, usesInvitationEmailVerification } from "@/lib/invitation-pilot";
@@ -14,7 +15,7 @@ import { EMAIL_CODE_MAX_ATTEMPTS, EMAIL_CODE_MAX_SENDS, hasEmailCodeSecret } fro
 /**
  * Отримати всі компанії користувача
  */
-export async function getUserCompanies(includeDeleted: boolean = false) {
+export async function getUserCompanies(includeDeleted = false, includeCustomsStatus = false) {
   try {
     const session = await auth();
     if (!session?.user?.id) {
@@ -53,6 +54,21 @@ export async function getUserCompanies(includeDeleted: boolean = false) {
       uc => includeDeleted ? true : !uc.company.deletedAt
     );
 
+    let customsStatuses = new Map<string, CompanyCustomsStatus>();
+    let statusUnavailable = false;
+    if (includeCustomsStatus) {
+      try {
+        const { readCompanyCustomsStatuses } = await import("@/lib/read-company-customs-status");
+        customsStatuses = await readCompanyCustomsStatuses(
+          session.user.id,
+          filteredCompanies.filter(({ company }) => !company.deletedAt).map(({ company }) => company.id),
+        );
+      } catch {
+        // A failed optional read must not prevent users from seeing their companies.
+        statusUnavailable = true;
+      }
+    }
+
     return {
       success: true,
       companies: filteredCompanies.map(uc => ({
@@ -66,6 +82,10 @@ export async function getUserCompanies(includeDeleted: boolean = false) {
         syncHistoryCount: uc.company._count.syncHistory,
         isActiveCompany: uc.company.id === session.user.activeCompanyId,
         createdAt: uc.createdAt,
+        ...(includeCustomsStatus && !uc.company.deletedAt ? {
+          customsStatus: customsStatuses.get(uc.company.id)
+            ?? (statusUnavailable ? { state: 'unavailable' as const, lastSuccessfulAt: null } : undefined),
+        } : {}),
       }))
     };
   } catch (error: any) {

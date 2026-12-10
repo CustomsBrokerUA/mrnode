@@ -1192,7 +1192,7 @@ export default function SettingsPageClient({
 
             {/* Customs Token Settings */}
             {companyInfo && canEditToken && (
-                <Card>
+                <Card id="customs-token" className="scroll-mt-20">
                     <CardHeader>
                         <CardTitle className="flex items-center gap-2">
                             <Key className="w-5 h-5" />

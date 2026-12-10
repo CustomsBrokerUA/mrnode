@@ -58,7 +58,7 @@ describe('FOP-only mobile companies', () => {
     const sheet = screen.getByRole('dialog', { name: 'Дані компанії' });
     expect(within(sheet).getByText('28')).toBeVisible();
     expect(within(sheet).getByText('6')).toBeVisible();
-    expect(within(sheet).getByRole('link', { name: /Налаштування активної/ })).toHaveAttribute('href', '/dashboard/settings#companyName');
+    expect(within(sheet).getByRole('link', { name: /Налаштування активної/ })).toHaveAttribute('href', '/dashboard/settings?section=company');
     fireEvent.click(within(sheet).getByRole('button', { name: 'Закрити панель' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
@@ -128,4 +128,63 @@ describe('FOP-only mobile companies', () => {
     expect(await screen.findByRole('heading', { name })).toHaveClass('truncate');
     expect(screen.queryByRole('button', { name: /^Інші дії:/ })).not.toBeInTheDocument();
   });
+});
+
+it.each([
+  ['the original FOP mobile pilot', { pilotCompanyId: 'fop' }],
+  ['the released mobile layout without a pilot', { mobileCabinetRollout: true }],
+])('shows the owner status and settings link in %s', async (_label, props) => {
+  const rows = items.map(company => company.id !== 'fop' ? company : {
+    ...company,
+    customsStatus: { state: 'attention', lastSuccessfulAt: '2026-12-10T04:37:00.000Z' },
+  });
+  companyMocks.fetch.mockResolvedValue({ success: true, companies: rows.filter(company => !company.deletedAt) });
+  render(<CompaniesPageClient {...props} />);
+  expect(await screen.findByText(/митниця не підтвердила доступ/)).toBeVisible();
+  expect(screen.getByText(/06:37 за Києвом/)).toHaveAttribute('datetime', '2026-12-10T04:37:00.000Z');
+  fireEvent.click(screen.getByRole('button', { name: 'Відкрити компанію' }));
+  const sheet = screen.getByRole('dialog', { name: 'Дані компанії' });
+  expect(within(sheet).getByRole('link', { name: 'Перевірити налаштування токена' }))
+    .toHaveAttribute('href', '/dashboard/settings?section=company#customs-token');
+  expect(companyMocks.fetch).toHaveBeenCalledWith(false, true);
+});
+
+it.each([
+  { label: 'desktop', onPhone: false, rollout: true },
+  { label: 'legacy phone fallback', onPhone: true, rollout: false },
+  { label: 'released mobile layout', onPhone: true, rollout: true },
+])('shows viewers how to get help, without token editing on $label', async ({ onPhone, rollout }) => {
+  phone = onPhone;
+  const rows = [{
+    ...items[1], isActiveCompany: true, customsStatus: { state: 'not-configured', lastSuccessfulAt: null },
+  }];
+  companyMocks.fetch.mockResolvedValue({ success: true, companies: rows });
+  render(<CompaniesPageClient mobileCabinetRollout={rollout} />);
+  expect(await screen.findByText('Токен не додано')).toBeVisible();
+  const freshMobile = onPhone && rollout;
+  if (freshMobile) {
+    fireEvent.click(screen.getByRole('button', { name: 'Відкрити компанію' }));
+  } else {
+    expect(screen.queryByRole('button', { name: 'Відкрити компанію' })).not.toBeInTheDocument();
+  }
+  const scope = freshMobile ? within(screen.getByRole('dialog', { name: 'Дані компанії' })) : screen;
+  expect(scope.getByText('Зверніться до власника компанії.')).toBeVisible();
+  expect(scope.queryByRole('link', { name: 'Додати токен' })).not.toBeInTheDocument();
+});
+
+it.each([
+  { label: 'desktop', onPhone: false, rollout: true },
+  { label: 'legacy phone fallback', onPhone: true, rollout: false },
+])('shows an active owner their token settings and last successful check on $label', async ({ onPhone, rollout }) => {
+  phone = onPhone;
+  const rows = [{
+    ...items[0], customsStatus: { state: 'attention', lastSuccessfulAt: '2026-12-10T04:37:00.000Z' },
+  }];
+  companyMocks.fetch.mockResolvedValue({ success: true, companies: rows });
+  render(<CompaniesPageClient mobileCabinetRollout={rollout} />);
+  expect(await screen.findByText(/митниця не підтвердила доступ/)).toBeVisible();
+  expect(screen.getByText(/06:37 за Києвом/)).toHaveAttribute('datetime', '2026-12-10T04:37:00.000Z');
+  expect(screen.getByRole('link', { name: 'Перевірити налаштування токена' }))
+    .toHaveAttribute('href', '/dashboard/settings?section=company#customs-token');
+  expect(companyMocks.fetch).toHaveBeenCalledWith(false, true);
 });

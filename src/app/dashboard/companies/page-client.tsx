@@ -8,6 +8,8 @@ import Link from 'next/link';
 import { Button } from '@/components/ui';
 import CompanyMembersModal from '@/components/company-members-modal';
 import CompanyAuditLogModal from '@/components/company-audit-log-modal';
+import type { CompanyCustomsStatus } from '@/lib/company-customs-status';
+import { CompanyCustomsConnection } from './company-customs-status';
 import { AddMobileCompany, MobileCompaniesList } from './mobile-companies';
 import { MOBILE_CABINET_MEDIA_QUERY } from '../mobile/workspace-breakpoint';
 
@@ -20,6 +22,7 @@ interface Company {
   deletedAt?: Date | null;
   declarationsCount: number;
   syncHistoryCount: number;
+  customsStatus?: CompanyCustomsStatus;
   createdAt: Date;
 }
 
@@ -71,7 +74,7 @@ export default function CompaniesPageClient({ pilotCompanyId, mobileCabinetRollo
   const loadCompanies = async () => {
     try {
       setIsLoading(true);
-      const result = await getUserCompanies(showDeleted);
+      const result = await getUserCompanies(showDeleted, true);
       if (result.success && result.companies) {
         const validCompanies = result.companies.map((c: any) => ({
           ...c,
@@ -434,6 +437,10 @@ export default function CompaniesPageClient({ pilotCompanyId, mobileCabinetRollo
                       <span className="font-medium text-slate-900 dark:text-white">{company.syncHistoryCount}</span>
                     </div>
                   </div>
+
+                  {!company.deletedAt && company.customsStatus && <div className="mb-4">
+                    <CompanyCustomsConnection status={company.customsStatus} active={company.isActiveCompany} role={company.role} />
+                  </div>}
 
                   {/* Actions */}
                   <div className="flex items-center gap-2 pt-4 border-t border-slate-200 dark:border-slate-800">
