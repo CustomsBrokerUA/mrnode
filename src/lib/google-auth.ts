@@ -102,7 +102,7 @@ export async function applyGoogleIdentity(intent: GoogleIntent, profileData: unk
             if (!eligibleGoogleUser(user, scope)) return deny();
             if (isGoogleAdminAccount(user) && (!approvedAdminProfile || intent.mode !== "login")) return deny();
             if (publicLaunch?.recoveryStaging && intent.mode === "login" && profile.authoritative &&
-                profile.email === pilotEmail && user.email.toLowerCase() === pilotEmail && !user.passwordHash &&
+                profile.email === pilotEmail && user.email.toLowerCase() === pilotEmail &&
                 !isGoogleAdminAccount(user) && !intent.invite) {
                 await db.googleIdentity.updateMany({ where: { subject: profile.sub, userId: user.id, user: { passwordHash: null } },
                     data: { canRecoverByEmail: true } });
