@@ -3,13 +3,24 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import PilotOverview from '../overview/pilot-overview';
 
 const actions = vi.hoisted(() => ({
+    getPilotOverview: vi.fn(),
     getPilotOverviewDeclarations: vi.fn(),
     getPilotOverviewPayments: vi.fn(),
 }));
 vi.mock('@/actions/pilot-overview', () => actions);
+vi.mock('@/components/company-filter', () => ({
+    default: ({ onFilterChange }: { onFilterChange: (ids: string[]) => void }) => <>
+        <button onClick={() => onFilterChange(['fixture-company'])}>Активна</button>
+        <button onClick={() => onFilterChange(['other-company'])}>Інша</button>
+        <button onClick={() => onFilterChange(['fixture-company','other-company'])}>Всі</button>
+    </>,
+}));
 
 const fixture = {
     companyId: 'fixture-company',
+    companyIds: ['fixture-company'],
+    companies: [{id:'fixture-company',name:'Поточна компанія'}],
+    canSelectCompanies: false,
     today: '2026-02-28',
     firstDay: '2026-01-31',
     verified: ['2026-01-31'],
@@ -48,7 +59,7 @@ describe('dashboard overview controls', () => {
             expect(actions.getPilotOverviewDeclarations).toHaveBeenCalledOnce();
             expect(actions.getPilotOverviewDeclarations).toHaveBeenCalledWith(
                 expect.objectContaining({ from: '2026-01-31', to: '2026-01-31' }),
-                0, 'fixture-company',
+                0, 'fixture-company', ['fixture-company'],
             );
             expect(screen.getByRole('link', { name: 'Деталі' }).getAttribute('href')).toBe('/dashboard/archive/boundary');
         } finally {
@@ -57,11 +68,38 @@ describe('dashboard overview controls', () => {
         }
     });
 
+    it('loads the non-active or combined scope without changing the active-company identifier', async () => {
+        const other = {id:'other-company',name:'Інша компанія'};
+        actions.getPilotOverview
+            .mockResolvedValueOnce({...fixture, companyIds:[other.id], companies:[other]})
+            .mockResolvedValueOnce({...fixture, companyIds:[fixture.companyId,other.id], companies:[...fixture.companies,other]});
+        render(<PilotOverview snapshot={{...fixture,canSelectCompanies:true}} />);
+        fireEvent.click(screen.getByRole('button',{name:'Інша'}));
+        expect(screen.queryByText(/Компанії в огляді: Поточна компанія/)).not.toBeInTheDocument();
+        await screen.findByText('Компанії в огляді: Інша компанія.');
+        expect(actions.getPilotOverview).toHaveBeenLastCalledWith([other.id],fixture.companyId);
+        fireEvent.click(screen.getByRole('button',{name:'Всі'}));
+        await screen.findByText('Компанії в огляді: Поточна компанія, Інша компанія.');
+        fireEvent.click(screen.getByRole('button',{name:'Порахувати платежі'}));
+        await waitFor(() => expect(actions.getPilotOverviewPayments).toHaveBeenLastCalledWith(
+            {from:'2026-01-31',to:'2026-02-28'},fixture.companyId,[fixture.companyId,other.id],
+        ));
+    });
+
+    it('does not show stale or active data when the requested companies are unavailable', async () => {
+        actions.getPilotOverview.mockResolvedValue(null);
+        render(<PilotOverview snapshot={{...fixture,canSelectCompanies:true}} />);
+        fireEvent.click(screen.getByRole('button',{name:'Інша'}));
+        expect(await screen.findByRole('alert')).toHaveTextContent('Не вдалося відкрити огляд');
+        expect(screen.queryByRole('region',{name:'Графік оформлень'})).not.toBeInTheDocument();
+        expect(screen.queryByText(/Компанії в огляді/)).not.toBeInTheDocument();
+    });
+
     it('loads financial reconciliation for the same company and selected period', async () => {
         render(<PilotOverview snapshot={fixture} />);
         fireEvent.click(screen.getByRole('button', { name: 'Порахувати платежі' }));
         await waitFor(() => expect(actions.getPilotOverviewPayments).toHaveBeenCalledWith(
-            { from: '2026-01-31', to: '2026-02-28' }, 'fixture-company',
+            { from: '2026-01-31', to: '2026-02-28' }, 'fixture-company', ['fixture-company'],
         ));
         expect(screen.getByRole('heading', { name: /митні платежі/i })).toBeInTheDocument();
     });

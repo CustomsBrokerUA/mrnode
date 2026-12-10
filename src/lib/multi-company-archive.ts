@@ -44,7 +44,7 @@ function periodFilter(column: Prisma.Sql, { from, to }: Period) {
     ], ' AND ')})`;
 }
 
-function selection(scope: MultiCompanyArchiveScope, filters: MultiCompanyArchiveFilters, period: Period) {
+function selection(scope: MultiCompanyArchiveScope, filters: MultiCompanyArchiveFilters, period: Period, overviewGuard?: Prisma.Sql) {
     const conditions = [
         Prisma.sql`d."companyId" = ANY(${scope.companyIds}::text[])`,
         Prisma.sql`c."deletedAt" IS NULL`,
@@ -54,7 +54,10 @@ function selection(scope: MultiCompanyArchiveScope, filters: MultiCompanyArchive
             WHERE uc."companyId" = d."companyId" AND uc."isActive" AND u."email" = ${scope.email}
         )`,
     ];
-    if (!scope.showEeDeclarations) conditions.push(Prisma.sql`(ds."declarationType" IS NULL OR ds."declarationType" NOT LIKE ${'%ЕЕ'})`);
+    if (overviewGuard) conditions.push(overviewGuard, Prisma.sql`d."status" = 'CLEARED'`);
+    if (!scope.showEeDeclarations && overviewGuard) {
+        conditions.push(Prisma.sql`right(trim(coalesce(ds."declarationType", '')), 2) <> 'ЕЕ'`);
+    } else if (!scope.showEeDeclarations) conditions.push(Prisma.sql`(ds."declarationType" IS NULL OR ds."declarationType" NOT LIKE ${'%ЕЕ'})`);
     if (period.from || period.to) {
         const registered = periodFilter(Prisma.sql`ds."registeredDate"`, period);
         conditions.push(period.registeredOnly ? registered
@@ -83,7 +86,7 @@ function selection(scope: MultiCompanyArchiveScope, filters: MultiCompanyArchive
     }
     return Prisma.sql`
         WITH candidates AS MATERIALIZED (
-            SELECT d."id", d."companyId", d."date", d."updatedAt", d."status", d."mrn",
+            SELECT d."id", d."companyId", d."date", d."updatedAt", d."status", d."mrn", d."customsId",
                 CASE WHEN upper(btrim(d."mrn")) NOT IN ('', '-', '---', 'N/A')
                      THEN upper(btrim(d."mrn")) END AS mrn_key,
                 d."senderName" AS "headerSender", d."recipientName" AS "headerRecipient",
@@ -115,6 +118,11 @@ function selection(scope: MultiCompanyArchiveScope, filters: MultiCompanyArchive
             SELECT * FROM candidates a WHERE NOT EXISTS (SELECT 1 FROM repeated r WHERE r.mrn_key = a.mrn_key)
             UNION ALL SELECT * FROM winners
         )`;
+}
+
+/** Resolve canonical winners across the complete cleared history, before applying overview dates. */
+export function overviewCanonicalSelection(scope: MultiCompanyArchiveScope, guard: Prisma.Sql) {
+    return selection(scope, {}, {}, guard);
 }
 
 function archivePeriod(filters: MultiCompanyArchiveFilters, fixedCalendar: boolean): Period {
