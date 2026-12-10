@@ -1,7 +1,7 @@
 import 'server-only';
 import { auth } from '@/auth';
 import { db } from '@/lib/db';
-import { getArchiveFormCompanyWhere, getArchiveFormPilotCompanyWhere } from '@/lib/archive-form-pilot';
+import { getArchiveFormCompanyWhere, getArchiveFormPilotCompanyWhere, isArchiveFormRolloutEnabled } from '@/lib/archive-form-pilot';
 
 export function getArchiveFormPilotContext() {
     return getScopedArchiveCompany(getArchiveFormPilotCompanyWhere());
@@ -25,4 +25,23 @@ async function getScopedArchiveCompany(scope: ReturnType<typeof getArchiveFormCo
     };
     const company = await db.company.findFirst({ where: companyWhere, select: { id: true } });
     return company ? { companyId: company.id, companyWhere } : null;
+}
+
+// A globally released form is tied to the declaration's company, not to the
+// dashboard selector. Do not extend the historical company-bound pilot.
+export async function getArchiveDeclarationFormAccess(companyId: string): Promise<'enabled' | 'legacy' | 'denied'> {
+    if (!isArchiveFormRolloutEnabled()) {
+        return (await getArchiveFormPilotContext())?.companyId === companyId ? 'enabled' : 'legacy';
+    }
+    const email = (await auth())?.user?.email;
+    if (!email || !companyId) return 'denied';
+    const company = await db.company.findFirst({
+        where: {
+            id: companyId, deletedAt: null,
+            userCompanies: { some: { isActive: true, user: { email } } },
+        },
+        select: { isActive: true },
+    });
+    if (!company) return 'denied';
+    return company.isActive ? 'enabled' : 'legacy';
 }
