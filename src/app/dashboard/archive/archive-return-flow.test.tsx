@@ -278,3 +278,43 @@ it.each(['selected', 'all'] as const)('renders the released archive for %s witho
     await waitFor(() => expect(within(modern).queryByRole('link', { name: 'Деталі' })).not.toBeInTheDocument());
     expect(mocks.page.mock.calls.every(call => JSON.stringify(call[6]) === JSON.stringify(companyIds))).toBe(true);
 }, 15000);
+it('previews and confirms the frozen combined-company selection with the server token', async () => {
+    history.replaceState({}, '', archivePath);
+    vi.stubGlobal('matchMedia', vi.fn((media: string) => ({
+        matches: true, media, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    })));
+    HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    HTMLDialogElement.prototype.close = function () { this.open = false; };
+    const ids = [record.companyId, 'fixture-client'];
+    localStorage.setItem('companyFilter', JSON.stringify({ mode: 'all', selectedCompanyIds: ids }));
+    mocks.companies.mockResolvedValue({ success: true, companies: [
+        { id: ids[0], edrpou: '00000000', name: 'Демо' }, { id: ids[1], edrpou: '00000001', name: 'Клієнт' },
+    ] });
+    mocks.page.mockResolvedValue({ declarations: [record], total: 1, totalPages: 1 });
+    mocks.excelPreference.mockResolvedValue({ ok: true, storage: 'account', preset: { columns: ['mrn'], order: ['mrn'] } });
+    const token = 'a'.repeat(64);
+    const requested: URLSearchParams[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (request: string) => {
+        const query = new URL(request, 'http://localhost').searchParams;
+        requested.push(query);
+        return query.has('preview')
+            ? Response.json({ found: 2, ready: 1, skipped: 1, selection: token })
+            : new Response('fixture', { headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' } });
+    }));
+    vi.stubGlobal('URL', class extends URL {
+        static createObjectURL = vi.fn(() => 'blob:fixture-download');
+        static revokeObjectURL = vi.fn();
+    });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    render(<main><Archive declarations={[record]} total={1} totalPages={1} activeCompanyId={ids[0]}
+        archiveFormPilot archiveFormRollout archiveReturnUserId="fixture-owner" /></main>);
+    await waitFor(() => expect(mocks.page.mock.lastCall?.[6]).toEqual(ids));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Експорт в Excel' })[0]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Завантажити XLSX' }));
+    await waitFor(() => expect(requested).toHaveLength(2));
+    expect(requested[0].get('companyIds')).toBe(ids.join(','));
+    expect(requested[1].get('companyIds')).toBe(ids.join(','));
+    expect(requested[1].get('columns')).toBe('mrn');
+    expect(requested[1].get('expectedCounts')).toBe('2,1');
+    expect(requested[1].get('expectedSelection')).toBe(token);
+});

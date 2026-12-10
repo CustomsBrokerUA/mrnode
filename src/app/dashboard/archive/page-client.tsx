@@ -144,10 +144,10 @@ export default function ArchivePageClient({
     const archiveSelectionKey = archiveCompanySelectionKey(activeCompanyId, sanitizedSelectedCompanyIds);
     const singleActiveScope = archiveSelectionKey === defaultSelectionKey;
     const modernArchive = archiveFormPilot && activeTab === 'list61';
-    // The published archive follows the selection; the original pilot and
-    // the export preview keep their existing active-company-only eligibility.
+    // The published archive and preview follow the selection; the original
+    // pilot remains active-company-only.
     const pilotLayout = modernArchive && (archiveFormRollout || singleActiveScope);
-    const excelPreviewEnabled = modernArchive && singleActiveScope;
+    const excelPreviewEnabled = modernArchive && (archiveFormRollout || singleActiveScope);
     const mobileFilterPilot = modernArchive && isMobile;
     const archiveReturnEnabled = pilotLayout || mobileFilterPilot;
     const [loadedSelectionKey, setLoadedSelectionKey] = useState<string | null>(defaultSelectionKey);
@@ -811,7 +811,9 @@ export default function ArchivePageClient({
             alert('Розширений експорт доступний лише на вкладці "Деталі декларацій"');
             return;
         }
-        if (loadingExcelPreference.current || extendedExportAbortRef.current) return;
+        if (loadingExcelPreference.current || extendedExportAbortRef.current ||
+            (archiveFormRollout && !companySelectionReady)) return;
+        const scopeAtStart = archiveSelectionKey;
         const params = buildExtendedExportQuery(e?.shiftKey === true);
         loadingExcelPreference.current = true;
         setIsLoadingExcelPreference(true);
@@ -819,6 +821,7 @@ export default function ArchivePageClient({
             // Fetch on every new export so a save from another device is picked up.
             // The subsequent preview and download use the same captured query.
             const result = await getExcelPreference();
+            if (archiveFormRollout && scopeAtStart !== companySelectionRef.current) return;
             if (!result.ok) {
                 alert(result.error);
                 return;
@@ -1075,11 +1078,13 @@ export default function ArchivePageClient({
         <div className="space-y-6 max-w-7xl mx-auto" ref={archiveRoot}>
             {excelPreviewQuery !== null && excelPreviewEnabled && (
                 <ExcelExportPreview
+                    key={excelPreviewQuery}
                     query={excelPreviewQuery}
                     onClose={() => setExcelPreviewQuery(null)}
-                    onDownload={({ found, ready }) => {
+                    onDownload={({ found, ready, selection }) => {
                         const params = new URLSearchParams(excelPreviewQuery);
                         params.set('expectedCounts', `${found},${ready}`);
+                        if (selection) params.set('expectedSelection', selection);
                         setExcelPreviewQuery(null);
                         void downloadExtendedExport(params.toString());
                     }}
