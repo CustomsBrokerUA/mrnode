@@ -1,9 +1,10 @@
+import { headers } from "next/headers";
 import LoginForm from "./login-form";
 import { readCompanyAuthInvite, readPilotAuthInvite } from "@/lib/invitation-pilot-auth";
 import { getPasswordRecoveryMailer } from '@/lib/invitation-email';
 import { recoveryConfig } from "@/lib/password-recovery-policy";
 import { GoogleAuthButton } from "@/components/google-auth-button";
-import { canStartPublicGoogleLogin, googleAuthConfig, googleMessage } from "@/lib/google-auth-policy";
+import { canStartPublicGoogleLogin, googleAuthConfig, googleMessage, showGoogleOnPageHost } from "@/lib/google-auth-policy";
 export const metadata = { referrer: "no-referrer" as const };
 
 export default async function LoginPage({ searchParams }: {
@@ -11,7 +12,11 @@ export default async function LoginPage({ searchParams }: {
 }) {
     const { invite, google, googlePilot } = await searchParams;
     const inviteToken = await readCompanyAuthInvite(invite);
-    const config = googleAuthConfig();
+    const foundConfig = googleAuthConfig();
+    const requestHeaders = foundConfig?.publicLogin ? await headers() : null;
+    const config = foundConfig && (!requestHeaders ||
+        showGoogleOnPageHost(foundConfig, requestHeaders.get("host"), requestHeaders.get("x-forwarded-host")))
+        ? foundConfig : null;
     const googleInvite = config && (!config.adminPilotUserId || config.publicLogin) && inviteToken
         ? await readPilotAuthInvite(inviteToken) : undefined;
     const googleEnabled = !!config && (canStartPublicGoogleLogin(config)
