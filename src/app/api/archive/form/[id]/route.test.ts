@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('server-only', () => ({}));
 const m = vi.hoisted(() => ({ context: vi.fn(), row: vi.fn() }));
-vi.mock('@/lib/archive-form-pilot-access', () => ({ getArchiveFormPilotContext: m.context }));
+vi.mock('@/lib/archive-form-pilot-access', () => ({ getArchiveFormContext: m.context }));
 vi.mock('@/lib/db', () => ({ db: { declaration: { findFirst: m.row } } }));
 import { GET } from './route';
 const req = new Request('http://localhost/api/archive/form/row-id');

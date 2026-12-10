@@ -10,8 +10,8 @@ export async function register() {
             startInviteMailProbeWorker();
         }
     }
-    const { getBackgroundSyncPilotCompanyWhere } = await import('./lib/background-sync-config');
-    if (!getBackgroundSyncPilotCompanyWhere()) return;
+    const { getBackgroundSyncCompanyWhere } = await import('./lib/background-sync-config');
+    if (!getBackgroundSyncCompanyWhere()) return;
     const { startBackgroundSyncWorker } = await import('./lib/background-sync-worker');
     startBackgroundSyncWorker();
 }

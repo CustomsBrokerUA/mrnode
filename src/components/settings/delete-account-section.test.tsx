@@ -2,6 +2,7 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { deleteAccount, getAccountDeletionImpact } from '@/actions/user';
+import { logout } from '@/actions/logout';
 import { DeleteAccountSection } from './delete-account-section';
 
 vi.mock('@/actions/user', () => ({ deleteAccount: vi.fn(), getAccountDeletionImpact: vi.fn() }));
@@ -15,7 +16,7 @@ beforeEach(() => {
 
 function open() {
     render(<DeleteAccountSection />);
-    fireEvent.click(screen.getByRole('button', { name: 'Видалити акаунт', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Видалити акаунт' }));
 }
 
 function enterPassword() {
@@ -46,9 +47,20 @@ describe('deletion confirmation in settings', () => {
         expect(vi.mocked(deleteAccount).mock.calls[0][0].get('deleteData')).toBe('true');
         await waitFor(() => expect(screen.getByRole('button', { name: 'Скасувати' })).toBeEnabled());
         fireEvent.click(screen.getByRole('button', { name: 'Скасувати' }));
-        fireEvent.click(screen.getByRole('button', { name: 'Видалити акаунт', exact: true }));
+        fireEvent.click(screen.getByRole('button', { name: 'Видалити акаунт' }));
         expect(await screen.findByRole('checkbox')).not.toBeChecked();
         expect(screen.getByLabelText('Введіть пароль для підтвердження')).toHaveValue('');
+    });
+
+    it('does not sign out or report a successful deletion when the result is unknown', async () => {
+        vi.mocked(getAccountDeletionImpact).mockResolvedValue({ ok: true, soleOwnerCount: 0 });
+        vi.mocked(deleteAccount).mockRejectedValue(new Error('synthetic transport failure'));
+        open();
+        expect(await screen.findByText(/Жодна компанія або декларація не буде видалена/)).toBeVisible();
+        enterPassword();
+        fireEvent.click(screen.getByRole('button', { name: 'Видалити лише акаунт' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent('Не вдалося підтвердити результат видалення.');
+        expect(logout).not.toHaveBeenCalled();
     });
 
     it('requires a preview and retries after failure without treating it as no companies', async () => {

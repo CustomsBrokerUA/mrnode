@@ -62,16 +62,21 @@ export function DeleteAccountSection() {
             formData.append("password", password);
             formData.append("deleteData", deleteData.toString());
 
-            const result = await deleteAccount(formData);
-
-            if (result?.error) {
-                setError(result.error);
-            } else {
-                // Success: close modal and logout
-                setIsOpen(false);
-                await logout();
-                router.push("/");
+            const unknownResult = "Не вдалося підтвердити результат видалення. Оновіть сторінку.";
+            let result: Awaited<ReturnType<typeof deleteAccount>>;
+            try {
+                result = await deleteAccount(formData);
+            } catch {
+                setError(unknownResult);
+                return;
             }
+            if (!result?.success) {
+                setError(result?.error || unknownResult);
+                return;
+            }
+            setIsOpen(false);
+            await logout();
+            router.push("/");
         });
     };
 

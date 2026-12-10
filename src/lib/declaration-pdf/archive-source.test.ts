@@ -68,3 +68,30 @@ describe('Single-company PDF pilot', () => {
     expect(fakes.lookup).toHaveBeenNthCalledWith(3,{where:{...eligible,id:'outside-company'},select:{mrn:true,xmlData:true}});
   });
 });
+
+describe('independent PDF rollout', () => {
+  afterEach(() => { vi.unstubAllEnvs(); vi.resetAllMocks(); });
+  it('requires an active membership even when the company is not the active selection', async () => {
+    vi.stubEnv('MRNODE_PDF_ROLLOUT_ENABLED', '1');
+    vi.stubEnv('MRNODE_PDF_PILOT_ENABLED', '0');
+    fakes.auth.mockResolvedValue({ user: { id: 'reader-id', email: 'reader@example.invalid' } });
+    fakes.lookup.mockResolvedValueOnce({ id: 'declaration-123' }).mockResolvedValueOnce(null);
+    expect(await canDownloadDeclarationPdf('declaration-123')).toBe(true);
+    expect(await getDeclarationPdfSource('declaration-123')).toBeNull();
+    const where = {
+      id: 'declaration-123', status: 'CLEARED',
+      company: { isActive: true, deletedAt: null,
+        userCompanies: { some: { isActive: true, userId: 'reader-id', user: { email: 'reader@example.invalid' } } } },
+    };
+    expect(fakes.lookup).toHaveBeenNthCalledWith(1, { where: { ...where, xmlData: { not: null } }, select: { id: true } });
+    expect(fakes.lookup).toHaveBeenNthCalledWith(2, { where, select: { mrn: true, xmlData: true } });
+  });
+
+  it('never reads a declaration for an anonymous viewer', async () => {
+    vi.stubEnv('MRNODE_PDF_ROLLOUT_ENABLED', '1');
+    fakes.auth.mockResolvedValue(null);
+    expect(await canDownloadDeclarationPdf('declaration-123')).toBe(false);
+    expect(await getDeclarationPdfSource('declaration-123')).toBeNull();
+    expect(fakes.lookup).not.toHaveBeenCalled();
+  });
+});
