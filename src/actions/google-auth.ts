@@ -29,7 +29,8 @@ async function authorizationUrl(data: FormData): Promise<{ url?: string; mode?: 
     if (isMemberFlow(mode)) {
         if (!sessionUser) return { mode, code: "failed" };
         const user = await currentGoogleAccount(sessionUser);
-        if (!user || !eligibleGoogleUser(user, config) || (mode === "password" && isGoogleAdminAccount(user))) return { mode, code: "failed" };
+        if (!user || !eligibleGoogleUser(user, config) ||
+            (isGoogleAdminAccount(user) && (mode === "password" || config.adminOwnerLogin))) return { mode, code: "failed" };
         flags.userId = sessionUser;
         flags.version = user.sessionVersion;
         if (mode === "link") {
