@@ -31,6 +31,15 @@ model User {
   notifications Notification[]
   passwordReset PasswordReset?
   googleIdentity GoogleIdentity?
+  excelPreference UserExcelPreference?
+}
+
+model UserExcelPreference {
+  userId    String @id
+  user      User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  columns   String[]
+  order     String[]
+  updatedAt DateTime @updatedAt
 }
 
 model PasswordReset {

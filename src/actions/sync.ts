@@ -1,5 +1,6 @@
 'use server';
 
+import { AUTOMATIC_SYNC_ONLY_ERROR, isTokenBasedBackgroundSync } from "@/lib/background-sync-mode";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { findDeletedDeclaration } from "@/lib/deleted-declarations";
@@ -259,6 +260,7 @@ async function processDetails61_1FromDb(
 }
 
 export async function fetchDeclarationDetail(guid: string) {
+    if (isTokenBasedBackgroundSync()) return { error: AUTOMATIC_SYNC_ONLY_ERROR };
     const session = await auth();
     if (!session || !session.user || !session.user.email) {
         return { success: false, guid, count: 0, error: "Неавторизований доступ" };
@@ -458,6 +460,7 @@ export async function getDeclarationsWithoutDetails() {
 }
 
 export async function syncDeclarations(type: "60.1", dateFrom: Date, dateTo: Date) {
+    if (isTokenBasedBackgroundSync()) return { error: AUTOMATIC_SYNC_ONLY_ERROR };
     const session = await auth();
     if (!session || !session.user || !session.user.email) {
         return { error: "Неавторизований доступ" };
@@ -982,6 +985,7 @@ export async function cancelSyncJob() {
  * 4. Collect all GUIDs for later 61.1 processing
  */
 export async function syncAllPeriod() {
+    if (isTokenBasedBackgroundSync()) return { error: AUTOMATIC_SYNC_ONLY_ERROR };
     const session = await auth();
     if (!session || !session.user || !session.user.email) {
         return { error: "Неавторизований доступ" };
@@ -1088,6 +1092,7 @@ export async function syncAllPeriod() {
  * @returns { success: boolean, jobId?: string, error?: string, stage?: number, stageName?: string, nextStage?: number, daysBack?: number }
  */
 export async function syncAllPeriodStaged(stage: number = 1) {
+    if (isTokenBasedBackgroundSync()) return { error: AUTOMATIC_SYNC_ONLY_ERROR };
     const session = await auth();
     if (!session || !session.user || !session.user.email) {
         return { error: "Неавторизований доступ" };

@@ -1,5 +1,6 @@
 'use server';
 
+import { AUTOMATIC_SYNC_ONLY_ERROR, isTokenBasedBackgroundSync } from "@/lib/background-sync-mode";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { syncDeclarations } from "./sync";
@@ -61,6 +62,7 @@ export async function getLastSyncDate() {
  * Sync declarations from last sync date to now
  */
 export async function syncFromLastSync() {
+    if (isTokenBasedBackgroundSync()) return { error: AUTOMATIC_SYNC_ONLY_ERROR };
     const session = await auth();
 
     if (!session || !session.user || !session.user.email) {
@@ -161,6 +163,7 @@ export async function syncFromLastSync() {
  * Check if auto-sync is enabled and trigger sync on login
  */
 export async function triggerAutoSyncOnLogin() {
+    if (isTokenBasedBackgroundSync()) return { success: false, message: AUTOMATIC_SYNC_ONLY_ERROR };
     const session = await auth();
 
     if (!session || !session.user || !session.user.email) {

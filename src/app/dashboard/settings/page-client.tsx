@@ -10,6 +10,8 @@ import { updateUserProfile, changeUserPassword } from "@/actions/user";
 import { updateCustomsToken } from "@/actions/company";
 import { getSyncSettings, updateSyncSettings, type SyncSettings } from "@/actions/company-settings";
 import CustomsTokenInstructionModal from "@/components/customs-token-instruction-modal";
+import { saveExcelPreference, type ExcelPreferenceState } from "@/actions/excel-preferences";
+import { excelColumnSelection, readBrowserExcelPreset } from "@/lib/excel-preset";
 import { DEFAULT_EXPORT_COLUMNS } from "@/app/dashboard/archive/constants";
 import { RefreshCw, Settings as SettingsIcon, LayoutGrid, Table, List, Monitor, BarChart3, PieChart, TrendingUp, DollarSign, Users, Building, FileText, Sun, Moon, GripVertical } from "lucide-react";
 import { DeleteAccountSection } from "@/components/settings/delete-account-section";
@@ -65,15 +67,19 @@ export default function SettingsPageClient({
     companyInfo,
     area = 'account',
     showExportSettings = false,
+    excelPreference = null,
     hasLocalPassword = true,
-    googleSection
+    googleSection,
+    automaticSyncOnly = false,
 }: {
     userProfile: UserProfile;
     companyInfo: CompanyInfo;
     area?: SettingsArea;
     showExportSettings?: boolean;
+    excelPreference?: ExcelPreferenceState | null;
     hasLocalPassword?: boolean;
     googleSection?: React.ReactNode;
+    automaticSyncOnly?: boolean;
 }) {
     const router = useRouter();
     const [isMounted, setIsMounted] = useState(false);
@@ -123,6 +129,7 @@ export default function SettingsPageClient({
         }
     }
 
+    const [isSavingExcel, startSavingExcel] = useTransition();
     const [exportMessage, setExportMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null);
 
     // Sync settings state
@@ -207,30 +214,6 @@ export default function SettingsPageClient({
             setTheme(initialTheme);
             applyTheme(initialTheme);
 
-            // Export Settings
-            const savedExportColumns = localStorage.getItem('exportColumns');
-            if (savedExportColumns) {
-                try {
-                    const parsed = JSON.parse(savedExportColumns);
-                    setExportColumns({ ...DEFAULT_EXPORT_COLUMNS, ...parsed });
-                } catch (e) {
-                    console.error("Error parsing exportColumns", e);
-                }
-            }
-
-            const savedExportOrder = localStorage.getItem('exportColumnOrder');
-            if (savedExportOrder) {
-                try {
-                    const parsedOrder = JSON.parse(savedExportOrder);
-                    const defaultKeys = Object.keys(DEFAULT_EXPORT_COLUMNS);
-                    const filteredOrder = parsedOrder.filter((key: string) => defaultKeys.includes(key));
-                    const newKeys = defaultKeys.filter(key => !filteredOrder.includes(key));
-                    setExportColumnOrder([...filteredOrder, ...newKeys]);
-                } catch (e) {
-                    console.error("Error parsing exportColumnOrder", e);
-                }
-            }
-
             // Interface Settings
             const savedItemsPerPage = localStorage.getItem('archiveItemsPerPage');
             if (savedItemsPerPage) setItemsPerPage(parseInt(savedItemsPerPage, 10));
@@ -292,6 +275,44 @@ export default function SettingsPageClient({
         if (result.success && result.settings) {
             setSyncSettings(result.settings);
         }
+    };
+
+    React.useEffect(() => {
+        if (area !== 'appearance') return;
+        const preset = excelPreference?.ok && excelPreference.preset
+            ? excelPreference.preset
+            : readBrowserExcelPreset();
+        setExportColumns(excelColumnSelection(preset));
+        setExportColumnOrder(preset.order);
+        setExportMessage(excelPreference && !excelPreference.ok ? { type: 'error', text: excelPreference.error } : null);
+    }, [area, excelPreference]);
+
+    const handleSaveExcelPreset = () => {
+        const order = [...exportColumnOrder];
+        const columns = order.filter(key => exportColumns[key] !== false);
+        if (columns.length === 0) {
+            setExportMessage({ type: 'error', text: 'Виберіть хоча б одну колонку.' });
+            return;
+        }
+        setExportMessage(null);
+        startSavingExcel(async () => {
+            try {
+                const result = await saveExcelPreference({ columns, order });
+                if (!result.ok) {
+                    setExportMessage({ type: 'error', text: result.error });
+                    return;
+                }
+                if (result.storage === 'browser') {
+                    localStorage.setItem('exportColumns', JSON.stringify(exportColumns));
+                    localStorage.setItem('exportColumnOrder', JSON.stringify(order));
+                }
+                setExportMessage({ type: 'success', text: result.storage === 'browser'
+                    ? 'Демо: шаблон збережено лише в цьому браузері.'
+                    : 'Шаблон збережено в акаунті. Він діятиме й на інших пристроях.' });
+            } catch {
+                setExportMessage({ type: 'error', text: 'Не вдалося зберегти шаблон Excel. Спробуйте ще раз.' });
+            }
+        });
     };
 
     const handleProfileSubmit = (e: React.FormEvent<HTMLFormElement>) => {
@@ -794,7 +815,9 @@ export default function SettingsPageClient({
                         <FileSpreadsheet className="w-5 h-5" />
                         Налаштування експорту
                     </CardTitle>
-                    <CardDescription>Вибір колонок зберігається в цьому браузері до виходу з акаунта.</CardDescription>
+                    <CardDescription>{excelPreference?.ok && excelPreference.storage === 'browser'
+                        ? 'У демо шаблон зберігається тільки в цьому браузері.'
+                        : 'Збережіть вибір і порядок колонок в акаунті, щоб використовувати їх на всіх пристроях.'}</CardDescription>
                 </CardHeader>
                 <CardContent>
                     <div className="space-y-4">
@@ -866,7 +889,7 @@ export default function SettingsPageClient({
                         )}
 
                         {exportMessage && (
-                            <div className={`flex items-center gap-2 p-3 rounded-lg ${exportMessage.type === 'success'
+                            <div role={exportMessage.type === 'success' ? 'status' : 'alert'} className={`flex items-center gap-2 p-3 rounded-lg ${exportMessage.type === 'success'
                                 ? 'bg-green-50 text-green-800 border border-green-200'
                                 : 'bg-red-50 text-red-800 border border-red-200'
                                 }`}>
@@ -882,28 +905,17 @@ export default function SettingsPageClient({
                         <div className="pt-2 flex justify-end">
                             <Button
                                 type="button"
-                                onClick={() => {
-                                    if (typeof window !== 'undefined') {
-                                        localStorage.setItem('exportColumns', JSON.stringify(exportColumns));
-                                        localStorage.setItem('exportColumnOrder', JSON.stringify(exportColumnOrder));
-                                        setExportMessage({
-                                            type: 'success',
-                                            text: 'Налаштування експорту збережено'
-                                        });
-                                        setTimeout(() => setExportMessage(null), 3000);
-                                    }
-                                }}
+                                onClick={handleSaveExcelPreset}
+                                disabled={isSavingExcel}
                             >
                                 <Save className="w-4 h-4 mr-2" />
-                                Зберегти налаштування
+                                {isSavingExcel ? 'Збереження…' : 'Зберегти шаблон Excel'}
                             </Button>
                         </div>
 
                         <div className="bg-blue-50 dark:bg-blue-900/30 border border-blue-200 dark:border-blue-700 rounded-lg p-3 mt-4">
                             <p className="text-xs text-blue-800 dark:text-blue-200">
-                                <strong>Примітка:</strong> Ці налаштування застосовуються як значення за замовчуванням
-                                при відкритті модального вікна експорту. Ви можете змінювати вибір колонок
-                                для кожного окремого експорту безпосередньо в модальному вікні.
+                                Уже відкрите вікно експорту не зміниться. Збережений шаблон застосовується, коли починаєте наступний експорт.
                             </p>
                         </div>
                     </div>
@@ -1277,7 +1289,8 @@ export default function SettingsPageClient({
                     <CardContent>
                         {!canEditSync ? (
                             <div className="space-y-2 text-sm text-slate-700 dark:text-slate-300">
-                                <p>Автоматична синхронізація: <strong>{syncSettings.autoSyncEnabled ? 'увімкнена' : 'вимкнена'}</strong></p>
+                                {automaticSyncOnly ? <p>Декларації оновлюються автоматично після підключення токена митниці.</p>
+                                    : <p>Автоматична синхронізація: <strong>{syncSettings.autoSyncEnabled ? 'увімкнена' : 'вимкнена'}</strong></p>}
                                 <p>Декларації ЕЕ: <strong>{syncSettings.showEeDeclarations ? 'відображаються' : 'приховані'}</strong></p>
                                 <p>Ці параметри може змінити лише власник компанії.</p>
                             </div>
@@ -1297,8 +1310,11 @@ export default function SettingsPageClient({
                                 }
                             });
                         }} className="space-y-6">
-                            {/* Automatic Sync */}
-                            <div className="space-y-4 border-b border-slate-200 pb-4">
+                            {automaticSyncOnly ? (
+                                <p className="text-sm text-slate-600 dark:text-slate-300">
+                                    Декларації оновлюються автоматично після підключення токена митниці.
+                                </p>
+                            ) : <div className="space-y-4 border-b border-slate-200 pb-4">
                                 <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
                                     <SettingsIcon className="w-4 h-4" />
                                     Автоматична синхронізація
@@ -1321,7 +1337,7 @@ export default function SettingsPageClient({
                                         </div>
                                     </label>
                                 </div>
-                            </div>
+                            </div>}
 
                             {/* Data filter settings */}
                             <div className="space-y-4 border-b border-slate-200 pb-4">
