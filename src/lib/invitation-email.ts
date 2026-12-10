@@ -35,8 +35,13 @@ export function isInvitationCodeValid(invitation: {
 function getMailTransport() {
     const key = process.env.MRNODE_INVITE_MAIL_KEY?.trim();
     const from = process.env.MRNODE_INVITE_MAIL_FROM?.trim();
-    if (!key || !from) return null;
+    // This branch intentionally disables outgoing mail outside the one staging service.
+    const onlyRecipient = process.env.MRNODE_GOOGLE_PILOT_EMAIL?.trim().toLowerCase();
+    if (!key || !from || !onlyRecipient || process.env.MRNODE_GOOGLE_RECOVERY_E2E !== '1' ||
+        process.env.AUTH_URL !== 'https://mrnode-google-pilot.onrender.com' ||
+        process.env.RENDER_EXTERNAL_URL !== 'https://mrnode-google-pilot.onrender.com') return null;
     return async (email: string, subject: string, text: string, idempotencyKey?: string) => {
+        if (email.trim().toLowerCase() !== onlyRecipient) throw new Error("Staging recipient not allowed");
         const headers: Record<string, string> = {
             Authorization: `Bearer ${key}`, 'Content-Type': 'application/json',
         };

@@ -43,7 +43,7 @@ async function permittedInvitation(token: string | undefined, email: string) {
 
 export async function applyGoogleIdentity(intent: GoogleIntent, profileData: unknown, accountSubject: string,
     activeUserId: string | undefined, pilotEmail: string | undefined, adminPilotUserId?: string,
-    publicLaunch?: Pick<GooglePilot, "publicLogin" | "publicRegistration">): Promise<Result> {
+    publicLaunch?: Pick<GooglePilot, "publicLogin" | "publicRegistration"> & { recoveryStaging?: boolean }): Promise<Result> {
     const scope: GooglePilot = { ...publicLaunch, pilotEmail, adminPilotUserId };
     const profile = readGoogleProfile(profileData);
     if (!profile || profile.sub !== accountSubject) return deny();
@@ -101,6 +101,12 @@ export async function applyGoogleIdentity(intent: GoogleIntent, profileData: unk
             const user = profileIdentity.user;
             if (!eligibleGoogleUser(user, scope)) return deny();
             if (isGoogleAdminAccount(user) && (!approvedAdminProfile || intent.mode !== "login")) return deny();
+            if (publicLaunch?.recoveryStaging && intent.mode === "login" && profile.authoritative &&
+                profile.email === pilotEmail && user.email.toLowerCase() === pilotEmail && !user.passwordHash &&
+                !isGoogleAdminAccount(user) && !intent.invite) {
+                await db.googleIdentity.updateMany({ where: { subject: profile.sub, userId: user.id, user: { passwordHash: null } },
+                    data: { canRecoverByEmail: true } });
+            }
             return await permittedInvitation(intent.invite, user.email) ? done : deny("invite");
         }
         if (profile.email === GOOGLE_ADMIN_EMAIL || profile.email === DEMO_EMAIL ||
@@ -114,7 +120,7 @@ export async function applyGoogleIdentity(intent: GoogleIntent, profileData: unk
             email: profile.email,
             fullName: profile.name || null,
             passwordHash: null,
-            googleIdentity: { create: { subject: profile.sub, canRecoverByEmail: scope.publicRegistration === true } },
+            googleIdentity: { create: { subject: profile.sub, canRecoverByEmail: scope.publicRegistration === true || (publicLaunch?.recoveryStaging === true && profile.email === pilotEmail) } },
         } });
         return done;
     } catch (error) {

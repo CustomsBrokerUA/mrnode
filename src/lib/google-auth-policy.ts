@@ -60,6 +60,9 @@ export function googleAuthConfig(env: Record<string, string | undefined> = proce
     const rawOrigin = env.MRNODE_GOOGLE_ORIGIN;
     if (!secret || secret.length < 32 || !rawOrigin) return null;
     const pilotEmail = email.success && email.data !== DEMO_EMAIL ? email.data : undefined;
+    const recoveryStaging = env.MRNODE_GOOGLE_RECOVERY_E2E === "1" &&
+        rawOrigin === "https://mrnode-google-pilot.onrender.com" && env.AUTH_URL === "https://mrnode-google-pilot.onrender.com" &&
+        env.RENDER_EXTERNAL_URL === "https://mrnode-google-pilot.onrender.com" && !!pilotEmail && pilotEmail !== GOOGLE_ADMIN_EMAIL;
     const publicLogin = env.MRNODE_GOOGLE_PUBLIC_LOGIN === "1" && env.MRNODE_GOOGLE_BRAND_VERIFIED === "1";
     const fallback = recoveryConfig(env);
     const publicRegistration = publicLogin && env.MRNODE_GOOGLE_PUBLIC_REGISTRATION === "1" &&
@@ -80,6 +83,7 @@ export function googleAuthConfig(env: Record<string, string | undefined> = proce
             adminPilotUntil = expiry;
         } else pilot = undefined;
     }
+    if (env.MRNODE_GOOGLE_RECOVERY_E2E === "1" && (!recoveryStaging || env.MRNODE_GOOGLE_RECOVERY_E2E_SIGNIN_OFF === "1")) return null;
     if (!publicLogin && !pilot) return null;
     try {
         const url = new URL(rawOrigin);
@@ -105,7 +109,7 @@ export function googleAuthConfig(env: Record<string, string | undefined> = proce
         const clientId = (customProvider ? env.MRNODE_GOOGLE_BROKERUA_ID_PENDING : env.AUTH_GOOGLE_ID)?.trim();
         const clientSecret = customProvider ? env.MRNODE_GOOGLE_BROKERUA_SECRET_PENDING : env.AUTH_GOOGLE_SECRET;
         if (!clientId?.endsWith(".apps.googleusercontent.com") || !clientSecret?.trim()) return null;
-        return { clientId, clientSecret, secret, pilotEmail: pilot, adminPilotUserId, adminPilotUntil, publicLogin, publicRegistration, origin: url.origin, secure: !local };
+        return { clientId, clientSecret, secret, pilotEmail: pilot, adminPilotUserId, adminPilotUntil, publicLogin, publicRegistration, origin: url.origin, secure: !local, recoveryStaging };
     } catch { return null; }
 }
 
