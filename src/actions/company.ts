@@ -13,7 +13,7 @@ const UpdateCustomsTokenSchema = z.object({
 /**
  * Update company customs token
  */
-export async function updateCustomsToken(formData: FormData) {
+export async function updateCustomsToken(formData: FormData, expectedCompanyId?: string) {
     const session = await auth();
 
     if (!session || !session.user || !session.user.email) {
@@ -27,6 +27,10 @@ export async function updateCustomsToken(formData: FormData) {
         
         if (!access.success || !access.companyId) {
             return { error: "Активна компанія не встановлена або недоступна" };
+        }
+
+        if (expectedCompanyId && (access.companyId !== expectedCompanyId || access.role !== 'OWNER' || !session.user.id)) {
+            return { error: "Активна компанія змінилася. Відкрийте пілот знову." };
         }
 
         // Тільки OWNER та MEMBER можуть оновлювати токен
@@ -51,7 +55,13 @@ export async function updateCustomsToken(formData: FormData) {
 
         // Update company token
         await db.company.update({
-            where: { id: access.companyId },
+            where: {
+                id: access.companyId,
+                ...(expectedCompanyId ? { isActive: true, deletedAt: null, userCompanies: { some: {
+                    userId: session.user.id!, isActive: true, role: 'OWNER',
+                    user: { activeCompanyId: expectedCompanyId },
+                } } } : {}),
+            },
             data: {
                 customsToken: encryptedToken,
             }
@@ -62,6 +72,7 @@ export async function updateCustomsToken(formData: FormData) {
 
     } catch (error: any) {
         console.error("Error updating customs token:", error);
+        if (expectedCompanyId) return { error: "Не вдалося оновити токен у пілоті. Перевірте активну компанію." };
         return { error: "Помилка оновлення токену: " + (error.message || "Невідома помилка") };
     }
 }
