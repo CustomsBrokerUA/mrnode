@@ -14,7 +14,8 @@ import {
     Menu,
     Bell,
     TrendingUp,
-    Shield
+    Shield,
+    Building2
 } from "lucide-react";
 import { Button } from "@/components/ui";
 import ExchangeRatesModal from "@/components/exchange-rates-modal";
@@ -452,7 +453,9 @@ export default function DashboardLayoutClient({
                                 </button></li>}
                                 <li><Link href="/dashboard/companies" className={mobileStyles.sheetRow}
                                     aria-current={pathname.startsWith('/dashboard/companies') ? 'page' : undefined}
-                                    onClick={() => setMobileMenuOpen(false)}>Мої компанії</Link></li>
+                                    onClick={() => setMobileMenuOpen(false)}>
+                                    <Building2 size={19} aria-hidden="true" /> Мої компанії
+                                </Link></li>
                                 <li><button type="button" className={mobileStyles.sheetRow}
                                     onClick={() => { setMobileMenuOpen(false); setIsExchangeRatesModalOpen(true); }}>
                                     <TrendingUp size={19} aria-hidden="true" /> Курси валют

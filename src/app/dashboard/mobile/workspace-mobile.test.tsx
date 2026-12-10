@@ -82,6 +82,12 @@ describe('mobile workspace scope and controls', () => {
         expect(screen.getByRole('main')).toHaveStyle({ overflow: 'hidden' });
         const sync = within(sheet).getByRole('link', { name: 'Стан синхронізації' });
         expect(sync).toHaveAttribute('href', '/dashboard/sync');
+        const companies = within(sheet).getByRole('link', { name: 'Мої компанії' });
+        expect(companies).toHaveAttribute('href', '/dashboard/companies');
+        const icon = companies.querySelector('svg');
+        expect(icon).toHaveAttribute('aria-hidden', 'true');
+        expect(icon).toHaveAttribute('width', '19');
+        expect(icon).toHaveAttribute('height', '19');
         expect(screen.getByRole('link', { name: 'Архів МД' })).toHaveAttribute('aria-current', 'page');
         expect(screen.queryByTitle('Синхронізувати з останнього завантаження')).not.toBeInTheDocument();
         fireEvent(sheet, new Event('cancel', { cancelable: true }));
