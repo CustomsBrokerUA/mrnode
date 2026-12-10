@@ -114,6 +114,57 @@ describe.runIf(enabled)('combined archive and reports on isolated PostgreSQL', (
         expect((await workbook()).sort()).toEqual([A, B, B, C]);
     });
 
+    it('compares the same complete calendar days for authorized companies, hiding EE and deduplicating both windows', async () => {
+        // Separate dates so earlier count/Excel fixtures are unaffected.
+        const D = '26UA123000000010D0';
+        const P = '26UA123000000011P1';
+        await seed('period-full', client, D, 120, 1, true, 30);
+        await seed('period-copy', own, D, 999, 1, false, 30);
+        await seed('period-foreign', foreign, '26UA123000000012F2', 999, 1, true, 30);
+        await seed('period-prev', client, P, 120, 1, true, 29);
+        await seed('period-prev-copy', own, P, 999, 1, false, 29);
+        await seed('period-prev-ee', own, '26UA123000000013E3', 999, 1, true, 29);
+        const lastMoment = new Date('2026-11-30T23:59:59.999Z');
+        await db.declaration.updateMany({ where: { id: { in: ['period-full', 'period-copy'] } }, data: { date: lastMoment } });
+        // 'period-full' qualifies by saved date with a registration outside
+        // the interval. The previous complete copy has no registration date.
+        await db.declarationSummary.updateMany({
+            where: { declarationId: { in: ['period-full', 'period-copy'] } },
+            data: { registeredDate: new Date('2026-12-01T00:00:00Z') },
+        });
+        await db.declarationSummary.updateMany({
+            where: { declarationId: 'period-prev' }, data: { registeredDate: null },
+        });
+        await db.declarationSummary.updateMany({
+            where: { declarationId: 'period-prev-ee' }, data: { declarationType: 'ІМ 40 ЕЕ' },
+        });
+        await db.company.update({ where: { id: own }, data: { syncSettings: { showEeDeclarations: false } } });
+        try {
+            const date = '2026-11-30';
+            const current = await dashboard({ dateFrom: date, dateTo: date, companyIds: scope });
+            expect(current).toMatchObject({
+                total: 1, totalCustomsValue: 120, trendScope: 'selected', trendCadence: 'day',
+                trends: [{ date, count: 1, customsValue: 120 }],
+                comparison: {
+                    thisPeriodCount: 1, lastPeriodCount: 1, thisPeriodValue: 120, lastPeriodValue: 120,
+                    countChange: 0, valueChange: 0,
+                    periods: {
+                        dateOnly: true,
+                        current: { from: '2026-11-30T00:00:00.000Z', to: '2026-11-30T23:59:59.999Z' },
+                        previous: { from: '2026-11-29T00:00:00.000Z', to: '2026-11-29T23:59:59.999Z' },
+                    },
+                },
+            });
+            expect(await dashboard({
+                dateFrom: date, dateTo: '2026-11-30T23:59:59.998Z', companyIds: scope,
+            })).toMatchObject({ total: 0 });
+            expect(await dashboard({ companyIds: scope })).toMatchObject({ comparison: null, trendScope: 'recent30' });
+            expect(await dashboard({ companyIds: scope, dateFrom: date })).toMatchObject({ comparison: null });
+        } finally {
+            await db.company.update({ where: { id: own }, data: { syncSettings: { showEeDeclarations: true } } });
+        }
+    });
+
     it('intersects filters, treats wildcard characters literally, and keeps records without an MRN distinct', async () => {
         const special = { ...dates, consignor: 'альник_50%', currency: 'UAH', searchTerm: B };
         expect((await page(1, 20, special)).declarations.map(row => row.id)).toEqual(['client-b']);

@@ -87,7 +87,10 @@ export async function getDashboardAnalytics(params?: {
         return null;
     }
 
-    const comparisonPilot = await isReportDatesFiltersPilot(targetCompanyIds);
+    const isCombined = new Set(targetCompanyIds).size > 1;
+    // Combined reports use the tested calendar rules without widening any
+    // archive or Excel pilot or changing how report timestamps are selected.
+    const comparisonPilot = isCombined || await isReportDatesFiltersPilot(targetCompanyIds);
     const selectedDates = comparisonPilot && isReportPreset(preset) ? getReportPresetDates(preset) : params;
     const { dateFrom, dateTo: requestedDateTo } = selectedDates ?? {};
     // Only a calendar input names the whole day. Precise timestamps are unchanged.
@@ -98,6 +101,9 @@ export async function getDashboardAnalytics(params?: {
 
     // Use active company settings for EE visibility (single toggle for current context)
     const showEeDeclarations = await getShowEeDeclarationsForCompany(access.companyId);
+    const multi: MultiCompanyArchiveScope | null = isCombined
+        ? { companyIds: targetCompanyIds, activeCompanyId: access.companyId, email: session.user.email, showEeDeclarations }
+        : null;
 
     const eeExcludeClause = showEeDeclarations
         ? {}
@@ -134,9 +140,6 @@ export async function getDashboardAnalytics(params?: {
         })),
     };
 
-    const multi = new Set(targetCompanyIds).size > 1
-        ? { companyIds: targetCompanyIds, activeCompanyId: access.companyId, email: session.user.email, showEeDeclarations }
-        : null;
     const multiRows = multi ? await readMultiCompanyDashboardRows(multi, {
         from: dateFrom ? new Date(dateFrom) : undefined,
         to: dateTo ? new Date(dateTo) : undefined,
@@ -211,8 +214,8 @@ export async function getDashboardAnalytics(params?: {
 
     const currentStats = { count: totalCount, value: totalCustomsValue };
     const comparison = comparisonPilot
-        ? await calculateLikeForLikeComparison(currentStats, selectionScope, dateFrom, dateTo, dateOnly)
-        : await calculateLegacyComparison(currentStats, dateFrom, dateTo, targetCompanyIds, multi);
+        ? await calculateLikeForLikeComparison(currentStats, selectionScope, dateFrom, dateTo, dateOnly, multi)
+        : await calculateLegacyComparison(currentStats, dateFrom, dateTo, targetCompanyIds);
 
     const analytics = {
         total: totalCount,
@@ -368,6 +371,7 @@ async function calculateLikeForLikeComparison(
     dateFrom: string | undefined,
     dateTo: string | undefined,
     dateOnly: boolean,
+    multi: MultiCompanyArchiveScope | null,
 ) {
     // Do not compare all-time or open-ended totals with an arbitrary month.
     if (!dateFrom || !dateTo) return null;
@@ -383,14 +387,16 @@ async function calculateLikeForLikeComparison(
         ...scope,
         ...declarationDateWhere({ gte: prevStart, lte: prevEnd }),
     };
-    const [lastPeriodCount, previous] = await Promise.all([
-        db.declaration.count({ where: previousWhere }),
-        db.declarationSummary.aggregate({
-            _sum: { customsValue: true },
-            where: { declaration: previousWhere },
-        }),
-    ]);
-    const lastPeriodValue = previous._sum.customsValue || 0;
+    const previousMulti = multi ? await readMultiCompanyPeriodTotals(multi, { from: prevStart, to: prevEnd }) : null;
+    const [lastPeriodCount, lastPeriodValue] = multi
+        ? [previousMulti?.total ?? 0, previousMulti?.totalCustomsValue ?? 0]
+        : await Promise.all([
+            db.declaration.count({ where: previousWhere }),
+            db.declarationSummary.aggregate({
+                _sum: { customsValue: true },
+                where: { declaration: previousWhere },
+            }).then(previous => previous._sum.customsValue ?? 0),
+        ]);
     const percent = (next: number, baseline: number) =>
         baseline > 0 ? Math.round(((next - baseline) / baseline) * 100) : null;
     return {
@@ -408,13 +414,12 @@ async function calculateLikeForLikeComparison(
     };
 }
 
-/** Preserve the existing card outside the single-company pilot. */
+/** Preserve the existing card for a single company outside the updated reports. */
 async function calculateLegacyComparison(
     currentStats: { count: number; value: number },
     dateFrom?: string,
     dateTo?: string,
     targetCompanyIds: string[] = [],
-    multi: MultiCompanyArchiveScope | null = null,
 ) {
     const end = dateTo ? new Date(dateTo) : new Date();
     const start = dateFrom ? new Date(dateFrom) : new Date(new Date().setDate(end.getDate() - 30));
@@ -425,30 +430,16 @@ async function calculateLegacyComparison(
     const prevEnd = new Date(start.getTime() - 1);
     const prevStart = new Date(prevEnd.getTime() - diffTime);
 
-    // OPTIMIZATION: Use aggregate for previous period too
-    const priorMulti = multi ? await readMultiCompanyPeriodTotals(
-        { ...multi, showEeDeclarations: true },
-        { from: prevStart, to: prevEnd, registeredOnly: true },
-    ) : null;
-    const prevStats = priorMulti
-        ? { _count: priorMulti.total, _sum: { customsValue: priorMulti.totalCustomsValue } }
-        : await db.declarationSummary.aggregate({
-            _count: true,
-            _sum: {
-                customsValue: true
+    const prevStats = await db.declarationSummary.aggregate({
+        _count: true,
+        _sum: { customsValue: true },
+        where: {
+            declaration: {
+                companyId: targetCompanyIds.length === 1 ? targetCompanyIds[0] : { in: targetCompanyIds },
             },
-            where: {
-                declaration: {
-                    companyId: targetCompanyIds.length === 1
-                        ? targetCompanyIds[0]
-                        : { in: targetCompanyIds }
-                },
-                registeredDate: {
-                    gte: prevStart,
-                    lte: prevEnd,
-                }
-            }
-        });
+            registeredDate: { gte: prevStart, lte: prevEnd },
+        },
+    });
 
     const thisPeriodCount = currentStats.count;
     const lastPeriodCount = prevStats._count || 0;
