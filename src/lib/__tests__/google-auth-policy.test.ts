@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { eligibleGoogleUser, GOOGLE_ADMIN_EMAIL, googleAuthConfig, googleErrorPath, googleMessage, readGoogleProfile } from "../google-auth-policy";
+import { canRegisterWithGoogle, eligibleGoogleUser, GOOGLE_ADMIN_EMAIL, googleAuthConfig, googleErrorPath, googleMessage, readGoogleProfile } from "../google-auth-policy";
 
 const config = {
     NODE_ENV: "production",
@@ -71,6 +71,43 @@ describe("Google authentication pilot policy", () => {
             .toMatchObject({ origin: legacy, clientId: config.AUTH_GOOGLE_ID, clientSecret: config.AUTH_GOOGLE_SECRET });
         expect(googleAuthConfig({ ...selected, NODE_ENV: "test" }, now))
             .toMatchObject({ clientId: config.AUTH_GOOGLE_ID, clientSecret: config.AUTH_GOOGLE_SECRET });
+    });
+    it("separates public linking and registration, requires brand verification and working recovery configuration", () => {
+        const env = { ...config, MRNODE_GOOGLE_ORIGIN: "https://mrnode.brokerua.com", NEXTAUTH_URL: "https://mrnode.brokerua.com",
+            MRNODE_GOOGLE_BROKERUA_ID_PENDING: "new-test.apps.googleusercontent.com", MRNODE_GOOGLE_BROKERUA_SECRET_PENDING: "new-test-secret",
+            MRNODE_GOOGLE_PILOT_EMAIL: undefined, MRNODE_GOOGLE_PUBLIC_LOGIN: "1", MRNODE_GOOGLE_PUBLIC_REGISTRATION: "1" };
+        expect(googleAuthConfig(env)).toBeNull();
+        const approved = { ...env, MRNODE_GOOGLE_BRAND_VERIFIED: "1" };
+        expect(googleAuthConfig(approved)).toMatchObject({ publicLogin: true, publicRegistration: false });
+        const recovery = { ...approved, MRNODE_PASSWORD_RESET_GOOGLE_SIGNUP: "1", MRNODE_PASSWORD_RESET_ORIGIN: env.MRNODE_GOOGLE_ORIGIN,
+            MRNODE_INVITE_MAIL_KEY: "test-only", MRNODE_INVITE_MAIL_FROM: "test@example.test" };
+        const active = googleAuthConfig(recovery)!;
+        expect(canRegisterWithGoogle(active)).toBe(true);
+        expect(googleAuthConfig({ ...recovery, MRNODE_GOOGLE_PUBLIC_REGISTRATION: "" })).toMatchObject({ publicLogin: true, publicRegistration: false });
+        expect(googleAuthConfig({ ...recovery, MRNODE_GOOGLE_PUBLIC_LOGIN: "" })).toBeNull();
+        expect(eligibleGoogleUser({ id: "ordinary", email: "user@gmail.com", role: "BROKER" }, active)).toBe(true);
+        expect(eligibleGoogleUser({ id: "privileged", email: GOOGLE_ADMIN_EMAIL, role: "BROKER" }, active)).toBe(false);
+    });
+    it("rejects public configuration on the old host and never falls back to old credentials", () => {
+        const canonical = "https://mrnode.brokerua.com";
+        const active = {
+            ...config, AUTH_URL: canonical, MRNODE_GOOGLE_ORIGIN: canonical,
+            MRNODE_GOOGLE_PUBLIC_LOGIN: "1", MRNODE_GOOGLE_BRAND_VERIFIED: "1",
+            MRNODE_GOOGLE_BROKERUA_ID_PENDING: "canonical.apps.googleusercontent.com",
+            MRNODE_GOOGLE_BROKERUA_SECRET_PENDING: "canonical-fixture-secret",
+            MRNODE_GOOGLE_PILOT_EMAIL: GOOGLE_ADMIN_EMAIL,
+            MRNODE_GOOGLE_ADMIN_PILOT_UNTIL: "2026-12-10T10:00:00Z",
+            MRNODE_GOOGLE_ADMIN_PILOT_USER_ID: "b415790f-bd6f-4460-b2ce-e876fdfa658f",
+        };
+        const now = Date.parse("2026-12-10T12:00:00Z");
+        const effective = googleAuthConfig(active, now)!;
+        expect(effective.publicLogin).toBe(true);
+        expect(effective.clientId).toBe(active.MRNODE_GOOGLE_BROKERUA_ID_PENDING);
+        expect(effective.adminPilotUserId).toBeUndefined();
+        expect(eligibleGoogleUser({ id: "admin", email: GOOGLE_ADMIN_EMAIL, role: "ADMIN" }, effective)).toBe(false);
+        expect(googleAuthConfig({ ...active, MRNODE_GOOGLE_ORIGIN: "https://mrnode.onrender.com" }, now)).toBeNull();
+        expect(googleAuthConfig({ ...active, MRNODE_GOOGLE_BROKERUA_SECRET_PENDING: undefined }, now)).toBeNull();
+        expect(googleAuthConfig({ ...active, AUTH_URL: "https://mrnode.onrender.com", NEXTAUTH_URL: canonical }, now)).toBeNull();
     });
     it("explains next steps with internal routes and safe messages", () => {
         expect(googleErrorPath("link", "failed")).toBe("/dashboard/settings?google=failed#google-account");

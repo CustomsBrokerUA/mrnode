@@ -530,6 +530,7 @@ model InviteMailHealth {
 }
 
 model GoogleIdentity {
+  canRecoverByEmail Boolean @default(false)
   subject   String   @id
   userId    String   @unique
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)

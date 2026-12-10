@@ -117,4 +117,25 @@ describe("existing administrator Google pilot on the custom origin", () => {
         expect(fakes.clearIntent).toHaveBeenCalledOnce();
         expect(fakes.callback.mock.calls[0]?.[0].nextUrl.searchParams.get("callbackUrl")).toBe(origin + "/auth/google/finish?mode=login");
     });
+    it("allows verified public registration only on the canonical origin with recovery enabled", async () => {
+        vi.stubEnv("MRNODE_GOOGLE_PUBLIC_LOGIN", "1");
+        vi.stubEnv("MRNODE_GOOGLE_BRAND_VERIFIED", "1");
+        vi.stubEnv("MRNODE_GOOGLE_PUBLIC_REGISTRATION", "1");
+        vi.stubEnv("MRNODE_GOOGLE_ADMIN_PILOT_UNTIL", "2026-12-10T14:00:00Z");
+        await startGoogleAuth(form("register"));
+        expect(fakes.signIn).not.toHaveBeenCalled();
+        vi.stubEnv("MRNODE_PASSWORD_RESET_GOOGLE_SIGNUP", "1");
+        vi.stubEnv("MRNODE_PASSWORD_RESET_ORIGIN", origin);
+        vi.stubEnv("MRNODE_INVITE_MAIL_KEY", "test-only");
+        vi.stubEnv("MRNODE_INVITE_MAIL_FROM", "test@example.invalid");
+        fakes.requestOrigin.mockReturnValue(legacy);
+        await startGoogleAuth(form("register"));
+        expect(fakes.signIn).not.toHaveBeenCalled();
+        fakes.requestOrigin.mockReturnValue(origin);
+        await startGoogleAuth(form("register"));
+        expect(fakes.writeIntent).toHaveBeenCalledWith({ mode: "register" }, state);
+        expect((await GET(callbackRequest(legacy))).headers.get("location")).toBe(origin + "/login?google=failed");
+        expect(fakes.readIntent).not.toHaveBeenCalled();
+    });
+
 });
