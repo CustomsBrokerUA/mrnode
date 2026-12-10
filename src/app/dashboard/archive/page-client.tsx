@@ -57,6 +57,7 @@ interface ArchivePageClientProps {
     statistics?: ArchiveStatistics | null;
     activeCompanyId?: string;
     archiveFormPilot?: boolean;
+    archiveFormRollout?: boolean;
     archiveReturnUserId?: string;
 }
 
@@ -65,6 +66,7 @@ export default function ArchivePageClient({
     total,
     totalPages: initialTotalPages,
     archiveFormPilot = false,
+    archiveFormRollout = false,
     archiveReturnUserId = '',
     activeCompanyId = ''
 }: ArchivePageClientProps) {
@@ -138,15 +140,18 @@ export default function ArchivePageClient({
             : [];
     }, [selectedCompanyIds]);
 
-    // The experimental layout follows one company, never a combined view.
-    const pilotLayout = archiveFormPilot && activeTab === 'list61' &&
-        (sanitizedSelectedCompanyIds.length === 0 ||
-            (sanitizedSelectedCompanyIds.length === 1 && sanitizedSelectedCompanyIds[0] === activeCompanyId));
-    // Archive filters can query any selected, authorized companies. Keep the
-    // single-company gate above for the experimental list only.
-    const mobileFilterPilot = archiveFormPilot && activeTab === 'list61' && isMobile;
-    const archiveReturnEnabled = pilotLayout || mobileFilterPilot;
+    const defaultSelectionKey = archiveCompanySelectionKey(activeCompanyId, []);
     const archiveSelectionKey = archiveCompanySelectionKey(activeCompanyId, sanitizedSelectedCompanyIds);
+    const singleActiveScope = archiveSelectionKey === defaultSelectionKey;
+    const modernArchive = archiveFormPilot && activeTab === 'list61';
+    // The published archive and preview follow the selection; the original
+    // pilot remains active-company-only.
+    const pilotLayout = modernArchive && (archiveFormRollout || singleActiveScope);
+    const excelPreviewEnabled = modernArchive && (archiveFormRollout || singleActiveScope);
+    const mobileFilterPilot = modernArchive && isMobile;
+    const archiveReturnEnabled = pilotLayout || mobileFilterPilot;
+    const [loadedSelectionKey, setLoadedSelectionKey] = useState<string | null>(defaultSelectionKey);
+    const selectionPending = archiveFormRollout && loadedSelectionKey !== archiveSelectionKey;
     const filterCurrency = mobileFilterPilot ? 'all' : desktopFilterCurrency;
     const mobileFilterValues = useMemo(() => ({
         dateFrom: filterDateFrom, dateTo: filterDateTo, customsOffice: filterCustomsOffice,
@@ -352,7 +357,7 @@ export default function ArchivePageClient({
             filterCurrency === 'all' && !filterConsignor && !filterConsignee && !filterRepresentative &&
             !filterCarrier && !filterBank && !filterContractHolder && !filterHSCode && !filterDeclarationType;
         const requested = readReturnQuery();
-        if (mayReuseSeed.current && !pendingArchiveScroll.current && pilotLayout && emptyFilters && backgroundSyncVersion === 0 &&
+        if (mayReuseSeed.current && !pendingArchiveScroll.current && pilotLayout && singleActiveScope && emptyFilters && backgroundSyncVersion === 0 &&
             currentPage === 1 && itemsPerPage === 20 && sortColumn === null && sortDirection === 'desc') return;
         mayReuseSeed.current = false;
         let cancelled = false;
@@ -423,8 +428,9 @@ export default function ArchivePageClient({
                             setIsRestoringArchive(false);
                         }
 
-                        if (Array.isArray(decls)) {
-                            setLoadedDeclarations(decls);
+                        if (Array.isArray(decls) || archiveFormRollout) {
+                            setLoadedDeclarations(Array.isArray(decls) ? decls : []);
+                            setLoadedSelectionKey(archiveSelectionKey);
                         }
 
                         if (Number.isFinite(total)) {
@@ -465,6 +471,9 @@ export default function ArchivePageClient({
         };
     }, [
         pilotLayout,
+        archiveFormRollout,
+        archiveSelectionKey,
+        singleActiveScope,
         archiveReturnEnabled,
         backgroundSyncVersion,
         activeTab,
@@ -489,8 +498,8 @@ export default function ArchivePageClient({
     ]);
 
     const companyFilteredDeclarations = useMemo(() => {
-        return loadedDeclarations;
-    }, [loadedDeclarations]);
+        return selectionPending ? [] : loadedDeclarations;
+    }, [loadedDeclarations, selectionPending]);
 
     // Parse raw data and details using hooks
     const { declarationsWithRawData, declarationsWithDetails } = useArchiveData(companyFilteredDeclarations, activeTab);
@@ -544,7 +553,8 @@ export default function ArchivePageClient({
     // Sorting is done on the server (via getDeclarationsPaginated).
     const sortedDocs = filteredDocs;
 
-    const [serverStatistics, setServerStatistics] = useState<any | null>(null);
+    const [scopeStatistics, setScopeStatistics] = useState<{ key: string; value: any } | null>(null);
+    const serverStatistics = scopeStatistics?.key === archiveSelectionKey && !selectionPending ? scopeStatistics.value : null;
     const [isStatsLoading, setIsStatsLoading] = useState(false);
     const [statsExpanded, setStatsExpanded] = useState(false);
     const [statsError, setStatsError] = useState(false);
@@ -583,7 +593,7 @@ export default function ArchivePageClient({
                     );
 
                     if (!cancelled) {
-                        setServerStatistics(stats);
+                        setScopeStatistics({ key: archiveSelectionKey, value: stats });
                     }
                 } catch {
                     if (!cancelled) setStatsError(true);
@@ -601,6 +611,7 @@ export default function ArchivePageClient({
         };
     }, [
         pilotLayout,
+        archiveSelectionKey,
         statsExpanded,
         backgroundSyncVersion,
         activeTab,
@@ -621,8 +632,8 @@ export default function ArchivePageClient({
     ]);
 
     const paginatedDocs = sortedDocs;
-    const totalItems = serverTotal;
-    const totalPages = serverTotalPages;
+    const totalItems = selectionPending ? 0 : serverTotal;
+    const totalPages = selectionPending ? 0 : serverTotalPages;
     const startIndex = (currentPage - 1) * itemsPerPage;
     const endIndex = startIndex + sortedDocs.length;
 
@@ -767,7 +778,7 @@ export default function ArchivePageClient({
     const [excelPreviewQuery, setExcelPreviewQuery] = useState<string | null>(null);
     useEffect(() => {
         setExcelPreviewQuery(null);
-    }, [activeCompanyId, pilotLayout]);
+    }, [activeCompanyId, archiveSelectionKey, excelPreviewEnabled]);
 
     const buildExtendedExportQuery = (debug: boolean) => {
         const params = new URLSearchParams();
@@ -800,7 +811,9 @@ export default function ArchivePageClient({
             alert('Розширений експорт доступний лише на вкладці "Деталі декларацій"');
             return;
         }
-        if (loadingExcelPreference.current || extendedExportAbortRef.current) return;
+        if (loadingExcelPreference.current || extendedExportAbortRef.current ||
+            (archiveFormRollout && !companySelectionReady)) return;
+        const scopeAtStart = archiveSelectionKey;
         const params = buildExtendedExportQuery(e?.shiftKey === true);
         loadingExcelPreference.current = true;
         setIsLoadingExcelPreference(true);
@@ -808,13 +821,14 @@ export default function ArchivePageClient({
             // Fetch on every new export so a save from another device is picked up.
             // The subsequent preview and download use the same captured query.
             const result = await getExcelPreference();
+            if (archiveFormRollout && scopeAtStart !== companySelectionRef.current) return;
             if (!result.ok) {
                 alert(result.error);
                 return;
             }
             applyExcelPreset(params, result.preset ?? readBrowserExcelPreset());
             const query = params.toString();
-            if (pilotLayout) {
+            if (excelPreviewEnabled) {
                 setExcelPreviewQuery(query);
             } else if (confirm('Експорт може тривати довго, якщо декларацій багато. Продовжити?')) {
                 void downloadExtendedExport(query);
@@ -1062,13 +1076,15 @@ export default function ArchivePageClient({
 
     return (
         <div className="space-y-6 max-w-7xl mx-auto" ref={archiveRoot}>
-            {excelPreviewQuery !== null && pilotLayout && (
+            {excelPreviewQuery !== null && excelPreviewEnabled && (
                 <ExcelExportPreview
+                    key={excelPreviewQuery}
                     query={excelPreviewQuery}
                     onClose={() => setExcelPreviewQuery(null)}
-                    onDownload={({ found, ready }) => {
+                    onDownload={({ found, ready, selection }) => {
                         const params = new URLSearchParams(excelPreviewQuery);
                         params.set('expectedCounts', `${found},${ready}`);
+                        if (selection) params.set('expectedSelection', selection);
                         setExcelPreviewQuery(null);
                         void downloadExtendedExport(params.toString());
                     }}
@@ -1177,6 +1193,12 @@ export default function ArchivePageClient({
                                 companySelectionRef.current = nextScope;
                                 pendingArchiveScroll.current = null;
                                 setIsRestoringArchive(false);
+                                if (archiveFormRollout) {
+                                    setLoadedSelectionKey(null);
+                                    setScopeStatistics(null);
+                                    clearSelection();
+                                    setPreviewDoc(null);
+                                }
                                 setCurrentPage(1);
                             }
                             setSelectedCompanyIds(previous =>
@@ -1621,6 +1643,8 @@ export default function ArchivePageClient({
             <div className="bg-white rounded-lg border border-slate-200">
                 {archiveReturnEnabled && isRestoringArchive ? (
                     <p role="status" className="p-4 text-sm text-slate-600 dark:text-slate-300">Відновлюємо сторінку архіву…</p>
+                ) : selectionPending && !archiveLoadError ? (
+                    <p role="status" className="p-4 text-sm text-slate-600 dark:text-slate-300">Завантажуємо декларації вибраних компаній…</p>
                 ) : pilotLayout ? (
                     <ResponsivePilotView viewMode={viewMode} docs={paginatedDocs}
                         groups={groupByDate ? paginatedGroupedDocs : null}
@@ -1791,7 +1815,7 @@ export default function ArchivePageClient({
                     onToggle={event => setStatsExpanded(event.currentTarget.open)}>
                     <summary className="cursor-pointer px-4 py-3 font-semibold">Статистика вибірки</summary>
                     {statsExpanded && <div className="px-4 pb-4">
-                        {isStatsLoading || (!serverStatistics && !statsError)
+                        {selectionPending || isStatsLoading || (!serverStatistics && !statsError)
                             ? <p role="status">Завантажуємо статистику…</p>
                             : statsError ? <p role="alert">Не вдалося завантажити статистику.</p> : statsContent}
                     </div>}

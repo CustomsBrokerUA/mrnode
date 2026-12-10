@@ -171,3 +171,20 @@ it.each([
   expect(scope.getByText('Зверніться до власника компанії.')).toBeVisible();
   expect(scope.queryByRole('link', { name: 'Додати токен' })).not.toBeInTheDocument();
 });
+
+it.each([
+  { label: 'desktop', onPhone: false, rollout: true },
+  { label: 'legacy phone fallback', onPhone: true, rollout: false },
+])('shows an active owner their token settings and last successful check on $label', async ({ onPhone, rollout }) => {
+  phone = onPhone;
+  const rows = [{
+    ...items[0], customsStatus: { state: 'attention', lastSuccessfulAt: '2026-12-10T04:37:00.000Z' },
+  }];
+  companyMocks.fetch.mockResolvedValue({ success: true, companies: rows });
+  render(<CompaniesPageClient mobileCabinetRollout={rollout} />);
+  expect(await screen.findByText(/митниця не підтвердила доступ/)).toBeVisible();
+  expect(screen.getByText(/06:37 за Києвом/)).toHaveAttribute('datetime', '2026-12-10T04:37:00.000Z');
+  expect(screen.getByRole('link', { name: 'Перевірити налаштування токена' }))
+    .toHaveAttribute('href', '/dashboard/settings?section=company#customs-token');
+  expect(companyMocks.fetch).toHaveBeenCalledWith(false, true);
+});

@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { getDeclarations, getDeclarationsPaginated } from "@/actions/declarations";
 import { auth } from "@/auth";
 import { getArchiveFormContext } from "@/lib/archive-form-pilot-access";
+import { isArchiveFormRolloutEnabled } from "@/lib/archive-form-pilot";
 import ArchivePageClient from "./page-client";
 import ArchiveLoading from "./loading";
 
@@ -13,7 +14,8 @@ async function ArchiveContent() {
         const firstPage = await getDeclarationsPaginated(1, 20, {}, null, 'desc', 'list61', [pilot.companyId]);
         const userId = session?.user?.id || '';
         return <ArchivePageClient key={`${userId}:${pilot.companyId}`} declarations={firstPage.declarations}
-            activeCompanyId={pilot.companyId} archiveReturnUserId={userId} archiveFormPilot total={firstPage.total} totalPages={firstPage.totalPages} />;
+            activeCompanyId={pilot.companyId} archiveReturnUserId={userId} archiveFormPilot
+            archiveFormRollout={isArchiveFormRolloutEnabled()} total={firstPage.total} totalPages={firstPage.totalPages} />;
     }
     const activeCompanyId = session?.user?.activeCompanyId || '';
     const declarations = await getDeclarations();

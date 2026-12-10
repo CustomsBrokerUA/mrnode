@@ -28,9 +28,10 @@ interface CompanyFilterProps {
     activeCompanyId: string;
     enableMobileSheet?: boolean;
     waitForCompanyList?: boolean;
+    storageKey?: string;
 }
 
-export default function CompanyFilter({ onFilterChange, activeCompanyId, enableMobileSheet = false, waitForCompanyList = false }: CompanyFilterProps) {
+export default function CompanyFilter({ onFilterChange, activeCompanyId, enableMobileSheet = false, waitForCompanyList = false, storageKey = 'companyFilter' }: CompanyFilterProps) {
     const [companies, setCompanies] = useState<Company[]>([]);
     const [companiesLoaded, setCompaniesLoaded] = useState(false);
     const [selectedCompanyIds, setSelectedCompanyIds] = useState<string[]>([]);
@@ -56,7 +57,7 @@ export default function CompanyFilter({ onFilterChange, activeCompanyId, enableM
             const available = result.companies.map(({ id, name, edrpou }) => ({ id, name, edrpou }));
             setCompanies(available);
             try {
-                const stored = JSON.parse(localStorage.getItem('companyFilter') || 'null');
+                const stored = JSON.parse(localStorage.getItem(storageKey) || 'null');
                 if (stored?.mode === 'all') {
                     setFilterMode('all');
                     setSelectedCompanyIds(available.map(company => company.id));
@@ -73,7 +74,7 @@ export default function CompanyFilter({ onFilterChange, activeCompanyId, enableM
             setCompaniesLoaded(true);
         }).catch(() => {});
         return () => { mounted = false; };
-    }, []);
+    }, [storageKey]);
 
     useEffect(() => {
         if (!isOpen || useSheet) return;
@@ -110,7 +111,7 @@ export default function CompanyFilter({ onFilterChange, activeCompanyId, enableM
 
     const saveFilterToStorage = (ids: string[], mode: 'active' | 'selected' | 'all') => {
         try {
-            localStorage.setItem('companyFilter', JSON.stringify({
+            localStorage.setItem(storageKey, JSON.stringify({
                 selectedCompanyIds: ids,
                 mode
             }));

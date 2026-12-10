@@ -29,8 +29,10 @@ vi.mock('@/actions/companies', () => ({
 }));
 vi.mock('@/actions/notifications', () => ({
     getUserNotifications: async () => ({ notifications: [
-        { id: 'one', title: 'Оновлення', message: 'Тестове сповіщення', read: false, createdAt: '2026-12-07T10:00:00Z' },
-    ] }),
+        { id: 'one', title: 'Оновлення', message: 'Тестове сповіщення', read: false, status: 'notice', dismissedAt: null, createdAt: '2026-12-07T10:00:00Z' },
+    ], unreadCount: 1, hasMore: false }),
+    dismissNotification: vi.fn(),
+    respondToNotificationInvitation: vi.fn(),
     markNotificationAsRead: vi.fn(),
 }));
 vi.mock('@/actions/sync-incremental', () => ({ syncFromLastSync: mock.sync, triggerAutoSyncOnLogin: vi.fn() }));
@@ -82,6 +84,12 @@ describe('mobile workspace scope and controls', () => {
         expect(screen.getByRole('main')).toHaveStyle({ overflow: 'hidden' });
         const sync = within(sheet).getByRole('link', { name: 'Стан синхронізації' });
         expect(sync).toHaveAttribute('href', '/dashboard/sync');
+        const companies = within(sheet).getByRole('link', { name: 'Мої компанії' });
+        expect(companies).toHaveAttribute('href', '/dashboard/companies');
+        const icon = companies.querySelector('svg');
+        expect(icon).toHaveAttribute('aria-hidden', 'true');
+        expect(icon).toHaveAttribute('width', '19');
+        expect(icon).toHaveAttribute('height', '19');
         expect(screen.getByRole('link', { name: 'Архів МД' })).toHaveAttribute('aria-current', 'page');
         expect(screen.queryByTitle('Синхронізувати з останнього завантаження')).not.toBeInTheDocument();
         fireEvent(sheet, new Event('cancel', { cancelable: true }));

@@ -64,6 +64,70 @@ describe.skipIf(!configured)('email confirmation using the registration and invi
         } });
     }
 
+    it('classifies inbox before pagination, keeps dismissed invites actionable in history and scopes all actions to the recipient', async () => {
+        const bell = await import('@/actions/notifications');
+        const email = address('bell');
+        const { id: recipient } = await db.user.create({ data: { email, passwordHash: 'unused' } });
+        const { id: another } = await db.user.create({ data: { email: address('not-bell'), passwordHash: 'unused' } });
+        mocks.auth.mockResolvedValue({ user: { id: recipient, email } });
+        const expiresAt = new Date(Date.now() + 3_600_000);
+        const pending = await db.companyInvitation.create({ data: {
+            email, targetUserId: recipient, companyId, invitedBy: operator, token: randomBytes(32).toString('hex'),
+            role: 'VIEWER', expiresAt,
+        } });
+        const expired = await db.companyInvitation.create({ data: {
+            email, targetUserId: recipient, companyId, invitedBy: operator, token: randomBytes(32).toString('hex'),
+            role: 'VIEWER', expiresAt: new Date(0),
+        } });
+        const secure = await invitation(email, recipient);
+        const cancelled = await db.companyInvitation.create({ data: {
+            email, targetUserId: recipient, companyId, invitedBy: operator, token: randomBytes(32).toString('hex'),
+            role: 'VIEWER', expiresAt, status: 'CANCELLED',
+        } });
+        const put = (title: string, invite: { id: string; token: string }, createdAt: Date = new Date()) =>
+            db.notification.create({ data: { title, message: title, userId: recipient, createdAt,
+                type: 'COMPANY_INVITE', data: { invitationId: invite.id, token: invite.token } } });
+        const current = await put('Тестове активне запрошення', pending, new Date('2020-01-01Z'));
+        const safe = await put('Історичне захищене запрошення', secure);
+        const old = await put('Прострочене запрошення', expired);
+        const stopped = await put('Скасоване запрошення', cancelled);
+        const foreign = await db.notification.create({ data: { title: 'Інший отримувач', message: '', type: 'NOTICE', userId: another } });
+        await db.notification.createMany({ data: Array.from({ length: 21 }, (_, n) => ({
+            userId: recipient, type: 'NOTICE', title: 'Звичайне сповіщення ' + n, message: '', createdAt: new Date(),
+        })) });
+        let first = await bell.getUserNotifications();
+        expect(first).toMatchObject({ unreadCount: 22, hasMore: true });
+        expect('notifications' in first && first.notifications).toHaveLength(20);
+        const second = await bell.getUserNotifications('inbox', 2);
+        expect(second).toMatchObject({ unreadCount: 22, hasMore: false,
+            notifications: expect.arrayContaining([expect.objectContaining({ id: current.id, status: 'pending' })]) });
+        expect(JSON.stringify(second)).not.toContain(pending.token);
+
+        expect(await bell.respondToNotificationInvitation(old.id, 'accept')).toHaveProperty('error');
+        expect(await bell.respondToNotificationInvitation(stopped.id, 'reject')).toHaveProperty('error');
+        expect(await bell.respondToNotificationInvitation(safe.id, 'accept')).toHaveProperty('error');
+        expect(await bell.dismissNotification(foreign.id)).toHaveProperty('error');
+        expect(await bell.markNotificationAsRead(foreign.id)).toHaveProperty('error');
+        expect(await bell.markNotificationAsRead(current.id)).toEqual({ success: true });
+        expect(await bell.getUserNotifications('inbox', 2)).toMatchObject({ unreadCount: 21,
+            notifications: expect.arrayContaining([expect.objectContaining({ id: current.id, read: true, status: 'pending' })]) });
+
+        expect(await bell.dismissNotification(current.id)).toEqual({ success: true });
+        expect(await db.companyInvitation.findUnique({ where: { id: pending.id }, select: { status: true } }))
+            .toEqual({ status: 'PENDING' });
+        expect(await bell.getUserNotifications('history')).toMatchObject({ unreadCount: 21, notifications: expect.arrayContaining([
+            expect.objectContaining({ id: current.id, status: 'pending', dismissedAt: expect.any(String) }),
+            expect.objectContaining({ id: old.id, status: 'expired' }),
+            expect.objectContaining({ id: safe.id, status: 'verification' }),
+            expect.objectContaining({ id: stopped.id, status: 'cancelled' }),
+        ]) });
+        expect(await bell.respondToNotificationInvitation(current.id, 'accept')).toEqual({ success: true });
+        expect(await bell.getUserNotifications('history')).toMatchObject({ unreadCount: 21,
+            notifications: expect.arrayContaining([expect.objectContaining({ id: current.id, status: 'accepted' })]) });
+        first = await bell.getUserNotifications('inbox', 9);
+        expect(first).toEqual({ unreadCount: 21, hasMore: false, notifications: [] });
+    });
+
     it('normalizes the address, creates nothing before verification, and consumes the code once', async () => {
         const email = address('new');
         const started = await reg.beginRegistration(email.toUpperCase(), undefined, password);
