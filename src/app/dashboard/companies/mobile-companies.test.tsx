@@ -113,4 +113,19 @@ describe('FOP-only mobile companies', () => {
     expect(await screen.findByRole('heading', { name })).toHaveClass('truncate');
     expect(screen.queryByRole('button', { name: /^Інші дії:/ })).not.toBeInTheDocument();
   });
+
+  it('allows the optional mobile release without a pilot and keeps cards after changing the active company', async () => {
+    render(<CompaniesPageClient mobileCabinetRollout />);
+    expect(await screen.findByRole('heading', { name })).not.toHaveClass('truncate');
+    fireEvent.click(screen.getByRole('button', { name: 'Зробити активною' }));
+    await waitFor(() => expect(companyMocks.path.refresh).toHaveBeenCalled());
+    expect(screen.getByRole('button', { name: 'Інші дії: ' + items[1].name })).toBeVisible();
+  });
+
+  it('keeps the legacy company view on desktop even when the optional mobile release is set', async () => {
+    phone = false;
+    render(<CompaniesPageClient mobileCabinetRollout />);
+    expect(await screen.findByRole('heading', { name })).toHaveClass('truncate');
+    expect(screen.queryByRole('button', { name: /^Інші дії:/ })).not.toBeInTheDocument();
+  });
 });
