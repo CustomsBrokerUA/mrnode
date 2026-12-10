@@ -1,7 +1,7 @@
 import { auth } from '@/auth';
 import { getActiveCompanyWithAccess } from '@/lib/company-access';
 import { db } from '@/lib/db';
-import { getBackgroundSyncPilotCompanyWhere } from '@/lib/background-sync-config';
+import { getBackgroundSyncCompanyWhere } from '@/lib/background-sync-config';
 import { getBackgroundSyncStatus, recordBackgroundSyncPresence } from '@/lib/background-sync-worker';
 
 export const runtime = 'nodejs';
@@ -11,11 +11,11 @@ const respond = (data: unknown, status = 200) =>
     Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 
 async function handle(announcePresence: boolean) {
-    if (!getBackgroundSyncPilotCompanyWhere()) return respond({ enabled: false });
+    if (!getBackgroundSyncCompanyWhere()) return respond({ enabled: false });
     const access = await getActiveCompanyWithAccess();
     if (!access.success || !access.companyId || !access.role) return respond({ enabled: true, status: 'idle' }, 401);
     const companyId = access.companyId;
-    const scope = getBackgroundSyncPilotCompanyWhere();
+    const scope = getBackgroundSyncCompanyWhere();
     if (!scope) return respond({ enabled: false });
     // The shared demo account must not trigger the real Customs transport.
     const isDemo = announcePresence && (await auth())?.user?.email === 'test@gmail.com';

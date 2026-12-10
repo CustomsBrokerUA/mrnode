@@ -15,7 +15,7 @@ function isBeforePilotEnd(now: Date): boolean {
     return Number.isFinite(end.getTime()) && end.toISOString() === canonical && now < end;
 }
 
-/** Both browser requests and the durable worker must use this verified Company scope. */
+/** Legacy allowlist retained for the independent archive preview. */
 export function getBackgroundSyncPilotCompanyWhere(now = new Date()): Prisma.CompanyWhereInput | null {
     if (process.env.MRNODE_BACKGROUND_SYNC_ENABLED !== '1' || !isBeforePilotEnd(now)) return null;
     const ids = parseList(process.env.MRNODE_BACKGROUND_SYNC_COMPANY_IDS);
@@ -24,4 +24,18 @@ export function getBackgroundSyncPilotCompanyWhere(now = new Date()): Prisma.Com
     if (ids.length) allowed.push({ id: { in: ids } });
     if (codes.length) allowed.push({ edrpou: { in: codes } });
     return allowed.length ? { isActive: true, deletedAt: null, OR: allowed } : null;
+}
+
+/** Global availability is explicit and respects each company's existing settings. */
+export function getBackgroundSyncCompanyWhere(now = new Date()): Prisma.CompanyWhereInput | null {
+    if (process.env.MRNODE_BACKGROUND_SYNC_ENABLED !== '1') return null;
+    if (process.env.MRNODE_BACKGROUND_SYNC_ALL_OPTED_IN === '1') {
+        return {
+            isActive: true,
+            deletedAt: null,
+            customsToken: { not: null, notIn: [''] },
+            syncSettings: { path: ['autoSyncEnabled'], equals: true },
+        };
+    }
+    return getBackgroundSyncPilotCompanyWhere(now);
 }
