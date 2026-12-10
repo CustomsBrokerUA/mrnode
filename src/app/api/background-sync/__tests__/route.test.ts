@@ -169,6 +169,23 @@ it('trusts only a configured Render HTTP(S) origin across the internal proxy hos
     expect(mocks.record).toHaveBeenCalledExactlyOnceWith(company.id, 'test-only');
 });
 
+it('accepts first-party presence on the MRNode custom domain behind Render', async () => {
+    vi.stubEnv('RENDER_EXTERNAL_URL', 'https://mrnode.onrender.com');
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_ALL_WITH_TOKEN', '1');
+    mocks.access.mockResolvedValue({ success: true, companyId: company.id, role: 'OWNER' });
+    const origin = 'https://mrnode.brokerua.com';
+    const request = (value: string, site = 'same-origin') =>
+        new Request('http://localhost:10000/api/background-sync', {
+            method: 'POST', headers: { origin: value, 'sec-fetch-site': site },
+        });
+
+    expect((await POST(request(origin, 'cross-site'))).status).toBe(403);
+    expect((await POST(request('https://www.brokerua.com'))).status).toBe(403);
+    expect(mocks.record).not.toHaveBeenCalled();
+    expect((await POST(request(origin))).status).toBe(200);
+    expect(mocks.record).toHaveBeenCalledExactlyOnceWith(company.id, 'test-only');
+});
+
 it('writes presence only for the session company and ignores a posted company override', async () => {
     mocks.access.mockResolvedValue({ success: true, companyId: 'session-company', role: 'MEMBER' });
     const request = new Request(endpoint, { method: 'POST', body: JSON.stringify({ companyId: 'other-company' }) });
