@@ -17,9 +17,35 @@ export async function requestPasswordRecovery(input: unknown) {
     after(async () => {
         const config = recoveryConfig();
         const mailer = getPasswordRecoveryMailer();
-        if (!config || !mailer || !recoveryMayBeRequested(config, email)) return;
-        try { await issueRecoveryLink(db, config, email, mailer.sendLink); }
-        catch { console.warn('[password-recovery] request could not be processed'); }
+        const diagnostic = process.env.RENDER_EXTERNAL_URL === 'https://mrnode-google-pilot.onrender.com' &&
+            process.env.MRNODE_GOOGLE_RECOVERY_E2E === '1';
+        const record = (status: string) => { if (diagnostic) console.info('[google-recovery-stage]', status); };
+        if (diagnostic && email !== process.env.MRNODE_GOOGLE_PILOT_EMAIL?.trim().toLowerCase()) {
+            record('outside-test-account');
+            return;
+        }
+        if (!config) { record('configuration-unavailable'); return; }
+        if (!mailer) { record('mail-transport-unavailable'); return; }
+        if (!recoveryMayBeRequested(config, email)) { record('configuration-ineligible'); return; }
+        try {
+            if (diagnostic) {
+                const fixture = await db.user.findUnique({ where: { email }, select: {
+                    passwordHash: true, role: true, googleIdentity: { select: { canRecoverByEmail: true } },
+                } });
+                record(!fixture ? 'fixture-missing' : fixture.role === 'ADMIN' ? 'fixture-excluded' :
+                    fixture.passwordHash ? 'fixture-with-password' :
+                    fixture.googleIdentity?.canRecoverByEmail ? 'fixture-recoverable' : 'fixture-not-recoverable');
+            }
+            const accepted = await issueRecoveryLink(db, config, email, async (recipient, link) => {
+                record('provider-request');
+                await mailer.sendLink(recipient, link);
+                record('provider-accepted');
+            });
+            if (!accepted) record('link-not-sent');
+        } catch {
+            record('processing-error');
+            console.warn('[password-recovery] request could not be processed');
+        }
     });
     return { ok: true as const, message: RECOVERY_RESPONSE };
 }
