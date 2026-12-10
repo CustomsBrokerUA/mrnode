@@ -36,3 +36,9 @@ describe('account deletion preview', () => {
         expect(await getAccountDeletionImpact()).toEqual({ ok: false });
     });
 });
+
+it('does not query ownership after the signed-in profile is missing', async () => {
+    fixture.findUnique.mockResolvedValue(null);
+    expect(await getAccountDeletionImpact()).toEqual({ ok: false });
+    expect(fixture.count).not.toHaveBeenCalled();
+});
