@@ -13,6 +13,11 @@ export const GOOGLE_CALLBACK_PATH = "/api/auth/callback/google";
 const LEGACY_GOOGLE_ADMIN_ORIGIN = "https://mrnode.onrender.com";
 export const GOOGLE_ADMIN_CUSTOM_ORIGIN = "https://mrnode.brokerua.com";
 export const GOOGLE_ADMIN_CUSTOM_HOST = new URL(GOOGLE_ADMIN_CUSTOM_ORIGIN).host;
+// Used only to decide which controls are shown, not to authorize OAuth requests.
+export function showGoogleOnPageHost(config: { publicLogin?: boolean; origin: string }, host: string | null, forwardedHost: string | null) {
+    return !config.publicLogin || config.origin !== GOOGLE_ADMIN_CUSTOM_ORIGIN ||
+        (forwardedHost ?? host)?.toLowerCase() === GOOGLE_ADMIN_CUSTOM_HOST;
+}
 export const DEMO_EMAIL = "test@gmail.com";
 export const GOOGLE_ADMIN_EMAIL = "andrii@brokerua.com";
 export type GooglePilot = {
