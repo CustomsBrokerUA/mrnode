@@ -29,8 +29,10 @@ vi.mock('@/actions/companies', () => ({
 }));
 vi.mock('@/actions/notifications', () => ({
     getUserNotifications: async () => ({ notifications: [
-        { id: 'one', title: 'Оновлення', message: 'Тестове сповіщення', read: false, createdAt: '2026-12-07T10:00:00Z' },
-    ] }),
+        { id: 'one', title: 'Оновлення', message: 'Тестове сповіщення', read: false, status: 'notice', dismissedAt: null, createdAt: '2026-12-07T10:00:00Z' },
+    ], unreadCount: 1, hasMore: false }),
+    dismissNotification: vi.fn(),
+    respondToNotificationInvitation: vi.fn(),
     markNotificationAsRead: vi.fn(),
 }));
 vi.mock('@/actions/sync-incremental', () => ({ syncFromLastSync: mock.sync, triggerAutoSyncOnLogin: vi.fn() }));

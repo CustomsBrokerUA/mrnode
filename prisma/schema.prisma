@@ -404,6 +404,7 @@ model Notification {
   read      Boolean  @default(false)
   data      Json?    // { invitationId: string, companyId: string, ... }
   createdAt DateTime @default(now())
+  dismissedAt DateTime?
 
   @@index([userId])
   @@index([read])
