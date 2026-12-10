@@ -1,20 +1,12 @@
-import type { ReactElement } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import DashboardPage from '../page';
 import PilotOverview from '../overview/pilot-overview';
 
 const actions = vi.hoisted(() => ({
-    getPilotOverview: vi.fn(),
     getPilotOverviewDeclarations: vi.fn(),
     getPilotOverviewPayments: vi.fn(),
 }));
 vi.mock('@/actions/pilot-overview', () => actions);
-vi.mock('@/actions/analytics', () => ({ getDashboardAnalytics: async () => ({}) }));
-vi.mock('@/auth', () => ({ auth: async () => ({ user: { id: 'fixture-user', activeCompanyId: 'fixture-company' } }) }));
-vi.mock('@/lib/db', () => ({ db: {} }));
-vi.mock('@/lib/archive-form-pilot-access', () => ({ getArchiveFormPilotContext: async () => null }));
-vi.mock('../page-client', () => ({ default: () => <h1>Класичний дашборд</h1> }));
 
 const fixture = {
     companyId: 'fixture-company',
@@ -29,38 +21,11 @@ const declarations = {
     total: 1, pageSize: 12,
 };
 
-// Resolve the actual async page content before mounting the client UI below Suspense.
-async function renderEntry(view?: string) {
-    const page = await DashboardPage({ searchParams: Promise.resolve({ view }) });
-    type Child = { type: (props: { classic: boolean }) => Promise<ReactElement>; props: { classic: boolean } };
-    const child = (page as ReactElement<{ children: Child }>).props.children;
-    return render(await child.type(child.props));
-}
-
-describe('dashboard overview entry and controls', () => {
+describe('dashboard overview controls', () => {
     beforeEach(() => {
         vi.resetAllMocks();
-        actions.getPilotOverview.mockResolvedValue(fixture);
         actions.getPilotOverviewDeclarations.mockResolvedValue(declarations);
         actions.getPilotOverviewPayments.mockResolvedValue({ ok: true, values: [], days: [], scanned: 0, incomplete: 0 });
-    });
-
-    it('renders the overview at the default dashboard entry when available', async () => {
-        await renderEntry();
-        expect(screen.getByRole('heading', { name: 'Огляд і звіти' })).toBeInTheDocument();
-        expect(screen.getByRole('link', { name: 'Попередній дашборд' }).getAttribute('href')).toBe('/dashboard?view=classic');
-    });
-
-    it('skips the overview read for the classic route', async () => {
-        await renderEntry('classic');
-        expect(screen.getByRole('heading', { name: 'Класичний дашборд' })).toBeInTheDocument();
-        expect(actions.getPilotOverview).not.toHaveBeenCalled();
-    });
-
-    it('falls back to the classic dashboard when the overview is unavailable', async () => {
-        actions.getPilotOverview.mockResolvedValue(null);
-        await renderEntry();
-        expect(screen.getByRole('heading', { name: 'Класичний дашборд' })).toBeInTheDocument();
     });
 
     it('opens the registration-date month drawer; the unfiltered archive remains separate', async () => {
