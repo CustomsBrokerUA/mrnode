@@ -11,3 +11,10 @@ export function getArchiveFormPilotCompanyWhere(now = new Date()): Prisma.Compan
         !!process.env.MRNODE_BACKGROUND_SYNC_COMPANY_IDS?.trim()) return null;
     return getBackgroundSyncPilotCompanyWhere(now);
 }
+
+
+/** Dedicated archive rollout never widens the other experiments using the pilot scope. */
+export function getArchiveFormCompanyWhere(now = new Date()): Prisma.CompanyWhereInput | null {
+    if (process.env.MRNODE_ARCHIVE_FORM_ROLLOUT_ENABLED === '1') return { isActive: true, deletedAt: null };
+    return getArchiveFormPilotCompanyWhere(now);
+}

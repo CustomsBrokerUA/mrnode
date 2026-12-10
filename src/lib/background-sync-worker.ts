@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import { lockDeclarationChanges, normalizeCustomsRefs } from '@/lib/deleted-declarations';
-import { getBackgroundSyncPilotCompanyWhere } from './background-sync-config';
+import { getBackgroundSyncCompanyWhere } from './background-sync-config';
 import { countUnverifiedDays, getBackgroundSyncRecheckState, rememberBackgroundSyncListKind, selectBackgroundSyncList } from './background-sync-planner';
 import {
     BACKGROUND_SYNC_POLL_INTERVAL_MS, getBackgroundSyncHistoryFloor, getBackgroundSyncRetryDecision,
@@ -24,10 +24,10 @@ function credentialVersion(token: string): string {
 }
 
 async function isBackgroundSyncCompanyEnabled(companyId: string) {
-    const scope = getBackgroundSyncPilotCompanyWhere();
+    const scope = getBackgroundSyncCompanyWhere();
     if (!scope) return false;
     const company = await db.company.findFirst({ where: { ...scope, id: companyId }, select: { id: true } });
-    return !!company && !!getBackgroundSyncPilotCompanyWhere();
+    return !!company && !!getBackgroundSyncCompanyWhere();
 }
 
 export async function recordBackgroundSyncPresence(companyId: string, token: string, now = new Date()) {
@@ -178,18 +178,18 @@ function classify(failure: Failure, attempt: number, now: Date) {
 
 export async function runBackgroundSyncTick() {
     const started = new Date();
-    const scope = getBackgroundSyncPilotCompanyWhere(started);
+    const scope = getBackgroundSyncCompanyWhere(started);
     if (!scope) return;
     const state = await db.backgroundSyncState.findFirst({
         where: { company: scope, nextRunAt: { lte: started }, blockedReason: null },
         orderBy: [{ nextRunAt: 'asc' }, { companyId: 'asc' }],
         select: { companyId: true },
     });
-    if (!state || !getBackgroundSyncPilotCompanyWhere()) return;
+    if (!state || !getBackgroundSyncCompanyWhere()) return;
     const companyId = state.companyId;
     const leaseId = randomUUID();
     await db.backgroundSyncGate.createMany({ data: [{ id: GATE }], skipDuplicates: true });
-    if (!getBackgroundSyncPilotCompanyWhere()) return;
+    if (!getBackgroundSyncCompanyWhere()) return;
     const claim = await db.backgroundSyncGate.updateMany({
         where: { id: GATE, AND: [
             { OR: [{ leaseUntil: null }, { leaseUntil: { lte: started } }] },
@@ -208,7 +208,7 @@ export async function runBackgroundSyncTick() {
     timer.unref();
 
     try {
-        const activeScope = getBackgroundSyncPilotCompanyWhere();
+        const activeScope = getBackgroundSyncCompanyWhere();
         if (!activeScope) return;
         const run = await db.backgroundSyncState.findFirst({
             where: { companyId, company: activeScope },
@@ -228,9 +228,12 @@ export async function runBackgroundSyncTick() {
                     data: { leaseUntil: new Date(now.getTime() + LEASE_MS), ...(gateUntil ? { nextRequestAt: gateUntil } : {}) },
                 });
                 if (!lock.count) return;
-                // Do not commit checkpoints using credentials superseded while a request was in flight.
+                // Keep the request budget global, but only commit checkpoints
+                // for a still-eligible company and the same credential version.
+                const currentScope = getBackgroundSyncCompanyWhere(now);
+                if (!currentScope) return;
                 const current = await tx.backgroundSyncState.updateMany({
-                    where: { companyId, credentialVersion: run!.credentialVersion },
+                    where: { companyId, company: currentScope, credentialVersion: run!.credentialVersion },
                     data: { nextRunAt: now },
                 });
                 if (!current.count) return;
@@ -374,7 +377,7 @@ export async function runBackgroundSyncTick() {
 type ProcessState = { timer?: ReturnType<typeof setInterval>; running?: boolean };
 const processState = globalThis as typeof globalThis & { mrnodeBackgroundSync?: ProcessState };
 export function startBackgroundSyncWorker() {
-    if (!getBackgroundSyncPilotCompanyWhere()) return;
+    if (!getBackgroundSyncCompanyWhere()) return;
     const state = processState.mrnodeBackgroundSync ??= {};
     if (state.timer) return;
     const run = () => {

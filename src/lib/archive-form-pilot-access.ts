@@ -1,10 +1,17 @@
 import 'server-only';
 import { auth } from '@/auth';
 import { db } from '@/lib/db';
-import { getArchiveFormPilotCompanyWhere } from '@/lib/archive-form-pilot';
+import { getArchiveFormCompanyWhere, getArchiveFormPilotCompanyWhere } from '@/lib/archive-form-pilot';
 
-export async function getArchiveFormPilotContext() {
-    const scope = getArchiveFormPilotCompanyWhere();
+export function getArchiveFormPilotContext() {
+    return getScopedArchiveCompany(getArchiveFormPilotCompanyWhere());
+}
+
+export function getArchiveFormContext() {
+    return getScopedArchiveCompany(getArchiveFormCompanyWhere());
+}
+
+async function getScopedArchiveCompany(scope: ReturnType<typeof getArchiveFormCompanyWhere>) {
     if (!scope) return null;
     const email = (await auth())?.user?.email;
     if (!email) return null;

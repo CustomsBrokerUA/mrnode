@@ -48,10 +48,12 @@ export default function DashboardLayoutClient({
     children,
     userProfile,
     mobilePilotCompanyId,
+    automaticSyncOnly = false,
 }: {
     children: React.ReactNode;
     userProfile: UserProfile;
     mobilePilotCompanyId?: string;
+    automaticSyncOnly?: boolean;
 }) {
     const [isSidebarOpen, setIsSidebarOpen] = useState(true);
     const [isMobileNav, setIsMobileNav] = useState(false);
@@ -211,8 +213,8 @@ export default function DashboardLayoutClient({
 
     // Preserve the existing login behavior only while the server explicitly disables the new feature.
     const handleBackgroundSyncDisabled = useCallback(() => {
-        void triggerAutoSyncOnLogin().catch(() => {});
-    }, []);
+        if (!automaticSyncOnly) void triggerAutoSyncOnLogin().catch(() => {});
+    }, [automaticSyncOnly]);
 
     useEffect(() => {
         setRatesTodayLoading(true);
@@ -343,7 +345,7 @@ export default function DashboardLayoutClient({
                                     title={!isSidebarOpen ? item.label : undefined}
                                 >
                                     <item.icon className={`w-5 h-5 ${isActive ? 'text-white' : 'text-slate-500 dark:text-slate-400 group-hover:text-brand-blue dark:group-hover:text-white'}`} />
-                                    {isSidebarOpen && <span className="font-medium whitespace-nowrap">{item.label}</span>}
+                                    {isSidebarOpen && <span className="font-medium whitespace-nowrap">{automaticSyncOnly && item.href === '/dashboard/sync' ? 'Стан синхронізації' : item.label}</span>}
                                 </Link>
                             )
                         })}
@@ -483,14 +485,14 @@ export default function DashboardLayoutClient({
                                 </div>
                             </div>
                         </button>
-                        <button
+                        {!automaticSyncOnly && <button
                             onClick={handleQuickSync}
                             disabled={isSyncButtonLoading}
                             className="p-2 text-slate-500 dark:text-slate-400 hover:text-brand-blue dark:hover:text-brand-teal hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                             title="Синхронізувати з останнього завантаження"
                         >
                             <RefreshCw className={`w-5 h-5 ${isSyncButtonLoading ? 'animate-spin' : ''}`} />
-                        </button>
+                        </button>}
                         <NotificationsPopover />
                     </div>
                 </header>}

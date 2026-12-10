@@ -1,3 +1,4 @@
+import { isTokenBasedBackgroundSync } from "@/lib/background-sync-mode";
 import React from 'react';
 import { redirect } from 'next/navigation';
 import { db } from '@/lib/db';
@@ -34,6 +35,7 @@ export default async function SettingsNavigationPilotPage({ searchParams }: {
         area={area}
         showExportSettings={panel === 'export'}
         hasLocalPassword={google?.hasPassword ?? true}
+        automaticSyncOnly={isTokenBasedBackgroundSync()}
         googleSection={google ? <GoogleAccountSection {...google} message={null} /> : null}
     />;
 }

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { extractArchiveFormBoxes } from '@/lib/archive-form-boxes';
-import { getArchiveFormPilotCompanyWhere } from '@/lib/archive-form-pilot';
+import { getArchiveFormCompanyWhere, getArchiveFormPilotCompanyWhere } from '@/lib/archive-form-pilot';
 
 vi.mock('server-only', () => ({}));
 
@@ -60,4 +60,15 @@ describe('one-company form gate', () => {
         vi.stubEnv(key, value);
         expect(getArchiveFormPilotCompanyWhere(now)).toBeNull();
     });
+});
+
+it('rolls the archive out separately without silently enabling the background pilot', () => {
+    vi.stubEnv('MRNODE_ARCHIVE_FORM_ROLLOUT_ENABLED', '1');
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_ENABLED', '0');
+    try {
+        expect(getArchiveFormCompanyWhere()).toEqual({ isActive: true, deletedAt: null });
+        expect(getArchiveFormPilotCompanyWhere()).toBeNull();
+    } finally {
+        vi.unstubAllEnvs();
+    }
 });
