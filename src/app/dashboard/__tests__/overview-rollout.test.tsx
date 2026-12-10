@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import PilotOverview from '../overview/pilot-overview';
+import { AccountSecurityCard } from '@/components/settings/account-security-card';
 
 const actions = vi.hoisted(() => ({
     getPilotOverview: vi.fn(),
@@ -84,6 +85,34 @@ describe('dashboard overview controls', () => {
         await waitFor(() => expect(actions.getPilotOverviewPayments).toHaveBeenLastCalledWith(
             {from:'2026-01-31',to:'2026-02-28'},fixture.companyId,[fixture.companyId,other.id],
         ));
+    });
+
+    it('keeps eligible account advice above active, non-active and combined views and honors dismissal', async () => {
+        const other = {id:'other-company',name:'Інша компанія'};
+        actions.getPilotOverview
+            .mockResolvedValueOnce({...fixture, companyIds:[other.id], companies:[other]})
+            .mockResolvedValueOnce({...fixture, companyIds:[fixture.companyId,other.id], companies:[...fixture.companies,other]})
+            .mockResolvedValueOnce(fixture);
+        const dismissalKey = 'a'.repeat(64);
+        window.localStorage.removeItem('mrnode:account-security-card:' + dismissalKey);
+        render(<>
+            <AccountSecurityCard suggestion="google" dismissalKey={dismissalKey}/>
+            <PilotOverview snapshot={{...fixture,canSelectCompanies:true}} />
+        </>);
+        const card = await screen.findByRole('complementary', { name:'Додатковий спосіб входу до MRNode' });
+        const heading = screen.getByRole('heading', { name:'Огляд і звіти' });
+        expect(card.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+        expect(screen.getByText('Компанії в огляді: Поточна компанія.')).toBeVisible();
+        fireEvent.click(screen.getByRole('button',{name:'Інша'}));
+        await screen.findByText('Компанії в огляді: Інша компанія.');
+        expect(screen.getByRole('complementary')).toBe(card);
+        fireEvent.click(screen.getByRole('button',{name:'Всі'}));
+        await screen.findByText('Компанії в огляді: Поточна компанія, Інша компанія.');
+        expect(screen.getByRole('complementary')).toBe(card);
+        fireEvent.click(screen.getByRole('button',{name:'Більше не показувати цю пораду'}));
+        fireEvent.click(screen.getByRole('button',{name:'Активна'}));
+        await screen.findByText('Компанії в огляді: Поточна компанія.');
+        expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
     });
 
     it('does not show stale or active data when the requested companies are unavailable', async () => {

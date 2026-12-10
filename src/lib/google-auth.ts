@@ -133,9 +133,15 @@ export async function currentGoogleAccount(userId: string) {
     return user;
 }
 
-export async function googleSettings(userId: string) {
-    const config = googleAuthConfig();
-    const user = await currentGoogleAccount(userId);
+export function googleSettingsCapabilities(
+    user: Awaited<ReturnType<typeof currentGoogleAccount>>,
+    config: ReturnType<typeof googleAuthConfig>,
+) {
     return { enabled: !!config && !!user && eligibleGoogleUser(user, config),
         linked: !!user?.googleIdentity, hasPassword: user?.passwordHash != null };
+}
+
+export async function googleSettings(userId: string) {
+    const config = googleAuthConfig();
+    return googleSettingsCapabilities(await currentGoogleAccount(userId), config);
 }
