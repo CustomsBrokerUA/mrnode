@@ -27,7 +27,7 @@ describe('pilot server actions', () => {
             savePilotPassword(input), savePilotProfile(input)]);
         expect(v.read).toHaveBeenCalledWith('approved-fop');
         expect(v.sync).toHaveBeenCalledWith(input, 'approved-fop');
-        expect(v.token).toHaveBeenCalledWith(input, 'approved-fop');
+        expect(v.token).toHaveBeenCalledWith(input, 'approved-fop', true);
         expect(v.password).toHaveBeenCalledWith(input);
         expect(v.profile).toHaveBeenCalledWith(input);
     });

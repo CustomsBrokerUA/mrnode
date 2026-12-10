@@ -58,29 +58,13 @@ export default function DashboardPageClient({
         }
     }, [initialAnalytics]);
 
-    const [dashboardSettings] = useState(() => {
-        if (typeof window !== 'undefined') {
-            const saved = localStorage.getItem('dashboardSettings');
-            if (saved) {
-                try {
-                    return JSON.parse(saved);
-                } catch {
-                }
-            }
-        }
-        return {
-            statsGrid: true,
-            statsCards: {
-                total: true,
-                customsValue: true,
-                items: true
-            },
-            trendsChart: true,
-            comparisonCard: true,
-            financialSummary: true,
-            topCustomsOffices: true,
-            topDeclarationTypes: true,
-        };
+    const [dashboardSettings, setDashboardSettings] = useState({
+        statsGrid: true,
+        trendsChart: true,
+        comparisonCard: true,
+        financialSummary: true,
+        topCustomsOffices: true,
+        topDeclarationTypes: true,
     });
 
     const refreshAnalytics = useCallback(async (companyIds?: string[], range?: string, custom?: { from?: string; to?: string }) => {
@@ -174,16 +158,27 @@ export default function DashboardPageClient({
         refreshAnalytics(undefined, dateRange);
     }, [dateRange, customDates.from, customDates.to, selectedCompanyIds, refreshAnalytics]);
 
-    // Listen for storage changes to update settings
     useEffect(() => {
-        const handleStorageChange = () => {
-            // Placeholder for updates if needed
+        const readDashboardSettings = () => {
+            const defaults = {
+                statsGrid: true, trendsChart: true, comparisonCard: true, financialSummary: true,
+                topCustomsOffices: true, topDeclarationTypes: true,
+            };
+            try {
+                const saved: unknown = JSON.parse(localStorage.getItem('dashboardSettings') ?? 'null');
+                for (const key of Object.keys(defaults) as Array<keyof typeof defaults>) {
+                    const value = saved && typeof saved === 'object' && key in saved ? (saved as Record<string, unknown>)[key] : undefined;
+                    if (typeof value === 'boolean') defaults[key] = value;
+                }
+            } catch { /* Keep defaults if storage is unavailable or invalid. */ }
+            setDashboardSettings(defaults);
         };
-        window.addEventListener('storage', handleStorageChange);
-        window.addEventListener('dashboardSettingsUpdated', handleStorageChange);
+        readDashboardSettings();
+        window.addEventListener('storage', readDashboardSettings);
+        window.addEventListener('dashboardSettingsUpdated', readDashboardSettings);
         return () => {
-            window.removeEventListener('storage', handleStorageChange);
-            window.removeEventListener('dashboardSettingsUpdated', handleStorageChange);
+            window.removeEventListener('storage', readDashboardSettings);
+            window.removeEventListener('dashboardSettingsUpdated', readDashboardSettings);
         };
     }, []);
 
@@ -397,20 +392,20 @@ export default function DashboardPageClient({
             </div>
 
             {/* Top Lists */}
-            {dashboardSettings.topCustomsOffices && dashboardSettings.topDeclarationTypes && (
+            {(dashboardSettings.topCustomsOffices || dashboardSettings.topDeclarationTypes) && (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                    <TopListCard
+                    {dashboardSettings.topCustomsOffices && <TopListCard
                         title="Топ митниць"
                         data={analytics.topCustomsOffices || []}
                         labelKey="office"
                         icon={BarChart3}
-                    />
-                    <TopListCard
+                    />}
+                    {dashboardSettings.topDeclarationTypes && <TopListCard
                         title="Типи декларацій"
                         data={analytics.topDeclarationTypes || []}
                         labelKey="type"
                         icon={FileText}
-                    />
+                    />}
                 </div>
             )}
         </div>

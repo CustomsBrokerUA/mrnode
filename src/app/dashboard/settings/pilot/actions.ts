@@ -20,7 +20,7 @@ export async function savePilotPassword(formData: FormData) {
 export async function savePilotCustomsToken(formData: FormData) {
     const companyId = await verifiedEditableCompanyId();
     if (!companyId) return { success: false, error: unavailable } as const;
-    return updateCustomsToken(formData, companyId);
+    return updateCustomsToken(formData, companyId, true);
 }
 
 export async function readPilotSync() {

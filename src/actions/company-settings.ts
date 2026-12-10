@@ -55,8 +55,8 @@ export async function getSyncSettings(expectedCompanyId?: string): Promise<{ suc
             return { success: false, error: "Активна компанія не встановлена" };
         }
 
-        if (expectedCompanyId && (access.companyId !== expectedCompanyId || access.role !== 'OWNER')) {
-            return { success: false, error: "Активна компанія змінилася. Відкрийте пілот знову." };
+        if (expectedCompanyId && access.companyId !== expectedCompanyId) {
+            return { success: false, error: "Активна компанія змінилася. Відкрийте налаштування знову." };
         }
         
         const company = await db.company.findUnique({
@@ -106,7 +106,7 @@ export async function updateSyncSettings(formData: FormData, expectedCompanyId?:
         }
 
         if (expectedCompanyId && (access.companyId !== expectedCompanyId || !session.user.id)) {
-            return { success: false, error: "Активна компанія змінилася. Відкрийте пілот знову." };
+            return { success: false, error: "Активна компанія змінилася. Відкрийте налаштування знову." };
         }
 
         // Тільки OWNER може змінювати налаштування синхронізації
@@ -120,31 +120,17 @@ export async function updateSyncSettings(formData: FormData, expectedCompanyId?:
         const requestDelay = parseInt(formData.get('requestDelay') as string) || 1;
         const chunkSize = parseInt(formData.get('chunkSize') as string) || 7;
         
-        const emailNotifications = {
-            onSyncComplete: formData.get('emailNotifications.onSyncComplete') === 'true' || formData.get('emailNotifications.onSyncComplete') === 'on',
-            onSyncError: formData.get('emailNotifications.onSyncError') === 'true' || formData.get('emailNotifications.onSyncError') === 'on',
-            onCriticalError: formData.get('emailNotifications.onCriticalError') === 'true' || formData.get('emailNotifications.onCriticalError') === 'on',
-        };
-        
-        const browserNotifications = formData.get('browserNotifications') === 'true' || formData.get('browserNotifications') === 'on';
-
         // Validate
         if (requestDelay < 1 || requestDelay > 10) {
             return { success: false, error: "Затримка між запитами має бути від 1 до 10 секунд" };
         }
 
         if (![3, 7, 14, 30].includes(chunkSize)) {
-            return { success: false, error: "Розмір chunk має бути 3, 7, 14 або 30 днів" };
+            return { success: false, error: "Кількість днів в одному запиті має бути 3, 7, 14 або 30" };
         }
 
-        const settings = {
-            autoSyncEnabled,
-            showEeDeclarations,
-            requestDelay,
-            chunkSize,
-            // These controls are not shown in the pilot. Preserve their stored values.
-            ...(expectedCompanyId ? {} : { emailNotifications, browserNotifications }),
-        };
+        // The notification controls were never active. Leave stored flags unchanged.
+        const settings = { autoSyncEnabled, showEeDeclarations, requestDelay, chunkSize };
 
         const currentCompany = await db.company.findUnique({
             where: { id: access.companyId },
