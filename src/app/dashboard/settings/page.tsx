@@ -4,13 +4,12 @@ import { googleSettings } from "@/lib/google-auth";
 import { googleMessage } from "@/lib/google-auth-policy";
 import { getUserProfile } from "@/actions/user";
 import { getCompanyInfo } from "@/actions/company";
-import { getArchiveFormPilotContext } from "@/lib/archive-form-pilot-access";
 import SettingsPageClient from "./page-client";
 
-export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ google?: string | string[] }> }) {
+export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ google?: string | string[]; section?: string | string[]; panel?: string | string[] }> }) {
     const [session, params] = await Promise.all([auth(), searchParams]);
-    const [userProfile, companyInfo, pilot, google] = await Promise.all([
-        getUserProfile(), getCompanyInfo(), getArchiveFormPilotContext(),
+    const [userProfile, companyInfo, google] = await Promise.all([
+        getUserProfile(), getCompanyInfo(),
         session?.user?.id ? googleSettings(session.user.id) : null,
     ]);
 
@@ -24,8 +23,9 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         );
     }
 
-    return <SettingsPageClient userProfile={userProfile} companyInfo={companyInfo}
-        settingsPilot={!!pilot && pilot.companyId === companyInfo?.id}
+    return <SettingsPageClient key={companyInfo?.id ?? "personal"} userProfile={userProfile} companyInfo={companyInfo}
+        area={params.section === "appearance" || params.section === "company" ? params.section : "account"}
+        showExportSettings={params.panel === "export"}
         hasLocalPassword={google?.hasPassword ?? true}
         googleSection={google ? <GoogleAccountSection {...google} message={params.google === "linked" && !google.linked || params.google === "password-set" && !google.hasPassword ? null : googleMessage(params.google)} /> : null} />;
 }

@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useState, useTransition } from "react";
+import Link from "next/link";
+import type { CompanyRole } from "@/lib/company-access";
 import { useRouter } from "next/navigation";
 import { Button, Input, Card, CardContent, CardHeader, CardTitle, CardDescription, Label } from "@/components/ui";
 import { Save, Lock, Eye, EyeOff, AlertCircle, CheckCircle2, Key, Building2, HelpCircle, FileSpreadsheet } from "lucide-react";
@@ -9,7 +11,7 @@ import { updateCustomsToken } from "@/actions/company";
 import { getSyncSettings, updateSyncSettings, type SyncSettings } from "@/actions/company-settings";
 import CustomsTokenInstructionModal from "@/components/customs-token-instruction-modal";
 import { DEFAULT_EXPORT_COLUMNS } from "@/app/dashboard/archive/constants";
-import { RefreshCw, Settings as SettingsIcon, Bell, Clock, LayoutGrid, Table, List, Monitor, BarChart3, PieChart, TrendingUp, DollarSign, Users, Building, FileText, Sun, Moon, GripVertical } from "lucide-react";
+import { RefreshCw, Settings as SettingsIcon, LayoutGrid, Table, List, Monitor, BarChart3, PieChart, TrendingUp, DollarSign, Users, Building, FileText, Sun, Moon, GripVertical } from "lucide-react";
 import { DeleteAccountSection } from "@/components/settings/delete-account-section";
 
 // D&D Kit imports
@@ -35,11 +37,6 @@ type UserProfile = {
     fullName: string | null;
     email: string;
     createdAt: Date;
-    company: {
-        id: string;
-        name: string;
-        edrpou: string;
-    } | null;
 } | null;
 
 type CompanyInfo = {
@@ -47,20 +44,34 @@ type CompanyInfo = {
     name: string;
     edrpou: string;
     hasToken: boolean;
+    role?: CompanyRole;
     isActive: boolean;
     createdAt: Date;
 } | null;
 
+export type SettingsArea = 'account' | 'appearance' | 'company';
+
+const areas = [
+    { id: 'account', title: 'Акаунт', description: 'Профіль і вхід' },
+    { id: 'appearance', title: 'Вигляд', description: 'Тема, архів і Excel' },
+    { id: 'company', title: 'Компанія', description: 'Митниця та дані' },
+] as const;
+
+const areaLinkClass = "min-w-0 rounded-lg border px-2 py-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-teal sm:px-4";
+const secondaryLinkClass = "inline-flex min-h-11 items-center rounded-md px-2 text-sm font-semibold text-brand-blue underline underline-offset-4 dark:text-brand-teal focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-teal";
+
 export default function SettingsPageClient({
     userProfile,
     companyInfo,
-    settingsPilot = false,
+    area = 'account',
+    showExportSettings = false,
     hasLocalPassword = true,
     googleSection
 }: {
     userProfile: UserProfile;
     companyInfo: CompanyInfo;
-    settingsPilot?: boolean;
+    area?: SettingsArea;
+    showExportSettings?: boolean;
     hasLocalPassword?: boolean;
     googleSection?: React.ReactNode;
 }) {
@@ -122,7 +133,6 @@ export default function SettingsPageClient({
     // Interface settings state
     const [itemsPerPage, setItemsPerPage] = useState<number>(20);
     const [viewMode, setViewMode] = useState<'table' | 'cards' | 'compact'>('table');
-    const [defaultTab, setDefaultTab] = useState<'list60' | 'list61'>('list61');
     const [interfaceMessage, setInterfaceMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null);
 
     // Dashboard settings state
@@ -228,10 +238,6 @@ export default function SettingsPageClient({
             const savedViewMode = localStorage.getItem('archiveViewMode') as 'table' | 'cards' | 'compact';
             if (savedViewMode) setViewMode(savedViewMode);
 
-            const savedDefaultTab = localStorage.getItem('archiveActiveTab') as 'list60' | 'list61';
-            if (savedDefaultTab) setDefaultTab(savedDefaultTab);
-
-            // Dashboard Settings
             const savedDashboard = localStorage.getItem('dashboardSettings');
             if (savedDashboard) {
                 try {
@@ -259,13 +265,30 @@ export default function SettingsPageClient({
         }
     }, [theme, isThemeLoaded]);
 
-    // Load sync settings on mount
+    const companyId = companyInfo?.id;
+    const canEditSync = companyInfo?.role === 'OWNER';
+    const canEditToken = canEditSync || companyInfo?.role === 'MEMBER';
+    const [syncCompanyId, setSyncCompanyId] = useState<string | undefined>();
+
     React.useEffect(() => {
-        loadSyncSettings();
-    }, []);
+        if (area !== 'company' || !companyId) return;
+        let active = true;
+        getSyncSettings(companyId).then(result => {
+            if (active) {
+                setSyncSettings(result.success && result.settings ? result.settings : null);
+                setSyncCompanyId(companyId);
+            }
+        }).catch(() => {
+            if (active) {
+                setSyncSettings(null);
+                setSyncCompanyId(companyId);
+            }
+        });
+        return () => { active = false; };
+    }, [area, companyId]);
 
     const loadSyncSettings = async () => {
-        const result = await getSyncSettings();
+        const result = await getSyncSettings(companyId);
         if (result.success && result.settings) {
             setSyncSettings(result.settings);
         }
@@ -342,7 +365,8 @@ export default function SettingsPageClient({
             const formData = new FormData();
             formData.append('customsToken', customsToken.trim());
 
-            const result = await updateCustomsToken(formData);
+            if (!companyId) return;
+            const result = await updateCustomsToken(formData, companyId);
 
             if (result?.error) {
                 setTokenMessage({ type: 'error', text: result.error });
@@ -360,9 +384,22 @@ export default function SettingsPageClient({
         <div className="space-y-6 max-w-4xl mx-auto">
             <div>
                 <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">Налаштування</h1>
-                <p className="text-slate-500 dark:text-slate-400">Керування профілем та безпекою</p>
+                <p className="text-slate-500 dark:text-slate-400">Особисті налаштування та правила активної компанії</p>
             </div>
 
+            <nav aria-label="Розділи налаштувань" className="grid grid-cols-3 gap-2">
+                {areas.map(item => (
+                    <Link key={item.id} href={item.id === 'account' ? '/dashboard/settings' : `/dashboard/settings?section=${item.id}`}
+                        aria-current={area === item.id ? 'page' : undefined}
+                        className={`${areaLinkClass} ${area === item.id
+                            ? 'border-brand-blue bg-blue-50 text-brand-blue dark:border-brand-teal dark:bg-slate-800 dark:text-brand-teal'
+                            : 'border-slate-200 bg-white text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100'}`}>
+                        <span className="block font-semibold">{item.title}</span>
+                        <span className="hidden text-xs sm:block">{item.description}</span>
+                    </Link>
+                ))}
+            </nav>
+            {area === 'account' && <section aria-label="Акаунт" className="min-w-0 space-y-4">
             {/* Profile Settings */}
             <Card>
                 <CardHeader>
@@ -382,7 +419,7 @@ export default function SettingsPageClient({
                             />
                         </div>
                         <div className="space-y-2">
-                            <Label htmlFor="email">Email</Label>
+                            <Label htmlFor="email">Електронна пошта для входу</Label>
                             <Input
                                 id="email"
                                 value={userProfile?.email || ''}
@@ -390,25 +427,6 @@ export default function SettingsPageClient({
                                 className="bg-slate-50 dark:bg-slate-800"
                             />
                         </div>
-                        <div className="space-y-2">
-                            <Label htmlFor="company">Компанія</Label>
-                            <Input
-                                id="company"
-                                value={userProfile?.company?.name || 'Не вказано'}
-                                disabled
-                                className="bg-slate-50 dark:bg-slate-800"
-                            />
-                        </div>
-                        <div className="space-y-2">
-                            <Label htmlFor="createdAt">Дата реєстрації</Label>
-                            <Input
-                                id="createdAt"
-                                value={userProfile?.createdAt ? new Date(userProfile.createdAt).toLocaleDateString('uk-UA') : ''}
-                                disabled
-                                className="bg-slate-50 dark:bg-slate-800"
-                            />
-                        </div>
-
                         {profileMessage && (
                             <div className={`flex items-center gap-2 p-3 rounded-lg ${profileMessage.type === 'success'
                                 ? 'bg-green-50 text-green-800 border border-green-200'
@@ -541,138 +559,234 @@ export default function SettingsPageClient({
                 </CardContent>
             </Card>}
 
-            {/* Company Settings */}
-            {companyInfo && (
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="flex items-center gap-2">
-                            <Building2 className="w-5 h-5" />
-                            Налаштування компанії
-                        </CardTitle>
-                        <CardDescription>Керування даними компанії та токеном митниці</CardDescription>
-                    </CardHeader>
-                    <CardContent className="space-y-4">
-                        <div className="space-y-2">
-                            <Label htmlFor="companyName">Назва компанії</Label>
-                            <Input
-                                id="companyName"
-                                value={companyInfo.name}
-                                disabled
-                                className="bg-slate-50 dark:bg-slate-800"
-                            />
-                        </div>
-                        <div className="space-y-2">
-                            <Label htmlFor="edrpou">ЄДРПОУ</Label>
-                            <Input
-                                id="edrpou"
-                                value={companyInfo.edrpou}
-                                disabled
-                                className="bg-slate-50 dark:bg-slate-800"
-                            />
-                        </div>
-                        <div className="space-y-2">
-                            <Label htmlFor="companyStatus">Статус</Label>
-                            <Input
-                                id="companyStatus"
-                                value={companyInfo.isActive ? 'Активна' : 'Неактивна'}
-                                disabled
-                                className="bg-slate-50 dark:bg-slate-800"
-                            />
-                        </div>
-                        <div className="space-y-2">
-                            <Label htmlFor="companyCreated">Дата реєстрації компанії</Label>
-                            <Input
-                                id="companyCreated"
-                                value={new Date(companyInfo.createdAt).toLocaleDateString('uk-UA')}
-                                disabled
-                                className="bg-slate-50 dark:bg-slate-800"
-                            />
-                        </div>
-                    </CardContent>
-                </Card>
+            {/* Danger Zone: Account Deletion */}
+            {hasLocalPassword ? <DeleteAccountSection /> : (
+                <Card><CardHeader><CardTitle>Видалення облікового запису</CardTitle>
+                    <CardDescription>Для підтвердження видалення <a href="#google-account" className="underline">спочатку створіть пароль</a>.</CardDescription>
+                </CardHeader></Card>
             )}
 
-            {/* Customs Token Settings */}
-            {companyInfo && (
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="flex items-center gap-2">
-                            <Key className="w-5 h-5" />
-                            Токен митниці
-                        </CardTitle>
-                        <CardDescription>
-                            {companyInfo.hasToken
-                                ? "Оновіть токен для роботи з API Державної Митної Служби"
-                                : "Встановіть токен для роботи з API Державної Митної Служби"
-                            }
-                        </CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                        <form onSubmit={handleTokenSubmit} className="space-y-4">
-                            <div className="space-y-2">
-                                <div className="flex items-center gap-2">
-                                    <Label htmlFor="customsToken">
-                                        Токен митниці {companyInfo.hasToken && <span className="text-xs text-slate-500">(Токен встановлено)</span>}
-                                    </Label>
-                                    <button
-                                        type="button"
-                                        onClick={() => setIsTokenModalOpen(true)}
-                                        className="text-slate-400 hover:text-brand-teal transition-colors"
-                                        title="Як отримати токен?"
-                                    >
-                                        <HelpCircle className="w-4 h-4" />
-                                    </button>
-                                </div>
-                                <div className="relative">
-                                    <Input
-                                        id="customsToken"
-                                        type={showToken ? "text" : "password"}
-                                        value={customsToken}
-                                        onChange={(e) => setCustomsToken(e.target.value)}
-                                        placeholder={companyInfo.hasToken ? "Введіть новий токен" : "Введіть токен митниці"}
-                                        disabled={isPendingToken}
-                                        required
-                                    />
-                                    <button
-                                        type="button"
-                                        onClick={() => setShowToken(!showToken)}
-                                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-                                        disabled={isPendingToken}
-                                    >
-                                        {showToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                                    </button>
-                                </div>
-                                <p className="text-xs text-slate-500">
-                                    Токен використовується для автентифікації при запитах до API митниці.
-                                    Зберігається у зашифрованому вигляді.
-                                </p>
+            </section>}
+            {area === 'appearance' && <section aria-label="Вигляд" className="min-w-0 space-y-4">
+            {/* Interface Settings */}
+            <Card>
+                <CardHeader>
+                    <CardTitle className="flex items-center gap-2">
+                        <Monitor className="w-5 h-5" />
+                        Налаштування інтерфейсу
+                    </CardTitle>
+                    <CardDescription>Тема діє в цьому браузері. Вигляд архіву зберігається до виходу з акаунта.</CardDescription>
+                </CardHeader>
+                <CardContent>
+                    <div className="space-y-6">
+                        {/* Items per page */}
+                        <div className="space-y-2">
+                            <Label htmlFor="itemsPerPage">Кількість елементів на сторінці</Label>
+                            <select
+                                id="itemsPerPage"
+                                value={itemsPerPage}
+                                onChange={(e) => {
+                                    const value = parseInt(e.target.value, 10);
+                                    setItemsPerPage(value);
+                                    if (typeof window !== 'undefined') {
+                                        localStorage.setItem('archiveItemsPerPage', value.toString());
+                                        setInterfaceMessage({
+                                            type: 'success',
+                                            text: 'Налаштування збережено. Зміни застосуються при наступному відкритті архіву.'
+                                        });
+                                        setTimeout(() => setInterfaceMessage(null), 3000);
+                                    }
+                                }}
+                                className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue focus:border-transparent"
+                            >
+                                <option value={20}>20 (за замовчуванням)</option>
+                                <option value={50}>50</option>
+                                <option value={100}>100</option>
+                                <option value={200}>200</option>
+                            </select>
+                            <p className="text-xs text-slate-500 dark:text-slate-400">
+                                Кількість декларацій, які відображаються на одній сторінці в архіві
+                            </p>
+                        </div>
+
+                        {/* View mode */}
+                        <div className="space-y-2">
+                            <Label>Режим відображення за замовчуванням</Label>
+                            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setViewMode('table');
+                                        if (typeof window !== 'undefined') {
+                                            localStorage.setItem('archiveViewMode', 'table');
+                                            setInterfaceMessage({
+                                                type: 'success',
+                                                text: 'Режим відображення збережено. Зміни застосуються при наступному відкритті архіву.'
+                                            });
+                                            setTimeout(() => setInterfaceMessage(null), 3000);
+                                        }
+                                    }}
+                                    className={`flex flex-col items-center gap-2 p-4 rounded-lg border-2 transition-all ${viewMode === 'table'
+                                        ? 'border-brand-blue bg-blue-50 dark:bg-blue-900/30 text-brand-blue dark:text-blue-300'
+                                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700'
+                                        }`}
+                                >
+                                    <Table className="w-6 h-6" />
+                                    <span className="text-sm font-medium">Таблиця</span>
+                                </button>
+
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setViewMode('cards');
+                                        if (typeof window !== 'undefined') {
+                                            localStorage.setItem('archiveViewMode', 'cards');
+                                            setInterfaceMessage({
+                                                type: 'success',
+                                                text: 'Режим відображення збережено. Зміни застосуються при наступному відкритті архіву.'
+                                            });
+                                            setTimeout(() => setInterfaceMessage(null), 3000);
+                                        }
+                                    }}
+                                    className={`flex flex-col items-center gap-2 p-4 rounded-lg border-2 transition-all ${viewMode === 'cards'
+                                        ? 'border-brand-blue bg-blue-50 dark:bg-blue-900/30 text-brand-blue dark:text-blue-300'
+                                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700'
+                                        }`}
+                                >
+                                    <LayoutGrid className="w-6 h-6" />
+                                    <span className="text-sm font-medium">Картки</span>
+                                </button>
+
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setViewMode('compact');
+                                        if (typeof window !== 'undefined') {
+                                            localStorage.setItem('archiveViewMode', 'compact');
+                                            setInterfaceMessage({
+                                                type: 'success',
+                                                text: 'Режим відображення збережено. Зміни застосуються при наступному відкритті архіву.'
+                                            });
+                                            setTimeout(() => setInterfaceMessage(null), 3000);
+                                        }
+                                    }}
+                                    className={`flex flex-col items-center gap-2 p-4 rounded-lg border-2 transition-all ${viewMode === 'compact'
+                                        ? 'border-brand-blue bg-blue-50 dark:bg-blue-900/30 text-brand-blue dark:text-blue-300'
+                                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700'
+                                        }`}
+                                >
+                                    <List className="w-6 h-6" />
+                                    <span className="text-sm font-medium">Компактний</span>
+                                </button>
                             </div>
+                            <p className="text-xs text-slate-500 dark:text-slate-400">
+                                Режим відображення, який буде використовуватися за замовчуванням при відкритті архіву
+                            </p>
+                        </div>
 
-                            {tokenMessage && (
-                                <div className={`flex items-center gap-2 p-3 rounded-lg ${tokenMessage.type === 'success'
-                                    ? 'bg-green-50 text-green-800 border border-green-200'
-                                    : 'bg-red-50 text-red-800 border border-red-200'
-                                    }`}>
-                                    {tokenMessage.type === 'success' ? (
-                                        <CheckCircle2 className="w-5 h-5" />
-                                    ) : (
-                                        <AlertCircle className="w-5 h-5" />
-                                    )}
-                                    <span className="text-sm">{tokenMessage.text}</span>
-                                </div>
-                            )}
+                        {/* Theme */}
+                        <div className="space-y-2 border-t border-slate-200 dark:border-slate-700 pt-4">
+                            <Label>Тема оформлення</Label>
+                            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setTheme('light');
+                                        applyTheme('light');
+                                        if (typeof window !== 'undefined') {
+                                            localStorage.setItem('appTheme', 'light');
+                                            window.dispatchEvent(new Event('appThemeUpdated'));
+                                            setInterfaceMessage({
+                                                type: 'success',
+                                                text: 'Світла тема застосована'
+                                            });
+                                            setTimeout(() => setInterfaceMessage(null), 3000);
+                                        }
+                                    }}
+                                    className={`flex flex-col items-center gap-2 p-4 rounded-lg border-2 transition-all ${theme === 'light'
+                                        ? 'border-brand-blue bg-blue-50 dark:bg-blue-900/30 text-brand-blue dark:text-blue-300'
+                                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700'
+                                        }`}
+                                    suppressHydrationWarning
+                                >
+                                    <Sun className="w-6 h-6" />
+                                    <span className="text-sm font-medium">Світла</span>
+                                </button>
 
-                            <div className="pt-2 flex justify-end">
-                                <Button type="submit" disabled={isPendingToken || !customsToken.trim()}>
-                                    <Key className="w-4 h-4 mr-2" />
-                                    {isPendingToken ? 'Збереження...' : companyInfo.hasToken ? 'Оновити токен' : 'Встановити токен'}
-                                </Button>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setTheme('dark');
+                                        applyTheme('dark');
+                                        if (typeof window !== 'undefined') {
+                                            localStorage.setItem('appTheme', 'dark');
+                                            window.dispatchEvent(new Event('appThemeUpdated'));
+                                            setInterfaceMessage({
+                                                type: 'success',
+                                                text: 'Темна тема застосована'
+                                            });
+                                            setTimeout(() => setInterfaceMessage(null), 3000);
+                                        }
+                                    }}
+                                    className={`flex flex-col items-center gap-2 p-4 rounded-lg border-2 transition-all ${theme === 'dark'
+                                        ? 'border-brand-blue bg-blue-50 dark:bg-blue-900/30 text-brand-blue dark:text-blue-300'
+                                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700'
+                                        }`}
+                                    suppressHydrationWarning
+                                >
+                                    <Moon className="w-6 h-6" />
+                                    <span className="text-sm font-medium">Темна</span>
+                                </button>
+
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setTheme('system');
+                                        applyTheme('system');
+                                        if (typeof window !== 'undefined') {
+                                            localStorage.setItem('appTheme', 'system');
+                                            window.dispatchEvent(new Event('appThemeUpdated'));
+                                            setInterfaceMessage({
+                                                type: 'success',
+                                                text: 'Системна тема застосована'
+                                            });
+                                            setTimeout(() => setInterfaceMessage(null), 3000);
+                                        }
+                                    }}
+                                    className={`flex flex-col items-center gap-2 p-4 rounded-lg border-2 transition-all ${theme === 'system'
+                                        ? 'border-brand-blue bg-blue-50 dark:bg-blue-900/30 text-brand-blue dark:text-blue-300'
+                                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700'
+                                        }`}
+                                    suppressHydrationWarning
+                                >
+                                    <Monitor className="w-6 h-6" />
+                                    <span className="text-sm font-medium">Системна</span>
+                                </button>
                             </div>
-                        </form>
-                    </CardContent>
-                </Card>
-            )}
+                            <p className="text-xs text-slate-500 dark:text-slate-400">
+                                Тема інтерфейсу. Системна — підлаштовується під налаштування вашої ОС.
+                            </p>
+                        </div>
 
+                        {interfaceMessage && (
+                            <div className={`flex items-center gap-2 p-3 rounded-lg ${interfaceMessage.type === 'success'
+                                ? 'bg-green-50 text-green-800 border border-green-200'
+                                : 'bg-red-50 text-red-800 border border-red-200'
+                                }`}>
+                                {interfaceMessage.type === 'success' ? (
+                                    <CheckCircle2 className="w-5 h-5" />
+                                ) : (
+                                    <AlertCircle className="w-5 h-5" />
+                                )}
+                                <span className="text-sm">{interfaceMessage.text}</span>
+                            </div>
+                        )}
+                    </div>
+                </CardContent>
+            </Card>
+
+                <details id="export-settings" open={showExportSettings || undefined} className="scroll-mt-20 rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
+                    <summary className="min-h-11 cursor-pointer px-4 py-3 text-sm font-semibold text-slate-900 dark:text-slate-100">Колонки Excel</summary>
             {/* Export Settings */}
             <Card>
                 <CardHeader>
@@ -680,11 +794,11 @@ export default function SettingsPageClient({
                         <FileSpreadsheet className="w-5 h-5" />
                         Налаштування експорту
                     </CardTitle>
-                    <CardDescription>Оберіть поля, які будуть включатися в експорт в Excel за замовчуванням</CardDescription>
+                    <CardDescription>Вибір колонок зберігається в цьому браузері до виходу з акаунта.</CardDescription>
                 </CardHeader>
                 <CardContent>
                     <div className="space-y-4">
-                        <div className={settingsPilot ? "mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between" : "mb-2 flex items-center justify-between"}>
+                        <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                             <h3 className="text-sm font-semibold text-slate-900">Колонки для експорту (перетягуйте для зміни порядку):</h3>
                             <div className="flex gap-2">
                                 <Button
@@ -796,523 +910,17 @@ export default function SettingsPageClient({
                 </CardContent>
             </Card>
 
-            {/* Sync Settings */}
-            {syncSettings && (
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="flex items-center gap-2">
-                            <RefreshCw className="w-5 h-5" />
-                            Налаштування синхронізації
-                        </CardTitle>
-                        <CardDescription>Керування автоматичною синхронізацією та продуктивністю</CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                        <form onSubmit={(e) => {
-                            e.preventDefault();
-                            setSyncMessage(null);
-
-                            startTransitionSync(async () => {
-                                const formData = new FormData(e.currentTarget);
-                                const result = await updateSyncSettings(formData);
-
-                                if (result?.error) {
-                                    setSyncMessage({ type: 'error', text: result.error });
-                                } else if (result?.success) {
-                                    setSyncMessage({ type: 'success', text: result.message || 'Налаштування збережено' });
-                                    await loadSyncSettings();
-                                    setTimeout(() => setSyncMessage(null), 3000);
-                                }
-                            });
-                        }} className="space-y-6">
-                            {/* Automatic Sync */}
-                            <div className="space-y-4 border-b border-slate-200 pb-4">
-                                <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                                    <SettingsIcon className="w-4 h-4" />
-                                    Автоматична синхронізація
-                                </h3>
-
-                                <div className="space-y-3">
-                                    <label className="flex items-center gap-3 cursor-pointer">
-                                        <input
-                                            type="checkbox"
-                                            name="autoSyncEnabled"
-                                            checked={syncSettings.autoSyncEnabled}
-                                            onChange={(e) => setSyncSettings({ ...syncSettings, autoSyncEnabled: e.target.checked })}
-                                            className="w-4 h-4 text-brand-blue border-slate-300 rounded focus:ring-brand-blue"
-                                        />
-                                        <div className="flex-1">
-                                            <span className="text-sm font-medium text-slate-900">Увімкнути автоматичну синхронізацію</span>
-                                            <p className="text-xs text-slate-500 mt-1">
-                                                Синхронізація автоматично запускається при вході в систему і завантажує дані з моменту останнього завантаження до поточного моменту.
-                                            </p>
-                                        </div>
-                                    </label>
-                                </div>
-                            </div>
-
-                            {/* Data filter settings */}
-                            <div className="space-y-4 border-b border-slate-200 pb-4">
-                                <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                                    <FileText className="w-4 h-4" />
-                                    Фільтрація даних
-                                </h3>
-
-                                <div className="space-y-3">
-                                    <label className="flex items-center gap-3 cursor-pointer">
-                                        <input
-                                            type="checkbox"
-                                            name="showEeDeclarations"
-                                            checked={syncSettings.showEeDeclarations}
-                                            onChange={(e) => setSyncSettings({ ...syncSettings, showEeDeclarations: e.target.checked })}
-                                            className="w-4 h-4 text-brand-blue border-slate-300 rounded focus:ring-brand-blue"
-                                        />
-                                        <div className="flex-1">
-                                            <span className="text-sm font-medium text-slate-900">Показувати декларації ЕЕ</span>
-                                            <p className="text-xs text-slate-500 mt-1">
-                                                Якщо вимкнено — декларації з типом, що закінчується на "ЕЕ", не відображаються в архіві, архівній статистиці та дашборді.
-                                            </p>
-                                        </div>
-                                    </label>
-                                </div>
-                            </div>
-
-                            {/* Performance Settings */}
-                            <div className="space-y-4 border-b border-slate-200 pb-4">
-                                <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                                    <Clock className="w-4 h-4" />
-                                    Налаштування продуктивності
-                                </h3>
-
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                    <div className="space-y-2">
-                                        <Label htmlFor="requestDelay">Затримка між запитами (секунди)</Label>
-                                        <input
-                                            type="number"
-                                            id="requestDelay"
-                                            name="requestDelay"
-                                            min="1"
-                                            max="10"
-                                            value={syncSettings.requestDelay}
-                                            onChange={(e) => setSyncSettings({
-                                                ...syncSettings,
-                                                requestDelay: parseInt(e.target.value) || 1
-                                            })}
-                                            className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-sm"
-                                        />
-                                        <p className="text-xs text-slate-500">Поточна: 1 секунда</p>
-                                    </div>
-
-                                    <div className="space-y-2">
-                                        <Label htmlFor="chunkSize">Розмір chunk (днів)</Label>
-                                        <select
-                                            id="chunkSize"
-                                            name="chunkSize"
-                                            value={syncSettings.chunkSize}
-                                            onChange={(e) => setSyncSettings({
-                                                ...syncSettings,
-                                                chunkSize: parseInt(e.target.value)
-                                            })}
-                                            className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-sm"
-                                        >
-                                            <option value="3">3 дні</option>
-                                            <option value="7">7 днів (рекомендовано)</option>
-                                            <option value="14">14 днів</option>
-                                            <option value="30">30 днів</option>
-                                        </select>
-                                        <p className="text-xs text-slate-500">Поточна: 7 днів</p>
-                                    </div>
-                                </div>
-                            </div>
-
-                            {/* Notifications */}
-                            <div className="space-y-4">
-                                <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                                    <Bell className="w-4 h-4" />
-                                    Сповіщення
-                                </h3>
-
-                                <div className="space-y-3">
-                                    <div className="space-y-2">
-                                        <Label>Email-сповіщення <span className="text-xs text-slate-400">(Поки не реалізовано)</span></Label>
-                                        <p className="text-xs text-slate-500 mb-2">Функціонал email-сповіщень буде додано в майбутньому</p>
-                                        <div className="space-y-2 ml-4 opacity-60">
-                                            <label className="flex items-center gap-2 cursor-not-allowed">
-                                                <input
-                                                    type="checkbox"
-                                                    name="emailNotifications.onSyncComplete"
-                                                    checked={syncSettings.emailNotifications.onSyncComplete}
-                                                    onChange={(e) => setSyncSettings({
-                                                        ...syncSettings,
-                                                        emailNotifications: {
-                                                            ...syncSettings.emailNotifications,
-                                                            onSyncComplete: e.target.checked
-                                                        }
-                                                    })}
-                                                    className="w-4 h-4 text-brand-blue border-slate-300 rounded"
-                                                    disabled
-                                                />
-                                                <span className="text-sm text-slate-700">Про завершення синхронізації</span>
-                                            </label>
-                                            <label className="flex items-center gap-2 cursor-not-allowed">
-                                                <input
-                                                    type="checkbox"
-                                                    name="emailNotifications.onSyncError"
-                                                    checked={syncSettings.emailNotifications.onSyncError}
-                                                    onChange={(e) => setSyncSettings({
-                                                        ...syncSettings,
-                                                        emailNotifications: {
-                                                            ...syncSettings.emailNotifications,
-                                                            onSyncError: e.target.checked
-                                                        }
-                                                    })}
-                                                    className="w-4 h-4 text-brand-blue border-slate-300 rounded"
-                                                    disabled
-                                                />
-                                                <span className="text-sm text-slate-700">Про помилки синхронізації</span>
-                                            </label>
-                                            <label className="flex items-center gap-2 cursor-not-allowed">
-                                                <input
-                                                    type="checkbox"
-                                                    name="emailNotifications.onCriticalError"
-                                                    checked={syncSettings.emailNotifications.onCriticalError}
-                                                    onChange={(e) => setSyncSettings({
-                                                        ...syncSettings,
-                                                        emailNotifications: {
-                                                            ...syncSettings.emailNotifications,
-                                                            onCriticalError: e.target.checked
-                                                        }
-                                                    })}
-                                                    className="w-4 h-4 text-brand-blue border-slate-300 rounded"
-                                                    disabled
-                                                />
-                                                <span className="text-sm text-slate-700">Про критичні помилки (3+ помилок)</span>
-                                            </label>
-                                        </div>
-                                    </div>
-
-                                    <div className="space-y-2">
-                                        <label className="flex items-center gap-2 cursor-not-allowed">
-                                            <input
-                                                type="checkbox"
-                                                name="browserNotifications"
-                                                checked={syncSettings.browserNotifications}
-                                                onChange={(e) => setSyncSettings({
-                                                    ...syncSettings,
-                                                    browserNotifications: e.target.checked
-                                                })}
-                                                className="w-4 h-4 text-brand-blue border-slate-300 rounded"
-                                                disabled
-                                            />
-                                            <span className="text-sm font-medium text-slate-900">Браузерні сповіщення <span className="text-xs text-slate-400">(Поки не реалізовано)</span></span>
-                                        </label>
-                                        <p className="text-xs text-slate-500 ml-6">Функціонал браузерних сповіщень буде додано в майбутньому</p>
-                                    </div>
-                                </div>
-                            </div>
-
-                            {syncMessage && (
-                                <div className={`flex items-center gap-2 p-3 rounded-lg ${syncMessage.type === 'success'
-                                    ? 'bg-green-50 text-green-800 border border-green-200'
-                                    : 'bg-red-50 text-red-800 border border-red-200'
-                                    }`}>
-                                    {syncMessage.type === 'success' ? (
-                                        <CheckCircle2 className="w-5 h-5" />
-                                    ) : (
-                                        <AlertCircle className="w-5 h-5" />
-                                    )}
-                                    <span className="text-sm">{syncMessage.text}</span>
-                                </div>
-                            )}
-
-                            <div className="pt-2 flex justify-end">
-                                <Button type="submit" disabled={isPendingSync}>
-                                    <Save className="w-4 h-4 mr-2" />
-                                    {isPendingSync ? 'Збереження...' : 'Зберегти налаштування'}
-                                </Button>
-                            </div>
-                        </form>
-                    </CardContent>
-                </Card>
-            )}
-
-            {/* Interface Settings */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="flex items-center gap-2">
-                        <Monitor className="w-5 h-5" />
-                        Налаштування інтерфейсу
-                    </CardTitle>
-                    <CardDescription>Керування відображенням даних в архіві</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <div className="space-y-6">
-                        {/* Items per page */}
-                        <div className="space-y-2">
-                            <Label htmlFor="itemsPerPage">Кількість елементів на сторінці</Label>
-                            <select
-                                id="itemsPerPage"
-                                value={itemsPerPage}
-                                onChange={(e) => {
-                                    const value = parseInt(e.target.value, 10);
-                                    setItemsPerPage(value);
-                                    if (typeof window !== 'undefined') {
-                                        localStorage.setItem('archiveItemsPerPage', value.toString());
-                                        setInterfaceMessage({
-                                            type: 'success',
-                                            text: 'Налаштування збережено. Зміни застосуються при наступному відкритті архіву.'
-                                        });
-                                        setTimeout(() => setInterfaceMessage(null), 3000);
-                                    }
-                                }}
-                                className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue focus:border-transparent"
-                            >
-                                <option value={20}>20 (за замовчуванням)</option>
-                                <option value={50}>50</option>
-                                <option value={100}>100</option>
-                                <option value={200}>200</option>
-                            </select>
-                            <p className="text-xs text-slate-500">
-                                Кількість декларацій, які відображаються на одній сторінці в архіві
-                            </p>
-                        </div>
-
-                        {/* Default tab */}
-                        <div className="space-y-2">
-                            <Label>Активна вкладка за замовчуванням</Label>
-                            <div className="grid grid-cols-2 gap-3">
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setDefaultTab('list60');
-                                        if (typeof window !== 'undefined') {
-                                            localStorage.setItem('archiveActiveTab', 'list60');
-                                            setInterfaceMessage({
-                                                type: 'success',
-                                                text: 'Вкладка за замовчуванням збережена. Зміни застосуються при наступному відкритті архіву.'
-                                            });
-                                            setTimeout(() => setInterfaceMessage(null), 3000);
-                                        }
-                                    }}
-                                    className={`flex flex-col items-center gap-2 p-4 rounded-lg border-2 transition-all ${defaultTab === 'list60'
-                                        ? 'border-brand-blue bg-blue-50 dark:bg-blue-900/30 text-brand-blue dark:text-blue-300'
-                                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700'
-                                        }`}
-                                >
-                                    <FileText className="w-5 h-5" />
-                                    <span className="text-sm font-medium">Список декларацій</span>
-                                </button>
-
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setDefaultTab('list61');
-                                        if (typeof window !== 'undefined') {
-                                            localStorage.setItem('archiveActiveTab', 'list61');
-                                            setInterfaceMessage({
-                                                type: 'success',
-                                                text: 'Вкладка за замовчуванням збережена. Зміни застосуються при наступному відкритті архіву.'
-                                            });
-                                            setTimeout(() => setInterfaceMessage(null), 3000);
-                                        }
-                                    }}
-                                    className={`flex flex-col items-center gap-2 p-4 rounded-lg border-2 transition-all ${defaultTab === 'list61'
-                                        ? 'border-brand-blue bg-blue-50 dark:bg-blue-900/30 text-brand-blue dark:text-blue-300'
-                                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700'
-                                        }`}
-                                >
-                                    <FileText className="w-5 h-5" />
-                                    <span className="text-sm font-medium">Деталі декларацій</span>
-                                </button>
-                            </div>
-                            <p className="text-xs text-slate-500">
-                                Вкладка, яка буде активна за замовчуванням при відкритті архіву
-                            </p>
-                        </div>
-
-                        {/* View mode */}
-                        <div className="space-y-2">
-                            <Label>Режим відображення за замовчуванням</Label>
-                            <div className={settingsPilot ? "grid grid-cols-2 gap-3 sm:grid-cols-3" : "grid grid-cols-3 gap-3"}>
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setViewMode('table');
-                                        if (typeof window !== 'undefined') {
-                                            localStorage.setItem('archiveViewMode', 'table');
-                                            setInterfaceMessage({
-                                                type: 'success',
-                                                text: 'Режим відображення збережено. Зміни застосуються при наступному відкритті архіву.'
-                                            });
-                                            setTimeout(() => setInterfaceMessage(null), 3000);
-                                        }
-                                    }}
-                                    className={`flex flex-col items-center gap-2 p-4 rounded-lg border-2 transition-all ${viewMode === 'table'
-                                        ? 'border-brand-blue bg-blue-50 dark:bg-blue-900/30 text-brand-blue dark:text-blue-300'
-                                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700'
-                                        }`}
-                                >
-                                    <Table className="w-6 h-6" />
-                                    <span className="text-sm font-medium">Таблиця</span>
-                                </button>
-
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setViewMode('cards');
-                                        if (typeof window !== 'undefined') {
-                                            localStorage.setItem('archiveViewMode', 'cards');
-                                            setInterfaceMessage({
-                                                type: 'success',
-                                                text: 'Режим відображення збережено. Зміни застосуються при наступному відкритті архіву.'
-                                            });
-                                            setTimeout(() => setInterfaceMessage(null), 3000);
-                                        }
-                                    }}
-                                    className={`flex flex-col items-center gap-2 p-4 rounded-lg border-2 transition-all ${viewMode === 'cards'
-                                        ? 'border-brand-blue bg-blue-50 dark:bg-blue-900/30 text-brand-blue dark:text-blue-300'
-                                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700'
-                                        }`}
-                                >
-                                    <LayoutGrid className="w-6 h-6" />
-                                    <span className="text-sm font-medium">Картки</span>
-                                </button>
-
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setViewMode('compact');
-                                        if (typeof window !== 'undefined') {
-                                            localStorage.setItem('archiveViewMode', 'compact');
-                                            setInterfaceMessage({
-                                                type: 'success',
-                                                text: 'Режим відображення збережено. Зміни застосуються при наступному відкритті архіву.'
-                                            });
-                                            setTimeout(() => setInterfaceMessage(null), 3000);
-                                        }
-                                    }}
-                                    className={`flex flex-col items-center gap-2 p-4 rounded-lg border-2 transition-all ${viewMode === 'compact'
-                                        ? 'border-brand-blue bg-blue-50 dark:bg-blue-900/30 text-brand-blue dark:text-blue-300'
-                                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700'
-                                        }`}
-                                >
-                                    <List className="w-6 h-6" />
-                                    <span className="text-sm font-medium">Компактний</span>
-                                </button>
-                            </div>
-                            <p className="text-xs text-slate-500">
-                                Режим відображення, який буде використовуватися за замовчуванням при відкритті архіву
-                            </p>
-                        </div>
-
-                        {/* Theme */}
-                        <div className="space-y-2 border-t border-slate-200 dark:border-slate-700 pt-4">
-                            <Label>Тема оформлення</Label>
-                            <div className={settingsPilot ? "grid grid-cols-2 gap-3 sm:grid-cols-3" : "grid grid-cols-3 gap-3"}>
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setTheme('light');
-                                        applyTheme('light');
-                                        if (typeof window !== 'undefined') {
-                                            localStorage.setItem('appTheme', 'light');
-                                            window.dispatchEvent(new Event('appThemeUpdated'));
-                                            setInterfaceMessage({
-                                                type: 'success',
-                                                text: 'Світла тема застосована'
-                                            });
-                                            setTimeout(() => setInterfaceMessage(null), 3000);
-                                        }
-                                    }}
-                                    className={`flex flex-col items-center gap-2 p-4 rounded-lg border-2 transition-all ${theme === 'light'
-                                        ? 'border-brand-blue bg-blue-50 dark:bg-blue-900/30 text-brand-blue dark:text-blue-300'
-                                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700'
-                                        }`}
-                                    suppressHydrationWarning
-                                >
-                                    <Sun className="w-6 h-6" />
-                                    <span className="text-sm font-medium">Світла</span>
-                                </button>
-
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setTheme('dark');
-                                        applyTheme('dark');
-                                        if (typeof window !== 'undefined') {
-                                            localStorage.setItem('appTheme', 'dark');
-                                            window.dispatchEvent(new Event('appThemeUpdated'));
-                                            setInterfaceMessage({
-                                                type: 'success',
-                                                text: 'Темна тема застосована'
-                                            });
-                                            setTimeout(() => setInterfaceMessage(null), 3000);
-                                        }
-                                    }}
-                                    className={`flex flex-col items-center gap-2 p-4 rounded-lg border-2 transition-all ${theme === 'dark'
-                                        ? 'border-brand-blue bg-blue-50 dark:bg-blue-900/30 text-brand-blue dark:text-blue-300'
-                                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700'
-                                        }`}
-                                    suppressHydrationWarning
-                                >
-                                    <Moon className="w-6 h-6" />
-                                    <span className="text-sm font-medium">Темна</span>
-                                </button>
-
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setTheme('system');
-                                        applyTheme('system');
-                                        if (typeof window !== 'undefined') {
-                                            localStorage.setItem('appTheme', 'system');
-                                            window.dispatchEvent(new Event('appThemeUpdated'));
-                                            setInterfaceMessage({
-                                                type: 'success',
-                                                text: 'Системна тема застосована'
-                                            });
-                                            setTimeout(() => setInterfaceMessage(null), 3000);
-                                        }
-                                    }}
-                                    className={`flex flex-col items-center gap-2 p-4 rounded-lg border-2 transition-all ${theme === 'system'
-                                        ? 'border-brand-blue bg-blue-50 dark:bg-blue-900/30 text-brand-blue dark:text-blue-300'
-                                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700'
-                                        }`}
-                                    suppressHydrationWarning
-                                >
-                                    <Monitor className="w-6 h-6" />
-                                    <span className="text-sm font-medium">Системна</span>
-                                </button>
-                            </div>
-                            <p className="text-xs text-slate-500">
-                                Тема інтерфейсу. Системна — підлаштовується під налаштування вашої ОС.
-                            </p>
-                        </div>
-
-                        {interfaceMessage && (
-                            <div className={`flex items-center gap-2 p-3 rounded-lg ${interfaceMessage.type === 'success'
-                                ? 'bg-green-50 text-green-800 border border-green-200'
-                                : 'bg-red-50 text-red-800 border border-red-200'
-                                }`}>
-                                {interfaceMessage.type === 'success' ? (
-                                    <CheckCircle2 className="w-5 h-5" />
-                                ) : (
-                                    <AlertCircle className="w-5 h-5" />
-                                )}
-                                <span className="text-sm">{interfaceMessage.text}</span>
-                            </div>
-                        )}
-                    </div>
-                </CardContent>
-            </Card>
-
+                </details>
+                <details className="rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
+                    <summary className="min-h-11 cursor-pointer px-4 py-3 text-sm font-semibold text-slate-900 dark:text-slate-100">Налаштувати попередній дашборд</summary>
             {/* Dashboard Settings */}
             <Card>
                 <CardHeader>
                     <CardTitle className="flex items-center gap-2">
                         <BarChart3 className="w-5 h-5" />
-                        Налаштування дашборду
+                        Попередній дашборд
                     </CardTitle>
-                    <CardDescription>Оберіть, які статистики відображати на головній сторінці</CardDescription>
+                    <CardDescription>Ці перемикачі діють лише на попередньому дашборді, не на «Огляді і звітах».</CardDescription>
                 </CardHeader>
                 <CardContent>
                     <div className="space-y-6">
@@ -1326,8 +934,8 @@ export default function SettingsPageClient({
                                         <BarChart3 className="w-5 h-5 text-blue-600" />
                                     </div>
                                     <div>
-                                        <span className="text-sm font-medium text-slate-900">Сітка статистики</span>
-                                        <p className="text-xs text-slate-500">Основні показники (кількість, вартість)</p>
+                                        <span className="text-sm font-medium text-slate-900 dark:text-slate-100">Сітка статистики</span>
+                                        <p className="text-xs text-slate-500 dark:text-slate-400">Основні показники (кількість, вартість)</p>
                                     </div>
                                 </div>
                                 <input
@@ -1354,8 +962,8 @@ export default function SettingsPageClient({
                                         <TrendingUp className="w-5 h-5 text-green-600" />
                                     </div>
                                     <div>
-                                        <span className="text-sm font-medium text-slate-900">Графік динаміки</span>
-                                        <p className="text-xs text-slate-500">Тренди декларацій за обраний період</p>
+                                        <span className="text-sm font-medium text-slate-900 dark:text-slate-100">Графік динаміки</span>
+                                        <p className="text-xs text-slate-500 dark:text-slate-400">Тренди декларацій за обраний період</p>
                                     </div>
                                 </div>
                                 <input
@@ -1381,8 +989,8 @@ export default function SettingsPageClient({
                                         <BarChart3 className="w-5 h-5 text-purple-600" />
                                     </div>
                                     <div>
-                                        <span className="text-sm font-medium text-slate-900">Темпи росту</span>
-                                        <p className="text-xs text-slate-500">Порівняння з попереднім аналогічним періодом</p>
+                                        <span className="text-sm font-medium text-slate-900 dark:text-slate-100">Темпи росту</span>
+                                        <p className="text-xs text-slate-500 dark:text-slate-400">Порівняння з попереднім аналогічним періодом</p>
                                     </div>
                                 </div>
                                 <input
@@ -1408,8 +1016,8 @@ export default function SettingsPageClient({
                                         <DollarSign className="w-5 h-5 text-yellow-600" />
                                     </div>
                                     <div>
-                                        <span className="text-sm font-medium text-slate-900">Фінансова інформація</span>
-                                        <p className="text-xs text-slate-500">Митна та фактурна вартість</p>
+                                        <span className="text-sm font-medium text-slate-900 dark:text-slate-100">Фінансова інформація</span>
+                                        <p className="text-xs text-slate-500 dark:text-slate-400">Митна та фактурна вартість</p>
                                     </div>
                                 </div>
                                 <input
@@ -1440,8 +1048,8 @@ export default function SettingsPageClient({
                                         <Building className="w-5 h-5 text-indigo-600" />
                                     </div>
                                     <div>
-                                        <span className="text-sm font-medium text-slate-900">Топ-10 митниць</span>
-                                        <p className="text-xs text-slate-500">Найактивніші митниці</p>
+                                        <span className="text-sm font-medium text-slate-900 dark:text-slate-100">Топ-10 митниць</span>
+                                        <p className="text-xs text-slate-500 dark:text-slate-400">Найактивніші митниці</p>
                                     </div>
                                 </div>
                                 <input
@@ -1468,8 +1076,8 @@ export default function SettingsPageClient({
                                         <FileText className="w-5 h-5 text-pink-600" />
                                     </div>
                                     <div>
-                                        <span className="text-sm font-medium text-slate-900">Топ-10 типів декларацій</span>
-                                        <p className="text-xs text-slate-500">Найпоширеніші типи</p>
+                                        <span className="text-sm font-medium text-slate-900 dark:text-slate-100">Топ-10 типів декларацій</span>
+                                        <p className="text-xs text-slate-500 dark:text-slate-400">Найпоширеніші типи</p>
                                     </div>
                                 </div>
                                 <input
@@ -1507,13 +1115,312 @@ export default function SettingsPageClient({
                 </CardContent>
             </Card>
 
-            {/* Danger Zone: Account Deletion */}
-            {hasLocalPassword ? <DeleteAccountSection /> : (
-                <Card><CardHeader><CardTitle>Видалення облікового запису</CardTitle>
-                    <CardDescription>Для підтвердження видалення <a href="#google-account" className="underline">спочатку створіть пароль</a>.</CardDescription>
-                </CardHeader></Card>
+                </details>
+            </section>}
+            {area === 'company' && <section aria-label="Компанія" className="min-w-0 space-y-4">
+                <div className="flex flex-wrap gap-x-2">
+                    <Link href="/dashboard/companies" className={secondaryLinkClass}>Мої компанії</Link>
+                    {companyInfo && <Link href="/dashboard/sync" className={secondaryLinkClass}>Стан синхронізації</Link>}
+                </div>
+                {!companyInfo && <Card><CardContent className="pt-6 text-sm">
+                    Немає активної компанії. Оберіть або додайте її в розділі «Мої компанії».
+                </CardContent></Card>}
+            {/* Company Settings */}
+            {companyInfo && (
+                <Card>
+                    <CardHeader>
+                        <CardTitle className="flex items-center gap-2">
+                            <Building2 className="w-5 h-5" />
+                            Активна компанія
+                        </CardTitle>
+                        <CardDescription>Ці параметри стосуються лише цієї компанії.
+                            {companyInfo.role && <> Ваша роль: {({ OWNER: 'власник', MEMBER: 'учасник', VIEWER: 'переглядач' })[companyInfo.role]}.</>}
+                        </CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-4">
+                        <div className="space-y-2">
+                            <Label htmlFor="companyName">Назва компанії</Label>
+                            <Input
+                                id="companyName"
+                                value={companyInfo.name}
+                                disabled
+                                className="bg-slate-50 dark:bg-slate-800"
+                            />
+                        </div>
+                        <div className="space-y-2">
+                            <Label htmlFor="edrpou">ЄДРПОУ або РНОКПП</Label>
+                            <Input
+                                id="edrpou"
+                                value={companyInfo.edrpou}
+                                disabled
+                                className="bg-slate-50 dark:bg-slate-800"
+                            />
+                        </div>
+                        <div className="space-y-2">
+                            <Label htmlFor="companyStatus">Статус</Label>
+                            <Input
+                                id="companyStatus"
+                                value={companyInfo.isActive ? 'Активна' : 'Неактивна'}
+                                disabled
+                                className="bg-slate-50 dark:bg-slate-800"
+                            />
+                        </div>
+                        <div className="space-y-2">
+                            <Label htmlFor="companyCreated">Дата реєстрації компанії</Label>
+                            <Input
+                                id="companyCreated"
+                                value={new Date(companyInfo.createdAt).toLocaleDateString('uk-UA')}
+                                disabled
+                                className="bg-slate-50 dark:bg-slate-800"
+                            />
+                        </div>
+                    </CardContent>
+                </Card>
             )}
 
+            {/* Customs Token Settings */}
+            {companyInfo && canEditToken && (
+                <Card>
+                    <CardHeader>
+                        <CardTitle className="flex items-center gap-2">
+                            <Key className="w-5 h-5" />
+                            Токен митниці
+                        </CardTitle>
+                        <CardDescription>
+                            {companyInfo.hasToken
+                                ? "Оновіть токен для роботи з API Державної Митної Служби"
+                                : "Встановіть токен для роботи з API Державної Митної Служби"
+                            }
+                        </CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                        <form onSubmit={handleTokenSubmit} className="space-y-4">
+                            <div className="space-y-2">
+                                <div className="flex items-center gap-2">
+                                    <Label htmlFor="customsToken">
+                                        Токен митниці {companyInfo.hasToken && <span className="text-xs text-slate-500">(Токен встановлено)</span>}
+                                    </Label>
+                                    <button
+                                        type="button"
+                                        onClick={() => setIsTokenModalOpen(true)}
+                                        className="text-slate-400 hover:text-brand-teal transition-colors"
+                                        title="Як отримати токен?"
+                                    >
+                                        <HelpCircle className="w-4 h-4" />
+                                    </button>
+                                </div>
+                                <div className="relative">
+                                    <Input
+                                        id="customsToken"
+                                        type={showToken ? "text" : "password"}
+                                        value={customsToken}
+                                        onChange={(e) => setCustomsToken(e.target.value)}
+                                        placeholder={companyInfo.hasToken ? "Введіть новий токен" : "Введіть токен митниці"}
+                                        disabled={isPendingToken}
+                                        required
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowToken(!showToken)}
+                                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                                        disabled={isPendingToken}
+                                    >
+                                        {showToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                                    </button>
+                                </div>
+                                <p className="text-xs text-slate-500 dark:text-slate-400">
+                                    Токен використовується для автентифікації при запитах до API митниці.
+                                    Зберігається у зашифрованому вигляді.
+                                </p>
+                            </div>
+
+                            {tokenMessage && (
+                                <div className={`flex items-center gap-2 p-3 rounded-lg ${tokenMessage.type === 'success'
+                                    ? 'bg-green-50 text-green-800 border border-green-200'
+                                    : 'bg-red-50 text-red-800 border border-red-200'
+                                    }`}>
+                                    {tokenMessage.type === 'success' ? (
+                                        <CheckCircle2 className="w-5 h-5" />
+                                    ) : (
+                                        <AlertCircle className="w-5 h-5" />
+                                    )}
+                                    <span className="text-sm">{tokenMessage.text}</span>
+                                </div>
+                            )}
+
+                            <div className="pt-2 flex justify-end">
+                                <Button type="submit" disabled={isPendingToken || !customsToken.trim()}>
+                                    <Key className="w-4 h-4 mr-2" />
+                                    {isPendingToken ? 'Збереження...' : companyInfo.hasToken ? 'Оновити токен' : 'Встановити токен'}
+                                </Button>
+                            </div>
+                        </form>
+                    </CardContent>
+                </Card>
+            )}
+
+                {companyInfo && !canEditToken && <Card><CardContent className="pt-6 text-sm">
+                    Токен митниці: {companyInfo.hasToken ? 'встановлено' : 'не встановлено'}. Змінювати його може власник або учасник компанії.
+                </CardContent></Card>}
+                {companyId && syncCompanyId !== companyId && <p role="status" className="text-sm text-slate-600 dark:text-slate-300">Завантажуємо налаштування компанії…</p>}
+                {companyId && syncCompanyId === companyId && !syncSettings && <p role="status" className="text-sm text-slate-600 dark:text-slate-300">Не вдалося завантажити налаштування синхронізації.</p>}
+            {/* Sync Settings */}
+            {companyInfo && syncCompanyId === companyId && syncSettings && (
+                <Card>
+                    <CardHeader>
+                        <CardTitle className="flex items-center gap-2">
+                            <RefreshCw className="w-5 h-5" />
+                            Налаштування синхронізації
+                        </CardTitle>
+                        <CardDescription>Параметри діють для активної компанії. Стан завантаження й останні оновлення є в розділі «Синхронізація».</CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                        {!canEditSync ? (
+                            <div className="space-y-2 text-sm text-slate-700 dark:text-slate-300">
+                                <p>Автоматична синхронізація: <strong>{syncSettings.autoSyncEnabled ? 'увімкнена' : 'вимкнена'}</strong></p>
+                                <p>Декларації ЕЕ: <strong>{syncSettings.showEeDeclarations ? 'відображаються' : 'приховані'}</strong></p>
+                                <p>Ці параметри може змінити лише власник компанії.</p>
+                            </div>
+                        ) : <form onSubmit={(e) => {
+                            e.preventDefault();
+                            setSyncMessage(null);
+                            const formData = new FormData(e.currentTarget);
+                            startTransitionSync(async () => {
+                                if (!companyId) return;
+                                const result = await updateSyncSettings(formData, companyId);
+                                if (result?.error) {
+                                    setSyncMessage({ type: 'error', text: result.error });
+                                } else if (result?.success) {
+                                    setSyncMessage({ type: 'success', text: result.message || 'Налаштування збережено' });
+                                    await loadSyncSettings();
+                                    setTimeout(() => setSyncMessage(null), 3000);
+                                }
+                            });
+                        }} className="space-y-6">
+                            {/* Automatic Sync */}
+                            <div className="space-y-4 border-b border-slate-200 pb-4">
+                                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                                    <SettingsIcon className="w-4 h-4" />
+                                    Автоматична синхронізація
+                                </h3>
+
+                                <div className="space-y-3">
+                                    <label className="flex items-center gap-3 cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            name="autoSyncEnabled"
+                                            checked={syncSettings.autoSyncEnabled}
+                                            onChange={(e) => setSyncSettings({ ...syncSettings, autoSyncEnabled: e.target.checked })}
+                                            className="w-4 h-4 text-brand-blue border-slate-300 rounded focus:ring-brand-blue"
+                                        />
+                                        <div className="flex-1">
+                                            <span className="text-sm font-medium text-slate-900 dark:text-slate-100">Увімкнути автоматичну синхронізацію</span>
+                                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                                                Стан і перебіг завантаження можна перевірити в розділі «Синхронізація».
+                                            </p>
+                                        </div>
+                                    </label>
+                                </div>
+                            </div>
+
+                            {/* Data filter settings */}
+                            <div className="space-y-4 border-b border-slate-200 pb-4">
+                                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                                    <FileText className="w-4 h-4" />
+                                    Фільтрація даних
+                                </h3>
+
+                                <div className="space-y-3">
+                                    <label className="flex items-center gap-3 cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            name="showEeDeclarations"
+                                            checked={syncSettings.showEeDeclarations}
+                                            onChange={(e) => setSyncSettings({ ...syncSettings, showEeDeclarations: e.target.checked })}
+                                            className="w-4 h-4 text-brand-blue border-slate-300 rounded focus:ring-brand-blue"
+                                        />
+                                        <div className="flex-1">
+                                            <span className="text-sm font-medium text-slate-900 dark:text-slate-100">Показувати декларації ЕЕ</span>
+                                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                                                Якщо вимкнено, декларації ЕЕ не включаються в архів, звіти та Excel. Дані не видаляються.
+                                            </p>
+                                        </div>
+                                    </label>
+                                </div>
+                            </div>
+
+                            {/* Performance Settings */}
+                            <details className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+                                <summary className="min-h-10 cursor-pointer py-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                                    Додаткові параметри завантаження
+                                </summary>
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    <div className="space-y-2">
+                                        <Label htmlFor="requestDelay">Затримка між запитами (секунди)</Label>
+                                        <input
+                                            type="number"
+                                            id="requestDelay"
+                                            name="requestDelay"
+                                            min="1"
+                                            max="10"
+                                            value={syncSettings.requestDelay}
+                                            onChange={(e) => setSyncSettings({
+                                                ...syncSettings,
+                                                requestDelay: parseInt(e.target.value) || 1
+                                            })}
+                                            className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                                        />
+                                        <p className="text-xs text-slate-500 dark:text-slate-400">Типове значення: 1 секунда</p>
+                                    </div>
+
+                                    <div className="space-y-2">
+                                        <Label htmlFor="chunkSize">Днів в одному запиті</Label>
+                                        <select
+                                            id="chunkSize"
+                                            name="chunkSize"
+                                            value={syncSettings.chunkSize}
+                                            onChange={(e) => setSyncSettings({
+                                                ...syncSettings,
+                                                chunkSize: parseInt(e.target.value)
+                                            })}
+                                            className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                                        >
+                                            <option value="3">3 дні</option>
+                                            <option value="7">7 днів (рекомендовано)</option>
+                                            <option value="14">14 днів</option>
+                                            <option value="30">30 днів</option>
+                                        </select>
+                                        <p className="text-xs text-slate-500 dark:text-slate-400">Типове значення: 7 днів</p>
+                                    </div>
+                                </div>
+                            </details>
+
+                            {syncMessage && (
+                                <div className={`flex items-center gap-2 p-3 rounded-lg ${syncMessage.type === 'success'
+                                    ? 'bg-green-50 text-green-800 border border-green-200'
+                                    : 'bg-red-50 text-red-800 border border-red-200'
+                                    }`}>
+                                    {syncMessage.type === 'success' ? (
+                                        <CheckCircle2 className="w-5 h-5" />
+                                    ) : (
+                                        <AlertCircle className="w-5 h-5" />
+                                    )}
+                                    <span className="text-sm">{syncMessage.text}</span>
+                                </div>
+                            )}
+
+                            <div className="pt-2 flex justify-end">
+                                <Button type="submit" disabled={isPendingSync}>
+                                    <Save className="w-4 h-4 mr-2" />
+                                    {isPendingSync ? 'Збереження...' : 'Зберегти налаштування'}
+                                </Button>
+                            </div>
+                        </form>}
+                    </CardContent>
+                </Card>
+            )}
+
+            </section>}
             {/* Token Instruction Modal */}
             <CustomsTokenInstructionModal
                 isOpen={isTokenModalOpen}

@@ -41,12 +41,12 @@ describe('company settings writes during the settings pilot', () => {
         expect(v.read).not.toHaveBeenCalled();
         expect(v.write).not.toHaveBeenCalled();
     });
-    it('keeps the former payload and behavior for ordinary settings', async () => {
+    it('keeps hidden settings for ordinary saves too', async () => {
         expect(await updateSyncSettings(data())).toMatchObject({success:true});
         expect(v.write).toHaveBeenCalledWith(expect.objectContaining({
             where:{id:'approved-fop'},
-            data:{syncSettings:expect.objectContaining({browserNotifications:false,
-                emailNotifications:{onSyncComplete:false,onSyncError:false,onCriticalError:false}})},
+            data:{syncSettings:expect.objectContaining({browserNotifications:true,
+                emailNotifications:{onSyncComplete:true}})},
         }));
     });
 });

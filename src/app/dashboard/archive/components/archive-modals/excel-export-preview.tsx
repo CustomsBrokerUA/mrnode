@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { FileSpreadsheet, X } from 'lucide-react';
 import { Button } from '@/components/ui';
@@ -95,6 +96,10 @@ export default function ExcelExportPreview({ query, onClose, onDownload }: {
                     <p className="font-medium">Період: {period}</p>
                     <p className="text-slate-600">{filters.join(' · ') || 'Без додаткових фільтрів'}</p>
                 </div>
+                <Link href="/dashboard/settings?section=appearance&panel=export#export-settings" target="_blank" rel="noopener noreferrer"
+                    className="inline-flex min-h-11 items-center text-sm font-semibold text-brand-blue underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-brand-teal">
+                    Колонки для наступних експортів (нова вкладка)
+                </Link>
                 {error ? (
                     <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">Не вдалося порахувати декларації. Спробуйте ще раз.</p>
                 ) : !counts ? (
