@@ -17,8 +17,25 @@ function pilotCompanyCode(now: Date): string | null {
   return Number.isFinite(expiration.getTime()) && expiration.toISOString() === canonical && now < expiration ? code : null;
 }
 
+export function isDeclarationPdfRolloutEnabled(): boolean {
+  return process.env.MRNODE_PDF_ROLLOUT_ENABLED === '1';
+}
+
 async function declarationWhere(id: string): Promise<Prisma.DeclarationWhereInput | null> {
   if (id !== id.trim() || !PDF_DECLARATION_ID.test(id)) return null;
+  if (isDeclarationPdfRolloutEnabled()) {
+    const user = (await auth())?.user;
+    if (!user?.id || !user.email) return null;
+    return {
+      id,
+      status: 'CLEARED',
+      company: {
+        isActive: true,
+        deletedAt: null,
+        userCompanies: { some: { userId: user.id, isActive: true, user: { email: user.email } } },
+      },
+    };
+  }
   const companyCode = pilotCompanyCode(new Date());
   if (!companyCode) return null;
   const ownerEmail=process.env.MRNODE_PDF_PILOT_OWNER_EMAIL;
