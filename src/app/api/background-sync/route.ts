@@ -8,6 +8,8 @@ import { getBackgroundSyncStatus, recordBackgroundSyncPresence } from '@/lib/bac
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+const MRNODE_PUBLIC_ORIGIN = 'https://mrnode.brokerua.com';
+
 const respond = (data: unknown, status = 200) =>
     Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 
@@ -66,9 +68,11 @@ function getRenderExternalOrigin(): string | null {
 
 export async function POST(request: Request) {
     const origin = request.headers.get('origin');
-    // Render can forward to an internal host, so also trust its server-configured public origin.
+    // Render can pass an internal request URL and use its default service hostname
+    // for RENDER_EXTERNAL_URL. Trust MRNode's exact public origin, never forwarded headers.
     if (request.headers.get('sec-fetch-site') === 'cross-site' ||
-        (origin && origin !== new URL(request.url).origin && origin !== getRenderExternalOrigin())) {
+        (origin && origin !== new URL(request.url).origin &&
+            origin !== getRenderExternalOrigin() && origin !== MRNODE_PUBLIC_ORIGIN)) {
         return respond({ enabled: true, status: 'idle' }, 403);
     }
     return handle(true);
