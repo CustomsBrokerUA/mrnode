@@ -49,7 +49,7 @@ import { mapXmlToDeclaration, parseRawOnly, MappedClient, MappedGoods } from "@/
 import { getUSDExchangeRateForDate } from "@/lib/nbu-api";
 import DeclarationComments from "@/components/declaration-comments";
 import { createArchiveFormProjection } from "@/lib/archive-form-boxes";
-import { getCustomsValueUsdPerKg } from "@/lib/customs-value-usd-kg";
+import { getCustomsValueUsdPerKg, getDeclarationRateDate } from "@/lib/customs-value-usd-kg";
 import { DeclarationPaper } from "../components/pilot-declaration";
 import { projectDeclarationPdf } from "@/lib/declaration-pdf/model";
 import { withScreenCommonDocuments } from "@/lib/declaration-pdf/screen-face";
@@ -135,23 +135,10 @@ export default function DeclarationDetailsClient({ declaration, formPilot = fals
         ? projectDeclarationPdf(xmlDataForMapping, declaration.mrn)
         : null, [formPilot, pdfPilot, xmlDataForMapping, declaration.mrn]);
 
-    const usdRateDateRaw = React.useMemo(() => {
-        try {
-            const s = declaration.xmlData ? declaration.xmlData.trim() : '';
-            if (s && (s.startsWith('{') || s.startsWith('['))) {
-                const parsed = JSON.parse(declaration.xmlData as string);
-                const v = parsed?.data60_1?.ccd?.ccd_22_date || parsed?.data60_1?.ccd_22_date;
-                if (typeof v === 'string' && v.trim() && v.trim() !== '---') {
-                    return v.trim();
-                }
-            }
-        } catch {
-            // ignore
-        }
-
-        const v = mappedData?.header?.currencyRateDateRaw || mappedData?.header?.rawDate;
-        return typeof v === 'string' && v.trim() ? v.trim() : v;
-    }, [declaration.xmlData, mappedData?.header?.currencyRateDateRaw, mappedData?.header?.rawDate]);
+    const usdRateDateRaw = React.useMemo(
+        () => getDeclarationRateDate(declaration.xmlData, mappedData?.header),
+        [declaration.xmlData, mappedData?.header],
+    );
 
     // Do not let a response for an earlier selected date overwrite current data.
     React.useEffect(() => {
@@ -159,13 +146,13 @@ export default function DeclarationDetailsClient({ declaration, formPilot = fals
         setUsdRate(null);
         setUsdRateLoading(!!usdRateDateRaw);
         if (usdRateDateRaw) {
-            getUSDExchangeRateForDate(usdRateDateRaw, formPilot ? { fallbackToCurrent: false } : undefined)
+            getUSDExchangeRateForDate(usdRateDateRaw, { fallbackToCurrent: false })
                 .then(rate => { if (!cancelled) setUsdRate(rate); })
                 .catch(() => { if (!cancelled) setUsdRate(null); })
                 .finally(() => { if (!cancelled) setUsdRateLoading(false); });
         }
         return () => { cancelled = true; };
-    }, [usdRateDateRaw, formPilot]);
+    }, [usdRateDateRaw]);
 
     // The native mobile invoice owns its lock. Existing dialogs also lock the
     // dashboard scroll surface in the mobile pilot instead of the body alone.
@@ -218,7 +205,7 @@ export default function DeclarationDetailsClient({ declaration, formPilot = fals
         setShowGoodSpecificationModal(false);
         setExpandedSpecIndex(null);
     };
-    const pilotUsdPerKg = getCustomsValueUsdPerKg(currentFormGood?.customsValue, usdRate, currentFormGood?.netWeight);
+    const customsUsdPerKg = getCustomsValueUsdPerKg(currentFormGood?.customsValue, usdRate, currentFormGood?.netWeight);
 
 
     // Parse MD number from ccd_07_01, ccd_07_02, ccd_07_03
@@ -381,7 +368,7 @@ export default function DeclarationDetailsClient({ declaration, formPilot = fals
                                         ? currentFormGood.description : null
                                 ),
                             openInvoice: currentFormGood?.invoiceSpecification?.length ? () => setShowGoodSpecificationModal(true) : undefined,
-                            usdPerKg: pilotUsdPerKg,
+                            usdPerKg: customsUsdPerKg,
                             rateLoading: usdRateLoading,
                             openGoods: () => setShowGoodsTable(true),
                             openPayments: () => setShowTotalPaymentsModal(true),
@@ -1282,7 +1269,7 @@ export default function DeclarationDetailsClient({ declaration, formPilot = fals
                                                             {usdRateLoading ? (
                                                                 <p className="text-slate-500">Завантаження курсу...</p>
                                                             ) : (
-                                                                <p className="text-slate-500">Курс долара не знайдено</p>
+                                                                <p className="text-slate-500">Розрахунок недоступний</p>
                                                             )}
                                 </div>
                                                     );
@@ -1290,11 +1277,7 @@ export default function DeclarationDetailsClient({ declaration, formPilot = fals
                                                 
                                                 // Convert customs value from UAH to USD
                                                 const customsValueUSD = currentGood.customsValue / usdRate;
-                                                const perKg = formPilot
-                                                    ? (pilotUsdPerKg == null ? null : pilotUsdPerKg.toFixed(4))
-                                                    : currentGood.netWeight && currentGood.netWeight > 0
-                                                        ? (customsValueUSD / currentGood.netWeight).toFixed(4)
-                                                        : '0.0000';
+                                                const perKg = customsUsdPerKg?.toFixed(4);
                                                 const perUnit = currentGood.additionalUnits && parseFloat(currentGood.additionalUnits) > 0
                                                     ? (customsValueUSD / parseFloat(currentGood.additionalUnits)).toFixed(4)
                                                     : null;
