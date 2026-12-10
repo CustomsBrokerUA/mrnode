@@ -2,11 +2,13 @@ import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import SettingsPageClient from './page-client';
+import { saveExcelPreference } from '@/actions/excel-preferences';
 import { getSyncSettings, updateSyncSettings } from '@/actions/company-settings';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock('@/actions/user', () => ({ updateUserProfile: vi.fn(), changeUserPassword: vi.fn() }));
 vi.mock('@/actions/company', () => ({ updateCustomsToken: vi.fn() }));
+vi.mock('@/actions/excel-preferences', () => ({ saveExcelPreference: vi.fn() }));
 vi.mock('@/actions/company-settings', () => ({ getSyncSettings: vi.fn(), updateSyncSettings: vi.fn() }));
 vi.mock('@/components/customs-token-instruction-modal', () => ({ default: () => null }));
 vi.mock('@/components/settings/delete-account-section', () => ({ DeleteAccountSection: () => <p>Перевірка форми видалення</p> }));
@@ -46,6 +48,17 @@ describe('settings user entry point', () => {
         expect(screen.getByText('Тема оформлення')).toBeVisible();
         expect(screen.queryByText('Активна вкладка за замовчуванням')).not.toBeInTheDocument();
         expect(getSyncSettings).not.toHaveBeenCalled();
+    });
+
+    it('prefers a saved account preset over old browser settings and saves the selected columns to the account', async () => {
+        localStorage.setItem('exportColumns', '{"mrn":false}');
+        vi.mocked(saveExcelPreference).mockResolvedValue({ ok: true, storage: 'account', preset: null });
+        render(<SettingsPageClient area="appearance" showExportSettings userProfile={profile} companyInfo={null}
+            excelPreference={{ ok: true, storage: 'account', preset: { columns: ['mrn'], order: ['mrn', 'mdNumber'] } }} />);
+        await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Зберегти шаблон Excel' })); });
+        expect(saveExcelPreference).toHaveBeenCalledWith({ columns: ['mrn'], order: ['mrn', 'mdNumber'] });
+        expect(screen.getByText(/Шаблон збережено в акаунті/).closest('[role=status]')).toBeVisible();
+        expect(localStorage.getItem('exportColumns')).toBe('{"mrn":false}');
     });
 
     it('keeps the account recovery route visible when there is no local password', () => {
