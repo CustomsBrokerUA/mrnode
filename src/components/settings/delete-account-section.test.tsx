@@ -29,6 +29,7 @@ describe('deletion confirmation in settings', () => {
         open();
         expect(await screen.findByText(/вони залишаться без власника/)).toBeVisible();
         expect(screen.getByRole('checkbox')).not.toBeChecked();
+        expect(screen.getByText(/Компанії з іншим власником не видаляються/)).toBeVisible();
         expect(deleteAccount).not.toHaveBeenCalled();
         enterPassword();
         fireEvent.click(screen.getByRole('button', { name: 'Видалити лише акаунт' }));
@@ -41,6 +42,8 @@ describe('deletion confirmation in settings', () => {
         open();
         fireEvent.click(await screen.findByRole('checkbox'));
         expect(screen.getByText(/стануть недоступними й іншим учасникам/)).toBeVisible();
+        expect(screen.getByText(/перевірить власників ще раз/)).toBeVisible();
+        expect(screen.getByText(/Компанії з іншим власником не видаляються/)).toBeVisible();
         enterPassword();
         fireEvent.click(screen.getByRole('button', { name: 'Видалити акаунт і компанії' }));
         await screen.findByText('Невірний пароль');

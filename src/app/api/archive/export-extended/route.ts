@@ -4,12 +4,15 @@ import { auth } from '@/auth';
 import { db } from '@/lib/db';
 import { getArchivePartySummaryFilters, readArchivePartyQueryParams } from '@/lib/archive-party-filters';
 import { filterAllowedCompanyIds, getActiveCompanyWithAccess } from '@/lib/company-access';
+import { getArchiveFormContext } from '@/lib/archive-form-pilot-access';
+import { isArchiveFormRolloutEnabled } from '@/lib/archive-form-pilot';
 import { isReportDatesFiltersPilot } from '@/lib/report-dates-filters-pilot';
 import { getArchiveDayBound } from '@/lib/report-periods';
 import { mapXmlToDeclaration } from '@/lib/xml-mapper';
 import { getCustomsValueUsdPerKg, getDeclarationRateDate } from '@/lib/customs-value-usd-kg';
 import { getUSDExchangeRateForDate } from '@/lib/nbu-api';
 import ExcelJS from 'exceljs';
+import { createHash } from 'node:crypto';
 import { PassThrough, Readable } from 'node:stream';
 
 export const runtime = 'nodejs';
@@ -368,13 +371,24 @@ export async function GET(req: Request) {
   const debug = url.searchParams.get('debug') === '1';
   const previewOnly = url.searchParams.get('preview') === '1';
   const expectedCounts = url.searchParams.get('expectedCounts');
+  const expectedSelection = url.searchParams.get('expectedSelection');
+  const previewFlow = previewOnly || expectedCounts !== null;
+  if (expectedSelection !== null && expectedCounts === null) {
+    return new Response('Missing preview confirmation', { status: 400 });
+  }
 
-  const companyIdsRaw = getQueryStringParams(url, 'companyIds');
+  const requestedIds = getQueryStringParams(url, 'companyIds');
+  const canUseRequestedScope = async (ids: string[]) => {
+    const allowed = new Set(await filterAllowedCompanyIds(ids));
+    return ids.every(id => allowed.has(id));
+  };
   let targetCompanyIds: string[];
-
-  if (companyIdsRaw.length > 0) {
-    targetCompanyIds = await filterAllowedCompanyIds(companyIdsRaw);
-    if (targetCompanyIds.length === 0) {
+  if (requestedIds.length > 0) {
+    targetCompanyIds = await filterAllowedCompanyIds(requestedIds);
+    // Unlike a direct export, a preview confirms one exact company selection.
+    // A missing or revoked membership must not silently reduce that selection.
+    const allowed = new Set(targetCompanyIds);
+    if (allowed.size === 0 || (previewFlow && !requestedIds.every(id => allowed.has(id)))) {
       return new Response('Forbidden', { status: 403 });
     }
   } else {
@@ -382,10 +396,21 @@ export async function GET(req: Request) {
   }
 
   const datesRequested = Boolean(getQueryStringParam(url, 'dateFrom') || getQueryStringParam(url, 'dateTo'));
-  const reportPilot = (previewOnly || expectedCounts !== null || datesRequested)
-    && await isReportDatesFiltersPilot(targetCompanyIds);
-  if ((previewOnly || expectedCounts !== null) && !reportPilot) {
-    return new Response('Not found', { status: 404 });
+  const fixedCalendar = (previewFlow || datesRequested) && await isReportDatesFiltersPilot(targetCompanyIds);
+  // The established calendar gate is independent of the preview release.
+  const needsExpandedPreview = previewFlow && (!fixedCalendar || expectedSelection !== null);
+  if (needsExpandedPreview) {
+    const rollout = isArchiveFormRolloutEnabled() ? await getArchiveFormContext() : null;
+    if (!rollout || rollout.companyId !== access.companyId || requestedIds.length === 0) {
+      return new Response('Not found', { status: 404 });
+    }
+  }
+  const previewChanged = () => new Response(
+    'Дані в архіві оновилися. Відкрийте експорт ще раз, щоб перевірити новий підсумок.',
+    { status: 409, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } },
+  );
+  if (needsExpandedPreview && !previewOnly && !/^[a-f0-9]{64}$/.test(expectedSelection ?? '')) {
+    return previewChanged();
   }
 
   const showEeDeclarations = await getShowEeDeclarationsForCompany(access.companyId);
@@ -478,27 +503,33 @@ export async function GET(req: Request) {
       ]
     : [];
 
-  const where = buildWhere({ companyIds: targetCompanyIds, showEeDeclarations, filters, fixedCalendar: reportPilot });
+  const where = buildWhere({ companyIds: targetCompanyIds, showEeDeclarations, filters, fixedCalendar });
 
-  const multi = new Set(targetCompanyIds).size > 1
-    ? { companyIds: targetCompanyIds, activeCompanyId: access.companyId, email: session.user.email, showEeDeclarations }
-    : null;
+  const scope = { companyIds: targetCompanyIds, activeCompanyId: access.companyId, email: session.user.email, showEeDeclarations };
+  const multi = new Set(targetCompanyIds).size > 1 ? scope : null;
+  // Check membership inside the actual read as well as before it, including
+  // when the preview or confirmed download applies to one other company.
+  const singleBatchWhere = needsExpandedPreview ? { ...where, ...multiCompanyHydrationFilter(scope) } : where;
+  const selectionHash = needsExpandedPreview ? createHash('sha256').update(JSON.stringify([
+    session.user.email, access.companyId, [...targetCompanyIds].sort(), showEeDeclarations, fixedCalendar,
+    filters, activeKeys, columnOrder, debug,
+  ])) : null;
   // Keep the same winning IDs for the two workbook passes. Query only IDs
   // up front and hydrate each batch with current company access constraints.
-  const multiIds = multi ? await readMultiCompanyExportIds(multi, filters, reportPilot) : null;
+  const multiIds = multi ? await readMultiCompanyExportIds(multi, filters, fixedCalendar) : null;
   async function readBatch<Select extends Prisma.DeclarationSelect>(
-    select: Select, cursor: string | null, offset: number, limit: number,
+    select: Select, cursor: string | null, offset: number, limit: number, snapshotIds = multiIds,
   ): Promise<Prisma.DeclarationGetPayload<{ select: Select }>[]> {
-    if (!multi || !multiIds) {
+    if (!snapshotIds) {
       return db.declaration.findMany({
-        where, take: limit, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        where: singleBatchWhere, take: limit, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
         orderBy: [{ date: 'desc' }, { id: 'desc' }], select,
       });
     }
-    const ids = multiIds.slice(offset, offset + limit);
+    const ids = snapshotIds.slice(offset, offset + limit);
     if (!ids.length) return [];
     const rows = await db.declaration.findMany({
-      where: { ...multiCompanyHydrationFilter(multi), id: { in: ids } },
+      where: { ...multiCompanyHydrationFilter(scope), id: { in: ids } },
       select: { ...select, id: true } as Select,
     });
     const byId = new Map(rows.map(row => [(row as { id: string }).id, row]));
@@ -513,6 +544,8 @@ export async function GET(req: Request) {
   // generating a file or looking up any exchange rates.
   let found = 0;
   let ready = 0;
+  const confirmedRows = needsExpandedPreview && expectedCounts !== null && !previewOnly
+    ? new Map<string, boolean>() : null;
 
   // First pass: preview counts or collect payment codes for the workbook.
   let cursorId: string | null = null;
@@ -535,6 +568,8 @@ export async function GET(req: Request) {
       if (previewOnly || expectedCounts !== null) {
         found += 1;
         if (mapped) ready += 1;
+        selectionHash?.update(JSON.stringify([d.id, Boolean(mapped)]));
+        confirmedRows?.set(d.id, Boolean(mapped));
       }
       if (previewOnly || !mapped) continue;
       try {
@@ -557,17 +592,22 @@ export async function GET(req: Request) {
     cursorId = batch[batch.length - 1].id;
   }
 
+  if (needsExpandedPreview && !await canUseRequestedScope(targetCompanyIds)) {
+    return new Response('Forbidden', { status: 403, headers: { 'Cache-Control': 'no-store' } });
+  }
+  if (needsExpandedPreview && (await getActiveCompanyWithAccess()).companyId !== access.companyId) {
+    return previewChanged();
+  }
+  const selection = selectionHash?.digest('hex');
   if (previewOnly) {
-    return Response.json({ found, ready, skipped: found - ready }, {
+    return Response.json({ found, ready, skipped: found - ready, ...(selection ? { selection } : {}) }, {
       headers: { 'Cache-Control': 'private, no-store' },
     });
   }
 
-  if (expectedCounts !== null && (ready === 0 || expectedCounts !== `${found},${ready}`)) {
-    return new Response('Дані в архіві оновилися. Відкрийте експорт ще раз, щоб перевірити новий підсумок.', {
-      status: 409,
-      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
-    });
+  if (expectedCounts !== null && (ready === 0 || expectedCounts !== `${found},${ready}` ||
+      (needsExpandedPreview && expectedSelection !== selection))) {
+    return previewChanged();
   }
 
   const pass = new PassThrough();
@@ -594,21 +634,30 @@ export async function GET(req: Request) {
 
       let writeCursorId: string | null = null;
       let writeOffset = 0;
+      // The confirmed export never substitutes a freshly selected row, even
+      // if the overall count is unchanged during this request.
+      const workbookIds = confirmedRows ? [...confirmedRows.keys()] : multiIds;
 
       // eslint-disable-next-line no-constant-condition
       while (true) {
-        if (req.signal.aborted || (multiIds && writeOffset >= multiIds.length)) break;
+        if (req.signal.aborted || (workbookIds && writeOffset >= workbookIds.length)) break;
         const batch: DeclWriteRow[] = await readBatch(
-          { id: true, customsId: true, mrn: true, status: true, xmlData: true }, writeCursorId, writeOffset, batchSize,
+          { id: true, customsId: true, mrn: true, status: true, xmlData: true }, writeCursorId, writeOffset, batchSize, workbookIds,
         );
+        if (confirmedRows && workbookIds && batch.length !== Math.min(batchSize, workbookIds.length - writeOffset)) {
+          throw new Error('Confirmed export selection changed');
+        }
         writeOffset += batchSize;
         if (!batch.length) {
-          if (multiIds) continue;
+          if (workbookIds) continue;
           break;
         }
 
         for (const d of batch) {
           const mapped: any = readExportDetails(d.xmlData);
+          if (confirmedRows && confirmedRows.get(d.id) !== Boolean(mapped)) {
+            throw new Error('Confirmed export details changed');
+          }
           if (!mapped) continue;
 
           const header = mapped.header || {};
@@ -819,6 +868,10 @@ export async function GET(req: Request) {
       await workbook.commit();
       pass.end();
     } catch {
+      if (confirmedRows) {
+        pass.destroy(new Error('Confirmed export could not be completed'));
+        return;
+      }
       try {
         pass.end();
       } catch {

@@ -1,4 +1,4 @@
-import { getArchiveFormContext } from "@/lib/archive-form-pilot-access";
+import { getArchiveDeclarationFormAccess } from "@/lib/archive-form-pilot-access";
 import { projectDeclarationPdf } from "@/lib/declaration-pdf/model";
 import { canDownloadDeclarationPdf, isDeclarationPdfRolloutEnabled } from "@/lib/declaration-pdf/archive-source";
 import { getDeclarationById } from "@/actions/analytics";
@@ -15,7 +15,9 @@ export default async function DeclarationDetailsPage({ params }: { params: Promi
         notFound();
     }
 
-    const [pilot, pdfPilot] = await Promise.all([getArchiveFormContext(), canDownloadDeclarationPdf(id)]);
+    const [formAccess, pdfPilot] = await Promise.all([getArchiveDeclarationFormAccess(declaration.companyId), canDownloadDeclarationPdf(id)]);
+
+    if (formAccess === 'denied') notFound();
 
     const printable = pdfPilot && (!isDeclarationPdfRolloutEnabled() ||
         Boolean(projectDeclarationPdf(declaration.xmlData, declaration.mrn)));
@@ -23,7 +25,7 @@ export default async function DeclarationDetailsPage({ params }: { params: Promi
     return (
         <>
             <div className="hidden">{new Date().toISOString()}</div>
-            <DeclarationDetailsClient key={id} declaration={declaration} formPilot={pilot?.companyId === declaration.companyId} pdfPilot={printable} />
+            <DeclarationDetailsClient key={id} declaration={declaration} formPilot={formAccess === 'enabled'} pdfPilot={printable} />
         </>
     );
 }

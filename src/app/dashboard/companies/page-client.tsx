@@ -8,7 +8,10 @@ import Link from 'next/link';
 import { Button } from '@/components/ui';
 import CompanyMembersModal from '@/components/company-members-modal';
 import CompanyAuditLogModal from '@/components/company-audit-log-modal';
+import type { CompanyCustomsStatus } from '@/lib/company-customs-status';
+import { CompanyCustomsConnection } from './company-customs-status';
 import { AddMobileCompany, MobileCompaniesList } from './mobile-companies';
+import { MOBILE_CABINET_MEDIA_QUERY } from '../mobile/workspace-breakpoint';
 
 interface Company {
   id: string;
@@ -19,6 +22,7 @@ interface Company {
   deletedAt?: Date | null;
   declarationsCount: number;
   syncHistoryCount: number;
+  customsStatus?: CompanyCustomsStatus;
   createdAt: Date;
 }
 
@@ -36,7 +40,7 @@ interface OperationLogEntry {
   createdAt: Date;
 }
 
-export default function CompaniesPageClient({ pilotCompanyId }: { pilotCompanyId?: string } = {}) {
+export default function CompaniesPageClient({ pilotCompanyId, mobileCabinetRollout = false }: { pilotCompanyId?: string; mobileCabinetRollout?: boolean } = {}) {
   const [companies, setCompanies] = useState<Company[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [showDeleted, setShowDeleted] = useState(false);
@@ -45,17 +49,17 @@ export default function CompaniesPageClient({ pilotCompanyId }: { pilotCompanyId
   const [isLoadingOps, setIsLoadingOps] = useState(false);
   const router = useRouter();
   const [isPhone, setIsPhone] = useState(false);
-  const mobilePilot = isPhone && !!pilotCompanyId &&
-    companies.some(company => company.id === pilotCompanyId && company.isActiveCompany && !company.deletedAt);
+  const mobilePilot = isPhone && (mobileCabinetRollout || (!!pilotCompanyId &&
+    companies.some(company => company.id === pilotCompanyId && company.isActiveCompany && !company.deletedAt)));
 
   useEffect(() => {
-    if (!pilotCompanyId) return;
-    const query = window.matchMedia('(max-width: 767px)');
+    if (!pilotCompanyId && !mobileCabinetRollout) return;
+    const query = window.matchMedia(MOBILE_CABINET_MEDIA_QUERY);
     const update = () => setIsPhone(query.matches);
     update();
     query.addEventListener('change', update);
     return () => query.removeEventListener('change', update);
-  }, [pilotCompanyId]);
+  }, [pilotCompanyId, mobileCabinetRollout]);
 
   useEffect(() => {
     loadCompanies();
@@ -70,7 +74,7 @@ export default function CompaniesPageClient({ pilotCompanyId }: { pilotCompanyId
   const loadCompanies = async () => {
     try {
       setIsLoading(true);
-      const result = await getUserCompanies(showDeleted);
+      const result = await getUserCompanies(showDeleted, true);
       if (result.success && result.companies) {
         const validCompanies = result.companies.map((c: any) => ({
           ...c,
@@ -434,6 +438,10 @@ export default function CompaniesPageClient({ pilotCompanyId }: { pilotCompanyId
                     </div>
                   </div>
 
+                  {!company.deletedAt && company.customsStatus && <div className="mb-4">
+                    <CompanyCustomsConnection status={company.customsStatus} active={company.isActiveCompany} role={company.role} />
+                  </div>}
+
                   {/* Actions */}
                   <div className="flex items-center gap-2 pt-4 border-t border-slate-200 dark:border-slate-800">
                     {!company.deletedAt && (
@@ -643,7 +651,7 @@ export default function CompaniesPageClient({ pilotCompanyId }: { pilotCompanyId
 
       {selectedCompanyId && selectedCompanyRole && (
         <CompanyMembersModal
-          mobilePilot={mobilePilot && selectedCompanyId === pilotCompanyId}
+          mobilePilot={mobilePilot && (mobileCabinetRollout || selectedCompanyId === pilotCompanyId)}
           isOpen={membersModalOpen}
           onClose={() => setMembersModalOpen(false)}
           companyId={selectedCompanyId}

@@ -173,10 +173,6 @@ export async function changeUserPassword(formData: FormData) {
     }
 }
 
-function otherCompanyOwners(userId: string) {
-    return { role: 'OWNER', userId: { not: userId } };
-}
-
 export async function getAccountDeletionImpact() {
     const email = (await auth())?.user?.email;
     if (!email || email === 'test@gmail.com') return { ok: false } as const;
@@ -190,7 +186,7 @@ export async function getAccountDeletionImpact() {
             where: {
                 userId: user.id,
                 role: 'OWNER',
-                company: { userCompanies: { none: otherCompanyOwners(user.id) } },
+                company: { userCompanies: { none: { role: 'OWNER', userId: { not: user.id } } } },
             },
         });
         return { ok: true, soleOwnerCount } as const;
@@ -242,7 +238,8 @@ export async function deleteAccount(formData: FormData) {
                 const otherOwnersCount = await db.userCompany.count({
                     where: {
                         companyId: uc.companyId,
-                        ...otherCompanyOwners(user.id)
+                        role: 'OWNER',
+                        userId: { not: user.id }
                     }
                 });
 

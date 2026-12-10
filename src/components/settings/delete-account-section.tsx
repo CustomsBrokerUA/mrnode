@@ -121,7 +121,7 @@ export function DeleteAccountSection() {
                         <div className="space-y-4">
                             <div className="space-y-2 text-sm text-slate-700 dark:text-slate-200">
                                 <p>Буде видалено ваш профіль і налаштування. Ви втратите доступ до всіх компаній.</p>
-                                <p>За замовчуванням компанії та їхні декларації залишаться в MRNode.</p>
+                                <p>За замовчуванням компанії та їхні декларації залишаться в MRNode. Компанії з іншим власником не видаляються за жодного з варіантів.</p>
                             </div>
                             {impact === null ? (
                                 <p role="status" className="text-sm text-slate-500">Перевіряємо, які компанії це зачепить…</p>
@@ -140,7 +140,7 @@ export function DeleteAccountSection() {
                                             className="mt-0.5 size-4 shrink-0 rounded border-slate-300" />
                                         <span className="font-semibold">Також видалити компанії, де я є єдиним власником, та їхні декларації</span>
                                     </label>
-                                    {deleteData && <p className="text-red-700 dark:text-red-400">Дані цих компаній стануть недоступними й іншим учасникам. Компанії з іншим власником не видаляються.</p>}
+                                    {deleteData && <p className="text-red-700 dark:text-red-400">Дані цих компаній стануть недоступними й іншим учасникам. Під час підтвердження MRNode перевірить власників ще раз.</p>}
                                 </div>
                             ) : (
                                 <p className="text-sm text-slate-700 dark:text-slate-200">Ви не є єдиним власником жодної компанії. Жодна компанія або декларація не буде видалена.</p>
