@@ -7,10 +7,15 @@ import { db } from "@/lib/db";
 import { getArchiveFormPilotContext } from "@/lib/archive-form-pilot-access";
 import { getPilotOverview } from "@/actions/pilot-overview";
 import PilotOverview from "./overview/pilot-overview";
+import { AccountSecurityNotice } from "@/components/settings/account-security-notice";
 
 export const dynamic = 'force-dynamic';
 
-async function DashboardContent({ classic }: { classic: boolean }) {
+async function DashboardContent() {
+    // The classic view is a technical fallback, not a second selectable dashboard.
+    const overview = await getPilotOverview().catch(() => null);
+    if (overview) return <PilotOverview key={overview.companyId} snapshot={overview} />;
+
     const session = await auth();
 
     // Більш надійний спосіб отримання activeCompanyId
@@ -34,19 +39,17 @@ async function DashboardContent({ classic }: { classic: boolean }) {
     }
 
     const pilot = await getArchiveFormPilotContext();
-    if (!classic && pilot?.companyId === activeCompanyId) {
-        const overview = await getPilotOverview().catch(() => null);
-        if (overview) return <PilotOverview snapshot={overview} />;
-    }
     const analytics = await getDashboardAnalytics();
     return <DashboardPageClient analytics={analytics} activeCompanyId={activeCompanyId} companyFilterPilot={pilot?.companyId === activeCompanyId} />;
 }
 
-export default async function DashboardPage({ searchParams }: { searchParams?: Promise<{ view?: string | string[] }> }) {
-    const classic = (await searchParams)?.view === "classic";
+export default function DashboardPage() {
     return (
-        <Suspense fallback={<DashboardLoading />}>
-            <DashboardContent classic={classic} />
-        </Suspense>
+        <>
+            <Suspense fallback={null}><AccountSecurityNotice /></Suspense>
+            <Suspense fallback={<DashboardLoading />}>
+                <DashboardContent />
+            </Suspense>
+        </>
     );
 }

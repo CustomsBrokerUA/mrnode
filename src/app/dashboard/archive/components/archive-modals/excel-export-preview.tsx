@@ -5,7 +5,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { FileSpreadsheet, X } from 'lucide-react';
 import { Button } from '@/components/ui';
 
-type Counts = { found: number; ready: number; skipped: number };
+type Counts = { found: number; ready: number; skipped: number; selection?: string };
 
 const labels = {
     currency: 'Валюта',
