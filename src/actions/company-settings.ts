@@ -1,5 +1,6 @@
 'use server';
 
+import { isTokenBasedBackgroundSync } from "@/lib/background-sync-mode";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { revalidatePath } from "next/cache";
@@ -130,7 +131,8 @@ export async function updateSyncSettings(formData: FormData, expectedCompanyId?:
         }
 
         // The notification controls were never active. Leave stored flags unchanged.
-        const settings = { autoSyncEnabled, showEeDeclarations, requestDelay, chunkSize };
+        const settings = { showEeDeclarations, requestDelay, chunkSize,
+            ...(isTokenBasedBackgroundSync() ? {} : { autoSyncEnabled }) };
 
         const currentCompany = await db.company.findUnique({
             where: { id: access.companyId },

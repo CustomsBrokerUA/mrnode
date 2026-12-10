@@ -20,6 +20,7 @@ let company = { ...testCompany } as Omit<typeof testCompany, 'deletedAt' | 'cust
 beforeEach(() => {
     vi.resetAllMocks();
     vi.stubEnv('MRNODE_BACKGROUND_SYNC_ENABLED', '1');
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_ALL_WITH_TOKEN', undefined);
     vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_IDS', ' , session-company, session-company, ,');
     vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_CODES', undefined);
     vi.stubEnv('MRNODE_BACKGROUND_SYNC_PILOT_UNTIL', undefined);
@@ -29,9 +30,9 @@ beforeEach(() => {
     mocks.count.mockImplementation(async ({ where }) => company.id === where.id && company.customsToken ? 1 : 0);
     mocks.find.mockImplementation(async ({ where, select }) =>
         company.id === where.id && company.isActive === where.isActive && company.deletedAt === where.deletedAt
-        && where.OR.some((predicate: { id?: { in: string[] }; edrpou?: { in: string[] } }) =>
+        && (!where.OR || where.OR.some((predicate: { id?: { in: string[] }; edrpou?: { in: string[] } }) =>
             predicate.id?.in.includes(company.id) || predicate.edrpou?.in.includes(company.edrpou),
-        ) ? (select.customsToken ? { id: company.id, customsToken: company.customsToken } : { id: company.id }) : null,
+        )) ? (select.customsToken ? { id: company.id, customsToken: company.customsToken } : { id: company.id }) : null,
     );
 });
 
@@ -215,4 +216,18 @@ it('reads no token on GET and shows blocked while retaining the scoped journal w
         AND: [{ customsToken: { not: null } }, { customsToken: { not: '' } }],
     } });
     expect(mocks.record).not.toHaveBeenCalled();
+});
+
+it('never sends a tokenless company back to the manual page in token mode', async () => {
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_ALL_WITH_TOKEN', '1');
+    mocks.access.mockResolvedValue({ success: true, companyId: company.id, role: 'OWNER' });
+    company.customsToken = null;
+    for (const r of [await GET(), await POST(new Request(endpoint, { method: 'POST' }))]) {
+        expect(await r.json()).toEqual({ enabled: true, status: 'blocked' });
+    }
+    expect(mocks.record).not.toHaveBeenCalled();
+
+    company.customsToken = 'fake-token';
+    expect(await (await POST(new Request(endpoint, { method: 'POST' }))).json()).toEqual({ enabled: true, status: 'syncing' });
+    expect(mocks.record).toHaveBeenCalledExactlyOnceWith(company.id, 'fake-token');
 });

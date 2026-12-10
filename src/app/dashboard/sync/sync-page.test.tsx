@@ -199,7 +199,7 @@ describe('Sync page', () => {
         fetchStatus.mockResolvedValue(Response.json({ ...active, status: 'blocked' }));
         list.mockResolvedValue({ success: true, items: [item(1)], canRestore: false });
         render(<SyncPage />);
-        expect(await screen.findByRole('link', { name: 'Відкрити налаштування' })).toHaveAttribute('href', '/dashboard/settings');
+        expect(await screen.findByRole('link', { name: 'Відкрити налаштування' })).toHaveAttribute('href', '/dashboard/settings?section=company');
         expect(await screen.findByRole('checkbox')).toBeDisabled();
         expect(screen.queryByRole('button', { name: 'Відновити вибрані' })).not.toBeInTheDocument();
         expect(restore).not.toHaveBeenCalled();

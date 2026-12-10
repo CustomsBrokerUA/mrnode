@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getSyncSettings, updateSyncSettings } from '../company-settings';
 
 const v = vi.hoisted(() => ({ auth: vi.fn(), access: vi.fn(), read: vi.fn(), write: vi.fn() }));
@@ -15,6 +15,7 @@ beforeEach(() => {
     v.read.mockResolvedValue({syncSettings:{emailNotifications:{onSyncComplete:true},browserNotifications:true, retainedField:'keep'}});
     v.write.mockResolvedValue({id:'approved-fop'});
 });
+afterEach(() => vi.unstubAllEnvs());
 const data = () => {
     const f = new FormData();
     f.set('autoSyncEnabled','on');
@@ -40,6 +41,18 @@ describe('company settings writes during the settings pilot', () => {
         expect(await updateSyncSettings(data(),'approved-fop')).toMatchObject({success:false});
         expect(v.read).not.toHaveBeenCalled();
         expect(v.write).not.toHaveBeenCalled();
+    });
+    it('does not rewrite the old checkbox value while token mode is enabled', async () => {
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_ENABLED', '1');
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_ALL_WITH_TOKEN', '1');
+        v.read.mockResolvedValue({ syncSettings: { autoSyncEnabled: false, retainedField: 'keep' } });
+        const f = data();
+        f.set('showEeDeclarations', 'on');
+        expect(await updateSyncSettings(f, 'approved-fop')).toMatchObject({ success: true });
+        expect(v.write).toHaveBeenCalledWith(expect.objectContaining({
+            data: { syncSettings: { autoSyncEnabled: false, retainedField: 'keep', showEeDeclarations: true,
+                requestDelay: 3, chunkSize: 14 } },
+        }));
     });
     it('keeps hidden settings for ordinary saves too', async () => {
         expect(await updateSyncSettings(data())).toMatchObject({success:true});

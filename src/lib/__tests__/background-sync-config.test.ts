@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
-import { getBackgroundSyncCompanyWhere, getBackgroundSyncPilotCompanyWhere } from '../background-sync-config';
+import { getBackgroundSyncCompanyWhere, getBackgroundSyncPilotCompanyWhere, getBackgroundSyncStatusCompanyWhere } from '../background-sync-config';
 import { getArchiveFormPilotCompanyWhere } from '../archive-form-pilot';
 
 afterEach(() => vi.unstubAllEnvs());
@@ -40,4 +40,19 @@ it('does not widen the archive view when the background rollout switch is enable
         isActive: true, deletedAt: null, OR: [{ edrpou: { in: ['01234567'] } }],
     });
     expect(getBackgroundSyncCompanyWhere(now)?.OR).toBeUndefined();
+});
+
+it('makes a connected token sufficient only when the separate mode is explicitly enabled', () => {
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_ENABLED', '1');
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_ALL_WITH_TOKEN', '1');
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_ALL_OPTED_IN', '1');
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_PILOT_UNTIL', '2026-12-10T09:00:00Z');
+    expect(getBackgroundSyncCompanyWhere(now)).toEqual({
+        isActive: true, deletedAt: null, customsToken: { not: null, notIn: [''] },
+    });
+    expect(getBackgroundSyncStatusCompanyWhere()).toEqual({ isActive: true, deletedAt: null });
+    expect(getArchiveFormPilotCompanyWhere(now)).toBeNull();
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_ENABLED', '0');
+    expect(getBackgroundSyncCompanyWhere(now)).toBeNull();
+    expect(getBackgroundSyncStatusCompanyWhere()).toBeNull();
 });

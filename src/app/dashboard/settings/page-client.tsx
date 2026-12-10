@@ -66,7 +66,8 @@ export default function SettingsPageClient({
     area = 'account',
     showExportSettings = false,
     hasLocalPassword = true,
-    googleSection
+    googleSection,
+    automaticSyncOnly = false,
 }: {
     userProfile: UserProfile;
     companyInfo: CompanyInfo;
@@ -74,6 +75,7 @@ export default function SettingsPageClient({
     showExportSettings?: boolean;
     hasLocalPassword?: boolean;
     googleSection?: React.ReactNode;
+    automaticSyncOnly?: boolean;
 }) {
     const router = useRouter();
     const [isMounted, setIsMounted] = useState(false);
@@ -1277,7 +1279,8 @@ export default function SettingsPageClient({
                     <CardContent>
                         {!canEditSync ? (
                             <div className="space-y-2 text-sm text-slate-700 dark:text-slate-300">
-                                <p>Автоматична синхронізація: <strong>{syncSettings.autoSyncEnabled ? 'увімкнена' : 'вимкнена'}</strong></p>
+                                {automaticSyncOnly ? <p>Декларації оновлюються автоматично після підключення токена митниці.</p>
+                                    : <p>Автоматична синхронізація: <strong>{syncSettings.autoSyncEnabled ? 'увімкнена' : 'вимкнена'}</strong></p>}
                                 <p>Декларації ЕЕ: <strong>{syncSettings.showEeDeclarations ? 'відображаються' : 'приховані'}</strong></p>
                                 <p>Ці параметри може змінити лише власник компанії.</p>
                             </div>
@@ -1297,8 +1300,11 @@ export default function SettingsPageClient({
                                 }
                             });
                         }} className="space-y-6">
-                            {/* Automatic Sync */}
-                            <div className="space-y-4 border-b border-slate-200 pb-4">
+                            {automaticSyncOnly ? (
+                                <p className="text-sm text-slate-600 dark:text-slate-300">
+                                    Декларації оновлюються автоматично після підключення токена митниці.
+                                </p>
+                            ) : <div className="space-y-4 border-b border-slate-200 pb-4">
                                 <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
                                     <SettingsIcon className="w-4 h-4" />
                                     Автоматична синхронізація
@@ -1321,7 +1327,7 @@ export default function SettingsPageClient({
                                         </div>
                                     </label>
                                 </div>
-                            </div>
+                            </div>}
 
                             {/* Data filter settings */}
                             <div className="space-y-4 border-b border-slate-200 pb-4">
