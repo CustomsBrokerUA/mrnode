@@ -32,8 +32,16 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                 const currentGoogle = googleAuthConfig();
                 if (!currentGoogle || !user?.id) return null;
                 if (user.id === currentGoogle.adminPilotUserId) {
-                    token.googleAdminPilotUntil = currentGoogle.adminPilotUntil;
+                    if (currentGoogle.adminOwnerLogin) token.googleAdminOwnerLogin = true;
+                    else token.googleAdminPilotUntil = currentGoogle.adminPilotUntil;
                 }
+            }
+            if (token.googleAdminOwnerLogin === true) {
+                const currentGoogle = googleAuthConfig();
+                const ownerId = user?.id ?? token.sub;
+                if (!ownerId || !currentGoogle?.adminOwnerLogin || currentGoogle.adminPilotUserId !== ownerId) return null;
+                const currentLink = await db.googleIdentity.findUnique({ where: { userId: ownerId }, select: { userId: true } });
+                if (!currentLink) return null;
             }
             if (token.googleAdminPilotUntil !== undefined) {
                 const currentGoogle = googleAuthConfig();

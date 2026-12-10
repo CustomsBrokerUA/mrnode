@@ -43,7 +43,7 @@ async function permittedInvitation(token: string | undefined, email: string) {
 
 export async function applyGoogleIdentity(intent: GoogleIntent, profileData: unknown, accountSubject: string,
     activeUserId: string | undefined, pilotEmail: string | undefined, adminPilotUserId?: string,
-    publicLaunch?: Pick<GooglePilot, "publicLogin" | "publicRegistration">): Promise<Result> {
+    publicLaunch?: Pick<GooglePilot, "publicLogin" | "publicRegistration" | "adminOwnerLogin">): Promise<Result> {
     const scope: GooglePilot = { ...publicLaunch, pilotEmail, adminPilotUserId };
     const profile = readGoogleProfile(profileData);
     if (!profile || profile.sub !== accountSubject) return deny();
@@ -70,7 +70,7 @@ export async function applyGoogleIdentity(intent: GoogleIntent, profileData: unk
                     select: { id: true, email: true, role: true, sessionVersion: true, passwordHash: true } });
                 if (!user?.passwordHash || !eligibleGoogleUser(user, scope) || user.sessionVersion !== intent.version ||
                     googleDigest(user.passwordHash) !== intent.credential) return deny();
-                if (isGoogleAdminAccount(user) && !approvedAdminProfile) return deny();
+                if (isGoogleAdminAccount(user) && (!approvedAdminProfile || scope.adminOwnerLogin)) return deny();
                 if (!isGoogleAdminAccount(user) && scope.publicLogin &&
                     (!profile.authoritative || profile.email !== user.email.toLowerCase())) return deny("email-mismatch");
                 const currentLink = await tx.googleIdentity.findUnique({ where: { userId: user.id }, select: { subject: true } });
@@ -100,7 +100,8 @@ export async function applyGoogleIdentity(intent: GoogleIntent, profileData: unk
         if (profileIdentity) {
             const user = profileIdentity.user;
             if (!eligibleGoogleUser(user, scope)) return deny();
-            if (isGoogleAdminAccount(user) && (!approvedAdminProfile || intent.mode !== "login")) return deny();
+            if (isGoogleAdminAccount(user) && (!approvedAdminProfile || intent.mode !== "login" ||
+                (scope.adminOwnerLogin && profile.email !== user.email.toLowerCase()))) return deny();
             return await permittedInvitation(intent.invite, user.email) ? done : deny("invite");
         }
         if (profile.email === GOOGLE_ADMIN_EMAIL || profile.email === DEMO_EMAIL ||
