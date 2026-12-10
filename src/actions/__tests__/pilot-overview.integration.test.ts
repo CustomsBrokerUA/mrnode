@@ -190,6 +190,36 @@ describe.runIf(enabled)('overview on isolated PostgreSQL',()=>{
             await db.company.deleteMany({where:{id:{in:companies}}});
         }
     });
+    it('samples EE, non-EE and unknown-type evidence in read-only aggregate cohorts', async () => {
+        const company='diagnostic-private-company-fixture';
+        await db.company.create({data:{id:company,name:'Sensitive fixture company',edrpou:'96328756',syncSettings:{showEeDeclarations:true}}});
+        await db.userCompany.create({data:{userId,companyId:company,role:'VIEWER'}});
+        try {
+            await db.declaration.create({data:{id:'diagnostic-private-record-fixture',companyId:company,mrn:'PRIVATE-MRN-FIXTURE',
+                status:'CLEARED',xmlData:'<ccd><ccd_proc><proc_name>Завершення митного оформлення</proc_name><pr_date>20261130</pr_date></ccd_proc></ccd>',
+                summary:{create:{declarationType:'ІМ 40 ЕЕ'}}}});
+            await db.declaration.create({data:{id:'diagnostic-oversized-fixture',companyId:company,status:'CLEARED',
+                xmlData:'PRIVATE-OVERSIZED-FIXTURE'.padEnd(768*1024+1,'a')}});
+            const out=execFileSync('bash',['scripts/diagnose-overview-completion.sh','--max-companies','10','--per-cohort','4'],{encoding:'utf8'});
+            const result=JSON.parse(out);
+            expect(result).toMatchObject({companiesSampled:2,companyScopeTruncated:false,statsAreRawRowsNotDeduplicated:true,
+                groups:{
+                    'ee-hidden-in-own-overview':{rows:1,sampled:1},
+                    'ee-visible-in-own-overview':{rows:1,sampled:1,missingExactClockShapes:{'day-only-shape':1}},
+                    'non-ee':{rows:2},
+                    'unknown-summary-type':{rows:2,sampled:2,oversized:1,productionResult:{'no-detail':1}},
+                }});
+            for(const forbidden of [company,'Sensitive fixture company','diagnostic-private-record-fixture','PRIVATE-MRN-FIXTURE','PRIVATE-OVERSIZED-FIXTURE','20261130','Завершення митного оформлення','<ccd>']) {
+                expect(out).not.toContain(forbidden);
+            }
+            expect(await db.declarationSummary.findUnique({ where:{declarationId:'diagnostic-private-record-fixture'} }))
+                .toMatchObject({customsCompletedAt:null});
+        } finally {
+            await db.declaration.deleteMany({where:{companyId:company}});
+            await db.userCompany.deleteMany({where:{companyId:company}});
+            await db.company.delete({where:{id:company}});
+        }
+    },20_000);
     it('rejects malformed selection or a stale active company rather than broadening scope',async()=>{
         for (const input of [[],[companyId,companyId],[''],['unknown'],[123],{id:companyId}]) {
             expect(await overview.getPilotOverview(input,companyId)).toBeNull();
