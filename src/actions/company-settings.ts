@@ -39,7 +39,7 @@ const DEFAULT_SYNC_SETTINGS: SyncSettings = {
     browserNotifications: false,
 };
 
-export async function getSyncSettings(): Promise<{ success: boolean; settings?: SyncSettings; error?: string }> {
+export async function getSyncSettings(expectedCompanyId?: string): Promise<{ success: boolean; settings?: SyncSettings; error?: string }> {
     const session = await auth();
 
     if (!session || !session.user || !session.user.email) {
@@ -55,6 +55,10 @@ export async function getSyncSettings(): Promise<{ success: boolean; settings?: 
             return { success: false, error: "Активна компанія не встановлена" };
         }
 
+        if (expectedCompanyId && (access.companyId !== expectedCompanyId || access.role !== 'OWNER')) {
+            return { success: false, error: "Активна компанія змінилася. Відкрийте пілот знову." };
+        }
+        
         const company = await db.company.findUnique({
             where: { id: access.companyId },
             select: {
@@ -85,7 +89,7 @@ export async function getSyncSettings(): Promise<{ success: boolean; settings?: 
     }
 }
 
-export async function updateSyncSettings(formData: FormData): Promise<{ success: boolean; message?: string; error?: string }> {
+export async function updateSyncSettings(formData: FormData, expectedCompanyId?: string): Promise<{ success: boolean; message?: string; error?: string }> {
     const session = await auth();
 
     if (!session || !session.user || !session.user.email) {
@@ -99,6 +103,10 @@ export async function updateSyncSettings(formData: FormData): Promise<{ success:
         
         if (!access.success || !access.companyId) {
             return { success: false, error: "Активна компанія не встановлена" };
+        }
+
+        if (expectedCompanyId && (access.companyId !== expectedCompanyId || !session.user.id)) {
+            return { success: false, error: "Активна компанія змінилася. Відкрийте пілот знову." };
         }
 
         // Тільки OWNER може змінювати налаштування синхронізації
@@ -129,13 +137,13 @@ export async function updateSyncSettings(formData: FormData): Promise<{ success:
             return { success: false, error: "Розмір chunk має бути 3, 7, 14 або 30 днів" };
         }
 
-        const settings: SyncSettings = {
+        const settings = {
             autoSyncEnabled,
             showEeDeclarations,
             requestDelay,
             chunkSize,
-            emailNotifications,
-            browserNotifications,
+            // These controls are not shown in the pilot. Preserve their stored values.
+            ...(expectedCompanyId ? {} : { emailNotifications, browserNotifications }),
         };
 
         const currentCompany = await db.company.findUnique({
@@ -145,7 +153,13 @@ export async function updateSyncSettings(formData: FormData): Promise<{ success:
         const current = (currentCompany?.syncSettings as any) || {};
 
         await db.company.update({
-            where: { id: access.companyId },
+            where: {
+                id: access.companyId,
+                ...(expectedCompanyId ? { isActive: true, deletedAt: null, userCompanies: { some: {
+                    userId: session.user.id!, isActive: true, role: 'OWNER',
+                    user: { activeCompanyId: expectedCompanyId },
+                } } } : {}),
+            },
             data: { syncSettings: { ...current, ...settings } as any }
         });
 
@@ -158,6 +172,7 @@ export async function updateSyncSettings(formData: FormData): Promise<{ success:
         return { success: true, message: "Налаштування синхронізації успішно збережено" };
     } catch (error: any) {
         console.error("Error updating sync settings:", error);
+        if (expectedCompanyId) return { success: false, error: "Не вдалося зберегти налаштування. Перевірте активну компанію." };
         return { success: false, error: error.message || "Помилка збереження налаштувань" };
     }
 }
