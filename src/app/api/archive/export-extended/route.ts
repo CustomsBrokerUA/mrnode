@@ -7,6 +7,7 @@ import { filterAllowedCompanyIds, getActiveCompanyWithAccess } from '@/lib/compa
 import { isReportDatesFiltersPilot } from '@/lib/report-dates-filters-pilot';
 import { getArchiveDayBound } from '@/lib/report-periods';
 import { mapXmlToDeclaration } from '@/lib/xml-mapper';
+import { getCustomsValueUsdPerKg, getDeclarationRateDate } from '@/lib/customs-value-usd-kg';
 import { getUSDExchangeRateForDate } from '@/lib/nbu-api';
 import ExcelJS from 'exceljs';
 import { PassThrough, Readable } from 'node:stream';
@@ -506,7 +507,7 @@ export async function GET(req: Request) {
 
   const paymentCodes = new Set<string>();
 
-  const usdRateCache = new Map<string, number>();
+  const usdRateCache = new Map<string, number | null>();
 
   // The preview reuses the workbook's selection and detail check, without
   // generating a file or looking up any exchange rates.
@@ -626,10 +627,7 @@ export async function GET(req: Request) {
           }
           const completionDate = completionDateRaw ? formatDateForExport(completionDateRaw) : '---';
 
-          const usdRateDateRaw = (() => {
-            const v = String(header.currencyRateDateRaw || header.rawDate || rawData60?.ccd_registered || '').trim();
-            return v && v !== '---' ? v : '';
-          })();
+          const usdRateDateRaw = getDeclarationRateDate(d.xmlData, header);
 
           const declarationType = rawData60
             ? [rawData60.ccd_01_01, rawData60.ccd_01_02, rawData60.ccd_01_03].filter(Boolean).join(' ') || rawData60.ccd_type || '---'
@@ -649,20 +647,15 @@ export async function GET(req: Request) {
 
           const goodsList = Array.isArray(mapped.goods) ? mapped.goods : [];
 
-          let usdRate = 0;
+          let usdRate: number | null = null;
           if (usdRateDateRaw) {
-            const key = usdRateDateRaw;
-            const cached = usdRateCache.get(key);
-            if (typeof cached === 'number') {
+            const cached = usdRateCache.get(usdRateDateRaw);
+            if (cached !== undefined) {
               usdRate = cached;
             } else {
-              try {
-                const rate = await getUSDExchangeRateForDate(usdRateDateRaw);
-                usdRate = typeof rate === 'number' && Number.isFinite(rate) ? rate : 0;
-              } catch {
-                usdRate = 0;
-              }
-              usdRateCache.set(key, usdRate);
+              const rate = await getUSDExchangeRateForDate(usdRateDateRaw, { fallbackToCurrent: false }).catch(() => null);
+              usdRate = typeof rate === 'number' && Number.isFinite(rate) && rate > 0 ? rate : null;
+              usdRateCache.set(usdRateDateRaw, usdRate);
             }
           }
 
@@ -689,9 +682,9 @@ export async function GET(req: Request) {
             const grossWeight = Number(goods?.grossWeight || 0);
             const customsValueUah = Number(goods?.customsValue || 0);
 
-            const invoiceValueUsd = usdRate > 0 ? invoiceValueUah / usdRate : 0;
-            const customsValueUsd = usdRate > 0 ? customsValueUah / usdRate : 0;
-            const customsValueUsdPerKg = netWeight > 0 ? customsValueUsd / netWeight : 0;
+            const invoiceValueUsd = goods && usdRate !== null ? invoiceValueUah / usdRate : null;
+            const customsValueUsd = customsValueUah > 0 && usdRate !== null ? customsValueUah / usdRate : null;
+            const customsValueUsdPerKg = getCustomsValueUsdPerKg(customsValueUah, usdRate, netWeight);
 
             const base: any[] = [];
             for (const key of keys) {
@@ -783,9 +776,9 @@ export async function GET(req: Request) {
             extra.push(goods?.addUnitCode || '---');
             extra.push(grossWeight || 0);
             extra.push(netWeight || 0);
-            extra.push(usdRate > 0 ? usdRate : '---');
-            extra.push(customsValueUsd || 0);
-            extra.push(customsValueUsdPerKg || 0);
+            extra.push(usdRate);
+            extra.push(customsValueUsd);
+            extra.push(customsValueUsdPerKg);
 
             const paymentMap = new Map<string, number>();
             const goodsPayments = Array.isArray(goods?.payments) ? goods.payments : [];
@@ -804,7 +797,7 @@ export async function GET(req: Request) {
               paymentMap.set(code, (paymentMap.get(code) || 0) + signed);
             }
 
-            const debugCols: any[] = debug ? [usdRateDateRaw || '---', usdRate > 0 ? usdRate : '---'] : [];
+            const debugCols: any[] = debug ? [usdRateDateRaw || '---', usdRate ?? '---'] : [];
 
             const payments: any[] = paymentCodeList.map((code) => (paymentMap.get(code) || 0).toFixed(2));
 
