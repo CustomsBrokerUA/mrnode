@@ -24,15 +24,14 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             const currentGoogle = googleAuthConfig();
             if (!intent || !currentGoogle) return false;
             const activeUserId = (await auth())?.user?.id;
-            const result = await applyGoogleIdentity(intent, profile, account.providerAccountId, activeUserId, currentGoogle.pilotEmail, currentGoogle.adminPilotUserId);
+            const result = await applyGoogleIdentity(intent, profile, account.providerAccountId, activeUserId, currentGoogle.pilotEmail, currentGoogle.adminPilotUserId, currentGoogle);
             return result.ok || googleErrorPath(intent.mode, result.code, intent.invite);
         },
         async jwt({ token, user, account }) {
             if (account?.provider === "google") {
                 const currentGoogle = googleAuthConfig();
                 if (!currentGoogle || !user?.id) return null;
-                if (currentGoogle.adminPilotUserId) {
-                    if (user.id !== currentGoogle.adminPilotUserId) return null;
+                if (user.id === currentGoogle.adminPilotUserId) {
                     token.googleAdminPilotUntil = currentGoogle.adminPilotUntil;
                 }
             }

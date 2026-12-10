@@ -29,26 +29,31 @@ export function recoveryDigest(kind: 'token' | 'credential', value: string) {
     return createHash('sha256').update(`mrnode-password-reset:${kind}:`).update(value).digest('hex');
 }
 
-type RecoveryEnv = Partial<Record<'MRNODE_PASSWORD_RESET_PILOT_EMAIL' | 'MRNODE_PASSWORD_RESET_PUBLIC' | 'MRNODE_PASSWORD_RESET_ORIGIN' | 'AUTH_SECRET', string>>;
-export type RecoveryConfig = { pilotEmail?: string; publicPasswords?: boolean; origin: string };
+type RecoveryEnv = Record<string, string | undefined>;
+export type RecoveryConfig = { pilotEmail?: string; publicPasswords?: boolean; googleRegistration?: boolean; origin: string };
 export function recoveryMayBeRequested(config: RecoveryConfig, email: string) {
     return email !== DEMO_EMAIL && email !== GOOGLE_ADMIN_EMAIL &&
-        (email === config.pilotEmail || config.publicPasswords === true);
+        (email === config.pilotEmail || config.publicPasswords === true || config.googleRegistration === true);
 }
 export function eligiblePasswordRecoveryUser(config: RecoveryConfig, user: { email: string; role: string; passwordHash: string | null }) {
     const email = normalizeRecoveryEmail(user.email);
-    return !!email && !!user.passwordHash && user.role !== 'ADMIN' && recoveryMayBeRequested(config, email);
+    return !!email && !!user.passwordHash && user.role !== 'ADMIN' && email !== DEMO_EMAIL &&
+        email !== GOOGLE_ADMIN_EMAIL && (email === config.pilotEmail || config.publicPasswords === true);
+}
+export function passwordRecoveryCredential(hash: string | null) {
+    return recoveryDigest('credential', hash ?? 'google-signup:no-local-password');
 }
 export function recoveryConfig(env: RecoveryEnv = process.env as RecoveryEnv): RecoveryConfig | null {
     const pilotEmail = normalizeRecoveryEmail(env.MRNODE_PASSWORD_RESET_PILOT_EMAIL);
-    // Empty or malformed config disables recovery, not ordinary credential login.
     const publicPasswords = env.MRNODE_PASSWORD_RESET_PUBLIC === '1';
-    if ((!pilotEmail && !publicPasswords) || (env.AUTH_SECRET?.trim().length ?? 0) < 32) return null;
+    const googleRegistration = env.MRNODE_PASSWORD_RESET_GOOGLE_SIGNUP === '1';
+    if ((!pilotEmail && !publicPasswords && !googleRegistration) || (env.AUTH_SECRET?.trim().length ?? 0) < 32) return null;
     try {
         const origin = new URL(env.MRNODE_PASSWORD_RESET_ORIGIN?.trim() ?? '');
         if (origin.protocol !== 'https:' || origin.username || origin.password ||
             origin.search || origin.hash || origin.pathname !== '/') return null;
-        return { ...(pilotEmail ? { pilotEmail } : {}), ...(publicPasswords ? { publicPasswords } : {}), origin: origin.origin };
+        return { ...(pilotEmail ? { pilotEmail } : {}), ...(publicPasswords ? { publicPasswords } : {}),
+            ...(googleRegistration ? { googleRegistration } : {}), origin: origin.origin };
     } catch { return null; }
 }
 export function buildRecoveryLink(origin: string, value: string) {

@@ -8,7 +8,7 @@ export async function GET(request: NextRequest) {
     if (request.nextUrl.pathname !== GOOGLE_CALLBACK_PATH) return handlers.GET(request);
     const config = googleAuthConfig();
     // Do not accept a callback to the legacy host for the custom-domain pilot.
-    if (config?.adminPilotUserId && config.origin === GOOGLE_ADMIN_CUSTOM_ORIGIN
+    if ((config?.publicLogin || config?.adminPilotUserId) && config.origin === GOOGLE_ADMIN_CUSTOM_ORIGIN
         && request.headers.get("host") !== GOOGLE_ADMIN_CUSTOM_HOST) {
         return NextResponse.redirect(new URL(googleErrorPath(), config.origin), 303);
     }
