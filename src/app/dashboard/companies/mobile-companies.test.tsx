@@ -113,15 +113,33 @@ describe('FOP-only mobile companies', () => {
     expect(await screen.findByRole('heading', { name })).toHaveClass('truncate');
     expect(screen.queryByRole('button', { name: /^Інші дії:/ })).not.toBeInTheDocument();
   });
+
+  it('allows the optional mobile release without a pilot and keeps cards after changing the active company', async () => {
+    render(<CompaniesPageClient mobileCabinetRollout />);
+    expect(await screen.findByRole('heading', { name })).not.toHaveClass('truncate');
+    fireEvent.click(screen.getByRole('button', { name: 'Зробити активною' }));
+    await waitFor(() => expect(companyMocks.path.refresh).toHaveBeenCalled());
+    expect(screen.getByRole('button', { name: 'Інші дії: ' + items[1].name })).toBeVisible();
+  });
+
+  it('keeps the legacy company view on desktop even when the optional mobile release is set', async () => {
+    phone = false;
+    render(<CompaniesPageClient mobileCabinetRollout />);
+    expect(await screen.findByRole('heading', { name })).toHaveClass('truncate');
+    expect(screen.queryByRole('button', { name: /^Інші дії:/ })).not.toBeInTheDocument();
+  });
 });
 
-it('shows the saved status and gives a direct next step inside the active company on mobile', async () => {
+it.each([
+  ['the original FOP mobile pilot', { pilotCompanyId: 'fop' }],
+  ['the released mobile layout without a pilot', { mobileCabinetRollout: true }],
+])('shows the owner status and settings link in %s', async (_label, props) => {
   const rows = items.map(company => company.id !== 'fop' ? company : {
     ...company,
     customsStatus: { state: 'attention', lastSuccessfulAt: '2026-12-10T04:37:00.000Z' },
   });
   companyMocks.fetch.mockResolvedValue({ success: true, companies: rows.filter(company => !company.deletedAt) });
-  render(<CompaniesPageClient pilotCompanyId="fop" />);
+  render(<CompaniesPageClient {...props} />);
   expect(await screen.findByText(/митниця не підтвердила доступ/)).toBeVisible();
   expect(screen.getByText(/06:37 за Києвом/)).toHaveAttribute('datetime', '2026-12-10T04:37:00.000Z');
   fireEvent.click(screen.getByRole('button', { name: 'Відкрити компанію' }));
@@ -131,14 +149,25 @@ it('shows the saved status and gives a direct next step inside the active compan
   expect(companyMocks.fetch).toHaveBeenCalledWith(false, true);
 });
 
-it('shows a viewer how to get help without offering a token update on desktop', async () => {
-  phone = false;
+it.each([
+  { label: 'desktop', onPhone: false, rollout: true },
+  { label: 'legacy phone fallback', onPhone: true, rollout: false },
+  { label: 'released mobile layout', onPhone: true, rollout: true },
+])('shows viewers how to get help, without token editing on $label', async ({ onPhone, rollout }) => {
+  phone = onPhone;
   const rows = [{
     ...items[1], isActiveCompany: true, customsStatus: { state: 'not-configured', lastSuccessfulAt: null },
   }];
   companyMocks.fetch.mockResolvedValue({ success: true, companies: rows });
-  render(<CompaniesPageClient pilotCompanyId="other" />);
+  render(<CompaniesPageClient mobileCabinetRollout={rollout} />);
   expect(await screen.findByText('Токен не додано')).toBeVisible();
-  expect(screen.getByText('Зверніться до власника компанії.')).toBeVisible();
-  expect(screen.queryByRole('link', { name: 'Додати токен' })).not.toBeInTheDocument();
+  const freshMobile = onPhone && rollout;
+  if (freshMobile) {
+    fireEvent.click(screen.getByRole('button', { name: 'Відкрити компанію' }));
+  } else {
+    expect(screen.queryByRole('button', { name: 'Відкрити компанію' })).not.toBeInTheDocument();
+  }
+  const scope = freshMobile ? within(screen.getByRole('dialog', { name: 'Дані компанії' })) : screen;
+  expect(scope.getByText('Зверніться до власника компанії.')).toBeVisible();
+  expect(scope.queryByRole('link', { name: 'Додати токен' })).not.toBeInTheDocument();
 });
