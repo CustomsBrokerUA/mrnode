@@ -173,6 +173,32 @@ export async function changeUserPassword(formData: FormData) {
     }
 }
 
+function otherCompanyOwners(userId: string) {
+    return { role: 'OWNER', userId: { not: userId } };
+}
+
+export async function getAccountDeletionImpact() {
+    const email = (await auth())?.user?.email;
+    if (!email || email === 'test@gmail.com') return { ok: false } as const;
+
+    try {
+        const user = await db.user.findUnique({ where: { email }, select: { id: true } });
+        if (!user) return { ok: false } as const;
+
+        // Match deleteAccount's current ownership rule, including inactive ownership records.
+        const soleOwnerCount = await db.userCompany.count({
+            where: {
+                userId: user.id,
+                role: 'OWNER',
+                company: { userCompanies: { none: otherCompanyOwners(user.id) } },
+            },
+        });
+        return { ok: true, soleOwnerCount } as const;
+    } catch {
+        return { ok: false } as const;
+    }
+}
+
 /**
  * Delete user account
  */
@@ -216,8 +242,7 @@ export async function deleteAccount(formData: FormData) {
                 const otherOwnersCount = await db.userCompany.count({
                     where: {
                         companyId: uc.companyId,
-                        role: 'OWNER',
-                        userId: { not: user.id }
+                        ...otherCompanyOwners(user.id)
                     }
                 });
 
