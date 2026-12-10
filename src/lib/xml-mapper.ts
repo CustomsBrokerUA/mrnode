@@ -499,7 +499,7 @@ function parseToNum(val: any): number {
  * }
  * ```
  */
-export function mapXmlToDeclaration(xmlString: string | null): MappedDeclaration | null {
+export function mapXmlToDeclaration(xmlString: string | null, options?: { quiet?: boolean }): MappedDeclaration | null {
     if (!xmlString) return null;
 
     try {
@@ -949,7 +949,7 @@ export function mapXmlToDeclaration(xmlString: string | null): MappedDeclaration
             transports,
         };
     } catch (err) {
-        console.error("XML Mapping Error:", err);
+        if (!options?.quiet) console.error("XML Mapping Error:", err);
         return null;
     }
 }

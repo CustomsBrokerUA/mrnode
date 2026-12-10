@@ -51,11 +51,16 @@ export default function PilotOverview({snapshot}:{snapshot:ScopedOverviewSnapsho
         });
     }
 
+    const undatedCompleted = current?.undatedCompleted ?? 0;
     return <div className={css.root}>
         <header className={css.intro}>
             <div>
                 <p className={css.kicker}>Митна аналітика</p><h1>Огляд і звіти</h1>
-                <p className={css.muted}>Дата в огляді — дата реєстрації МД. Якщо її немає, використовуємо збережену дату декларації.</p>
+                <p className={css.muted}>{(current ?? snapshot).completionDates
+                    ? 'Дата в огляді — день завершення митного оформлення за даними митниці (за Києвом).'
+                    : 'Дата в огляді — дата реєстрації МД. Якщо її немає, використовуємо збережену дату декларації.'}</p>
+                {current?.completionDates && undatedCompleted > 0 &&
+                    <p role="status" className={css.muted}>МД зі статусом «Оформлена» без підтвердженої дати оформлення: {fmt.format(undatedCompleted)}. Не включено до підсумків за період.</p>}
                 {current && <p className={css.muted}>Компанії в огляді: {current.companies.map(company=>company.name).join(', ')}.</p>}
             </div>
             {snapshot.canSelectCompanies && <div className={css.headActions}>
@@ -138,7 +143,7 @@ function OverviewContent({snapshot}:{snapshot:ScopedOverviewSnapshot}) {
             ...payment.values.map(v=>`${model.range.from};${model.range.to};Код ${v.code};01;${(v.cents/100).toFixed(2).replace('.',',')}`),
         ];
         if(payment.incomplete)body.push(`Підсумок неповний: ${payment.incomplete} МД потребують звірки`);
-        if(model.unknown)body.push('Не всі календарні дати підтверджено синхронізацією');
+        if(model.unknown)body.push(snapshot.completionDates ? 'Повноту даних за датою оформлення не підтверджено' : 'Не всі календарні дати підтверджено синхронізацією');
         const file=URL.createObjectURL(new Blob(['\ufeff'+body.join('\r\n')],{type:'text/csv;charset=utf-8'}));
         const a=document.createElement('a');a.href=file;a.download='MRNode-платежі-'+rangeKey+'.csv';a.click();
         setTimeout(()=>URL.revokeObjectURL(file),3000);
@@ -227,14 +232,14 @@ function OverviewContent({snapshot}:{snapshot:ScopedOverviewSnapshot}) {
             </section>
             <div className={css.bottom}>
                 <section className={css.card}><p className={css.kicker}>Для щоденної роботи</p><h2>Оформлені декларації</h2><p className={css.muted}>Список за період використовує ті самі дати, що й графік. В архіві діють окремі фільтри.</p><div className={css.buttons}><button className={css.primary} type="button" onClick={()=>open(model.range,'Декларації за період')}>Список за період</button><Link className={css.outline} href="/dashboard/archive">Весь архів</Link></div></section>
-                <section className={css.card}><p className={css.kicker}>Якість даних</p><h2>Покриття історії</h2><p className={css.muted}>{model.unknown?model.unknown+' з '+model.points.length+(model.monthly?' міс.':' дн.')+' ще не повністю звірено. Відсутність даних не означає 0 оформлень.':'Дати вибраного періоду звірено.'}</p>{snapshot.lastCheckedAt&&<p className={css.muted}>Остання успішна перевірка: {new Intl.DateTimeFormat('uk-UA',{ timeZone:'Europe/Kyiv',dateStyle:'short',timeStyle:'short' }).format(new Date(snapshot.lastCheckedAt))}.</p>}</section>
+                <section className={css.card}><p className={css.kicker}>Якість даних</p><h2>Покриття історії</h2><p className={css.muted}>{snapshot.completionDates ? 'Перевірка надходження декларацій не підтверджує повноту даних за датою оформлення. Відсутність записів не означає 0 оформлень.' : model.unknown?model.unknown+' з '+model.points.length+(model.monthly?' міс.':' дн.')+' ще не повністю звірено. Відсутність даних не означає 0 оформлень.':'Дати вибраного періоду звірено.'}</p>{snapshot.lastCheckedAt&&<p className={css.muted}>{snapshot.completionDates ? 'Остання перевірка списку МД:' : 'Остання успішна перевірка:'} {new Intl.DateTimeFormat('uk-UA',{ timeZone:'Europe/Kyiv',dateStyle:'short',timeStyle:'short' }).format(new Date(snapshot.lastCheckedAt))}.</p>}</section>
             </div>
         </>:<section className={css.card} aria-label="Фінансова звірка">
             <div className={css.cardHead}><div><p className={css.kicker}>Для звірки</p><h2>Митні платежі</h2><p className={css.muted}>{rangeLabel(model.range)} · суми з оформлених МД, спосіб розрахунку 01.</p></div></div>
             {payLoading ? <p role="status">Рахую суми з декларацій…</p>:!payment?.ok?
                 <div className={css.buttons}>{payment&&!payment.ok&&<p role="status" className={css.notice}>{payment.reason==='narrow'?'Вибери коротший період для розрахунку.':'Поки не вдалося завантажити платежі.'}</p>}<button type="button" className={css.primary} onClick={()=>loadPayments()}>Порахувати платежі</button></div>:
                 <>
-                    {(unknownPayment||model.unknown>0)?<p role="status" className={css.notice}>{unknownPayment?`Не всі дані про платежі підтверджені: ${fmt.format(payment.incomplete)} з ${fmt.format(payment.scanned)} МД потребують звірки. `:''}{model.unknown>0?'У періоді є дати, які ще не звірено.':' '}</p>:null}
+                    {(unknownPayment||model.unknown>0)?<p role="status" className={css.notice}>{unknownPayment?`Не всі дані про платежі підтверджені: ${fmt.format(payment.incomplete)} з ${fmt.format(payment.scanned)} МД потребують звірки. `:''}{model.unknown>0 ? (snapshot.completionDates ? 'Повноту даних за датою оформлення не підтверджено.' : 'У періоді є дати, які ще не звірено.') : ' '}</p>:null}
                     {payment.values.length? <div className={css.fees}>{payment.values.map(({code,cents})=><div key={code}><span>{codes[code]?`${codes[code]} · ${code}`:`Код ${code}`}</span><strong>{uah.format(cents/100)}</strong></div>)}<div><strong>Разом за наявними даними</strong><strong>{uah.format(amounts??0)}</strong></div></div>:<p className={css.muted}>{unknownPayment?'Немає підтверджених сум для відображення.':'У наявних МД за цей період немає рядків зі способом 01.'}</p>}
                     <div className={css.buttons}><button type="button" className={css.primary} onClick={()=>open(model.range,'Декларації для звірки')}>Переглянути МД за період</button><button type="button" className={css.outline} onClick={asCsv} disabled={!payment.values.length}>Завантажити підсумок CSV</button></div>
                 </>

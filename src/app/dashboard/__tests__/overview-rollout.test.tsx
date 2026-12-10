@@ -47,13 +47,19 @@ describe('dashboard overview controls', () => {
         expect(screen.queryByRole('link', { name: 'Весь архів' })).toBeInTheDocument();
     });
 
-    it('opens the registration-date month drawer; the unfiltered archive remains separate', async () => {
+    it.each([false,true])('uses the chart month for drill-down and keeps the archive separate (completion dates: %s)', async (completionDates) => {
         // JSDOM does not implement native dialog layout.
         const proto = HTMLDialogElement.prototype;
         const original = Object.getOwnPropertyDescriptor(proto, 'showModal');
         Object.defineProperty(proto, 'showModal', { configurable: true, value(this: HTMLDialogElement) { this.setAttribute('open', ''); } });
         try {
-            render(<PilotOverview snapshot={fixture} />);
+            render(<PilotOverview snapshot={{...fixture,completionDates,undatedCompleted:2,verified:completionDates?[]:fixture.verified}} />);
+            if (completionDates) {
+                expect(screen.getByText(/день завершення митного оформлення/)).toBeVisible();
+                expect(screen.getByText(/без підтвердженої дати оформлення: 2/)).toBeVisible();
+                expect(screen.queryByText(/дата реєстрації МД/)).not.toBeInTheDocument();
+                expect(screen.getByText(/не підтверджує повноту даних/)).toBeVisible();
+            }
             expect(screen.getByRole('link', { name: 'Весь архів' }).getAttribute('href')).toBe('/dashboard/archive');
             fireEvent.click(screen.getByRole('button', { name: /січень 2026.*1 МД/i }));
             await screen.findByText('TEST-MRN');

@@ -36,43 +36,51 @@ function authorization(scope: Scope) {
             AND uc."isActive" AND c."isActive" AND c."deletedAt" IS NULL
     )`;
 }
-function overviewSelection(scope: Scope) {
+const useCompletionDates = () => process.env.MRNODE_OVERVIEW_COMPLETION_DATES_ENABLED === "1";
+
+function overviewSelection(scope: Scope, completionDates: boolean) {
     const guard = authorization(scope);
-    if (scope.companyIds.length > 1) return overviewCanonicalSelection(scope, guard);
+    if (scope.companyIds.length > 1) return overviewCanonicalSelection(scope, guard, completionDates);
     return Prisma.sql`
         WITH selected AS (
             SELECT d."id", d."mrn", d."customsId", d."date", s."registeredDate",
                 s."declarationType", s."customsValue", s."invoiceValueUah"
+                ${completionDates ? Prisma.sql`, s."customsCompletedAt"` : Prisma.empty}
             FROM "Declaration" d LEFT JOIN "DeclarationSummary" s ON s."declarationId" = d."id"
             WHERE d."companyId" = ${scope.companyIds[0]} AND d."status" = 'CLEARED'
                 AND (${scope.showEeDeclarations} OR right(trim(coalesce(s."declarationType", '')), 2) <> 'ЕЕ')
                 AND (${guard})
         )`;
 }
-// Registration provides the day for the selected winning record, with the stored date as fallback.
-const overviewDate = Prisma.sql`coalesce("registeredDate", "date")`;
-function rangeBounds(r: OverviewRange) {
-    return Prisma.sql`${overviewDate}::date BETWEEN ${r.from}::date AND ${r.to}::date`;
+// The completion cache stores Kyiv clock digits in a timezone-free timestamp.
+const overviewDate = (completionDates: boolean) => completionDates
+    ? Prisma.sql`"customsCompletedAt"` : Prisma.sql`coalesce("registeredDate", "date")`;
+function rangeBounds(r: OverviewRange, date: Prisma.Sql) {
+    return Prisma.sql`${date}::date BETWEEN ${r.from}::date AND ${r.to}::date`;
 }
 
 export async function getPilotOverview(selection?: unknown, expectedActive?: unknown): Promise<ScopedOverviewSnapshot | null> {
     const access = await getOverviewScope(selection, expectedActive);
     if (!access) return null;
     const today = currentOverviewDay();
-    const [data, coverage, status] = await Promise.all([
-        db.$queryRaw<OverviewDay[]>(Prisma.sql`
-            ${overviewSelection(access)}
-            SELECT to_char(${overviewDate}::date, 'YYYY-MM-DD') AS day,
+    const completionDates = useCompletionDates();
+    const date = overviewDate(completionDates);
+    const [groups, coverage, status] = await Promise.all([
+        db.$queryRaw<Array<Omit<OverviewDay, 'day'> & { day: string | null }>>(Prisma.sql`
+            ${overviewSelection(access, completionDates)}
+            SELECT to_char(${date}::date, 'YYYY-MM-DD') AS day,
                 count(*)::int AS count,
                 count(*) FILTER (WHERE upper(left(trim("declarationType"),2)) IN ('ІМ','IM'))::int AS imports,
                 count(*) FILTER (WHERE upper(left(trim("declarationType"),2)) IN ('ЕК','EK','EX'))::int AS exports,
                 coalesce(sum("customsValue"),0)::float8 AS customs,
                 coalesce(sum("invoiceValueUah"),0)::float8 AS invoice,
                 count("customsValue")::int AS "customsKnown"
-            FROM selected WHERE ${overviewDate}::date BETWEEN DATE '1900-01-01' AND ${today}::date
+            FROM selected WHERE (${date}::date BETWEEN DATE '1900-01-01' AND ${today}::date)
+                ${completionDates ? Prisma.sql`OR ${date} IS NULL` : Prisma.empty}
             GROUP BY 1 ORDER BY 1
         `),
-        db.$queryRaw<{ day: string }[]>(Prisma.sql`
+        // Submission-day checks do not prove coverage of completion days.
+        completionDates ? Promise.resolve([]) : db.$queryRaw<{ day: string }[]>(Prisma.sql`
             SELECT "day" FROM "BackgroundSyncDay"
             WHERE "companyId" = ANY(${access.companyIds}::text[]) AND "closed" AND "verifiedAt" IS NOT NULL
                 AND "day" <= ${today} AND (${authorization(access)})
@@ -88,8 +96,11 @@ export async function getPilotOverview(selection?: unknown, expectedActive?: unk
         `),
     ]);
     if (!status[0]?.allowed) return null;
+    const data = groups.filter((row): row is OverviewDay => row.day !== null);
+    const undatedCompleted = groups.find(row => row.day === null)?.count ?? 0;
     return { companyId: access.activeCompanyId, companyIds: access.companyIds, companies: access.companies,
         canSelectCompanies: access.rollout, today, firstDay: data[0]?.day ?? null, days: data,
+        ...(completionDates ? { completionDates, undatedCompleted } : {}),
         verified: coverage.map(row => row.day).filter(day => !!parseOverviewDay(day)),
         lastCheckedAt: status[0].lastCheckedAt?.toISOString() ?? null };
 }
@@ -100,13 +111,15 @@ export async function getPilotOverviewDeclarations(range: unknown, page: unknown
         typeof page !== 'number' || !Number.isInteger(page) || page < 0 || page > 50_000) return null;
     const access = await getOverviewScope(selection, companyId);
     if (!access) return null;
+    const completionDates = useCompletionDates();
+    const date = overviewDate(completionDates);
     const result = await db.$queryRaw<{ rows: StoredRow[]; total: number; allowed: boolean }[]>(Prisma.sql`
-        ${overviewSelection(access)},
+        ${overviewSelection(access, completionDates)},
         matching AS (
-            SELECT "id", coalesce("mrn","customsId") AS number, ${overviewDate} AS date,
-                to_char(${overviewDate}::date,'YYYY-MM-DD') AS day,
+            SELECT "id", coalesce("mrn","customsId") AS number, ${date} AS date,
+                to_char(${date}::date,'YYYY-MM-DD') AS day,
                 "declarationType" AS type, "customsValue"::float8 AS customs
-            FROM selected WHERE ${rangeBounds(range)}
+            FROM selected WHERE ${rangeBounds(range, date)}
         ),
         paged AS (
             SELECT * FROM matching ORDER BY date DESC, id ASC LIMIT ${PAGE_SIZE} OFFSET ${page * PAGE_SIZE}
@@ -124,12 +137,14 @@ export async function getPilotOverviewPayments(range: unknown, companyId: unknow
     const access = await getOverviewScope(selection, companyId);
     if (!access) return {ok:false,reason:'unavailable'};
     const since = Date.now();
+    const completionDates = useCompletionDates();
+    const date = overviewDate(completionDates);
     // Resolve winners only once; hydrate raw details from their IDs in bounded batches.
     const result = await db.$queryRaw<{ allowed: boolean; ids: { id:string;day:string }[] }[]>(Prisma.sql`
-        ${overviewSelection(access)},
+        ${overviewSelection(access, completionDates)},
         matching AS (
-            SELECT "id", to_char(${overviewDate}::date, 'YYYY-MM-DD') AS day
-            FROM selected WHERE ${rangeBounds(range)} ORDER BY "id" LIMIT ${PAYMENT_LIMIT+1}
+            SELECT "id", to_char(${date}::date, 'YYYY-MM-DD') AS day
+            FROM selected WHERE ${rangeBounds(range, date)} ORDER BY "id" LIMIT ${PAYMENT_LIMIT+1}
         )
         SELECT (${authorization(access)}) AS allowed,
             coalesce((SELECT jsonb_agg(to_jsonb(matching)) FROM matching), '[]'::jsonb) AS ids
