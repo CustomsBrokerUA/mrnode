@@ -8,13 +8,14 @@ import { GET } from '../route';
 const mocks = vi.hoisted(() => ({
     findMany: vi.fn(),
     count: vi.fn(),
+    getRate: vi.fn(),
 }));
 vi.mock('@/auth', () => ({ auth: async () => ({ user: { email: 'test@example.invalid' } }) }));
 vi.mock('@/lib/company-access', () => ({
     getActiveCompanyWithAccess: async () => ({ success: true, companyId: 'synthetic-company' }),
     filterAllowedCompanyIds: async (ids: string[]) => ids.filter((id) => id === 'synthetic-company'),
 }));
-vi.mock('@/lib/nbu-api', () => ({ getUSDExchangeRateForDate: async () => 40 }));
+vi.mock('@/lib/nbu-api', () => ({ getUSDExchangeRateForDate: mocks.getRate }));
 vi.mock('@/lib/db', () => ({
     db: {
         company: { findUnique: async () => ({ syncSettings: { showEeDeclarations: true } }) },
@@ -119,4 +120,51 @@ it('includes every matching archive page across XLSX cursor batches', async () =
     const rows = await exportWorkbook(filters);
     expect(rows.map(({ mrn }) => mrn)).toEqual([...firstPage.declarations, ...secondPage.declarations].map((row) => row.mrn));
     expect(rows.reduce((total, { value }) => total + value, 0)).toBe(2_111_500);
+});
+
+it('exports date-specific dollar calculations and leaves unavailable values empty', async () => {
+    const invoiceDay = '20261130';
+    const weekendDay = '20261129';
+    const outageDay = '20261128';
+    const unavailable = declaration(1, 'ALPHA Co', 'RED Transport', 'ONE Bank');
+    const sunday = declaration(2, 'ALPHA Co', 'RED Transport', 'ONE Bank');
+    const anotherSunday = declaration(3, 'ALPHA Co', 'RED Transport', 'ONE Bank');
+    const withoutDate = declaration(4, 'ALPHA Co', 'RED Transport', 'ONE Bank');
+    for (const [record, rateDate] of [[unavailable, outageDay], [sunday, weekendDay], [anotherSunday, weekendDay], [withoutDate, '']] as const) {
+        const goods = '<ccd_goods><ccd_32_01>1</ccd_32_01><ccd_38_01>100</ccd_38_01><ccd_45_01>8000</ccd_45_01><ccd_42_01>8000</ccd_42_01></ccd_goods>';
+        const second = '<ccd_goods><ccd_32_01>2</ccd_32_01><ccd_38_01>200</ccd_38_01><ccd_45_01>24000</ccd_45_01></ccd_goods>';
+        const rateDates = rateDate && `<ccd_22_date>${invoiceDay}</ccd_22_date><ccd_registered>${invoiceDay}T000001</ccd_registered>`;
+        record.xmlData = JSON.stringify({
+            data60_1: { ccd: { ccd_22_date: rateDate } },
+            data61_1: `<ccd>${rateDates}<ccd_22_01>UAH</ccd_22_01><ccd_23_01>1</ccd_23_01>${goods}${record === sunday ? second : ''}</ccd>`,
+        });
+    }
+    useSyntheticDatabase([unavailable, sunday, anotherSunday, withoutDate]);
+    mocks.getRate.mockReset().mockImplementation(async (date: string) => date === weekendDay ? 40 : null);
+    const params = new URLSearchParams({ columns: 'mrn,goodsInvoiceValueUsd', columnOrder: 'mrn,goodsInvoiceValueUsd' });
+    const response = await GET(new Request(`http://localhost/api/archive/export-extended?${params}`));
+    expect(response.status).toBe(200);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await response.arrayBuffer());
+    const sheet = workbook.worksheets[0];
+    const positions = ['Курс дол', 'Митна вартість в дол', 'Митна вартість в дол за кг нетто'].map(title => {
+        const col = sheet.getRow(1).findCell((sheet.getRow(1).values as string[]).indexOf(title));
+        expect(col?.value).toBe(title);
+        return Number(col!.col);
+    });
+    const rateCells = (record: typeof sunday) => {
+        const result: ExcelJS.CellValue[][] = [];
+        sheet.eachRow(row => {
+            if (row.getCell(1).value === record.mrn) result.push([row.getCell(2).value, ...positions.map(col => row.getCell(col).value)]);
+        });
+        return result;
+    };
+    expect(rateCells(sunday)).toEqual([[200, 40, 200, 2], [0, 40, 600, 3]]);
+    expect(rateCells(anotherSunday)).toEqual([[200, 40, 200, 2]]);
+    expect(rateCells(unavailable)).toEqual([[null, null, null, null]]);
+    expect(rateCells(withoutDate)).toEqual([[null, null, null, null]]);
+    expect(mocks.getRate.mock.calls).toEqual([
+        [weekendDay, { fallbackToCurrent: false }],
+        [outageDay, { fallbackToCurrent: false }],
+    ]);
 });

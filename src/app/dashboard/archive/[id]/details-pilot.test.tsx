@@ -1,6 +1,7 @@
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { getUSDExchangeRateForDate } from '@/lib/nbu-api';
 import DeclarationDetailsClient from './page-client';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ back: vi.fn() }), usePathname: () => '/dashboard/archive/declaration-demo' }));
@@ -42,6 +43,16 @@ describe('details pilot entry point', () => {
         expect(screen.getByRole('button', { name: 'XML' })).toBeInTheDocument();
         expect(screen.getByText('Коментарі тесту')).toBeInTheDocument();
     });
+    it('uses the recorded rate date on the ordinary details page too', async () => {
+        vi.mocked(getUSDExchangeRateForDate).mockClear();
+        const xmlData = JSON.stringify({
+            data60_1: { ccd: { ccd_22_date: '20261129' } },
+            data61_1: fixture.xmlData.replace('20261129', '20261130'),
+        });
+        await act(async () => { render(<DeclarationDetailsClient declaration={{ ...fixture, xmlData }} />); });
+        expect(getUSDExchangeRateForDate).toHaveBeenCalledExactlyOnceWith('20261129', { fallbackToCurrent: false });
+    });
+
     it('shows distinct Customs registration and completion from pr_date, not server reception', async () => {
         const proc = (n: number, label: string, local: string, server = local) =>
             `<ccd_proc><pr_code>${n}</pr_code><proc_name>${label}</proc_name><pr_date>${local}</pr_date><pr_srv_date>${server}</pr_srv_date></ccd_proc>`;
