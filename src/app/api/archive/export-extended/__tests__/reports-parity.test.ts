@@ -12,7 +12,7 @@ const m = vi.hoisted(() => ({
     declaration: { count: vi.fn(), findMany: vi.fn(), groupBy: vi.fn(async () => []) },
     summary: { aggregate: vi.fn(), groupBy: vi.fn(async () => []) },
 }));
-vi.mock('@/lib/archive-form-pilot-access', () => ({ getArchiveFormPilotContext: m.pilot }));
+vi.mock('@/lib/archive-form-pilot-access', () => ({ getArchiveFormContext: m.pilot }));
 beforeEach(() => {
     clearAllStatisticsCache();
     m.pilot.mockResolvedValue({ companyId: 'test-company' });
