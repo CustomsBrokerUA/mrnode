@@ -63,3 +63,11 @@ it('does not retrieve company data when there are no authorized IDs', async () =
     expect(await readCompanyCustomsStatuses('fixture-user', [])).toEqual(new Map());
     expect(findMany).not.toHaveBeenCalled();
 });
+
+it('does not treat an unrelated temporary worker block as a rejected token', async () => {
+    const credentialVersion = createHash('sha256').update('fixture-ciphertext').digest('hex');
+    findMany.mockResolvedValue([fixture('active', { backgroundSync: { blockedReason: 'TEMPORARY', credentialVersion } })]);
+    expect(Object.fromEntries(await readCompanyCustomsStatuses('fixture-user', ['active']))).toEqual({
+        active: { state: 'configured', lastSuccessfulAt: latestBackground.toISOString() },
+    });
+});
