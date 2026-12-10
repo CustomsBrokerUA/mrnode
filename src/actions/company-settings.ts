@@ -112,31 +112,17 @@ export async function updateSyncSettings(formData: FormData): Promise<{ success:
         const requestDelay = parseInt(formData.get('requestDelay') as string) || 1;
         const chunkSize = parseInt(formData.get('chunkSize') as string) || 7;
         
-        const emailNotifications = {
-            onSyncComplete: formData.get('emailNotifications.onSyncComplete') === 'true' || formData.get('emailNotifications.onSyncComplete') === 'on',
-            onSyncError: formData.get('emailNotifications.onSyncError') === 'true' || formData.get('emailNotifications.onSyncError') === 'on',
-            onCriticalError: formData.get('emailNotifications.onCriticalError') === 'true' || formData.get('emailNotifications.onCriticalError') === 'on',
-        };
-        
-        const browserNotifications = formData.get('browserNotifications') === 'true' || formData.get('browserNotifications') === 'on';
-
         // Validate
         if (requestDelay < 1 || requestDelay > 10) {
             return { success: false, error: "Затримка між запитами має бути від 1 до 10 секунд" };
         }
 
         if (![3, 7, 14, 30].includes(chunkSize)) {
-            return { success: false, error: "Розмір chunk має бути 3, 7, 14 або 30 днів" };
+            return { success: false, error: "Кількість днів в одному запиті має бути 3, 7, 14 або 30" };
         }
 
-        const settings: SyncSettings = {
-            autoSyncEnabled,
-            showEeDeclarations,
-            requestDelay,
-            chunkSize,
-            emailNotifications,
-            browserNotifications,
-        };
+        // The notification controls were never active. Leave stored flags unchanged.
+        const settings = { autoSyncEnabled, showEeDeclarations, requestDelay, chunkSize };
 
         const currentCompany = await db.company.findUnique({
             where: { id: access.companyId },

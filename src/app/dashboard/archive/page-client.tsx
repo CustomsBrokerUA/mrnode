@@ -1,11 +1,12 @@
 'use client';
 
+import Link from "next/link";
 import React, { useCallback, useState, useMemo, useRef, useEffect } from "react";
 import { archiveCompanySelectionKey, rememberArchiveReturn, takeArchiveReturn, type ArchiveReturnQuery, type ArchiveReturnState } from './archive-return-state';
 import ResponsivePilotView from './components/archive-views/responsive-pilot-view';
 import ExcelExportPreview from './components/archive-modals/excel-export-preview';
 import { Button, Input, cn } from "@/components/ui";
-import { Search, FileSpreadsheet, Eye, Trash2, Calendar, ChevronLeft, ChevronRight, ArrowUpDown, ArrowUp, ArrowDown, SlidersHorizontal, X, Download, RotateCcw, Table, LayoutGrid, List } from "lucide-react";
+import { Search, FileSpreadsheet, Settings2, Eye, Trash2, Calendar, ChevronLeft, ChevronRight, ArrowUpDown, ArrowUp, ArrowDown, SlidersHorizontal, X, Download, RotateCcw, Table, LayoutGrid, List } from "lucide-react";
 // No router needed - all state is client-side
 import { deleteDeclaration, deleteDeclarationsByIds, deleteDeclarationsByPeriod } from "@/actions/declarations";
 import { getArchiveStatistics } from "@/actions/declarations";
@@ -1232,6 +1233,11 @@ export default function ArchivePageClient({
                             <FileSpreadsheet className="w-4 h-4" />
                             Експорт в Excel
                         </Button>
+                        <Link href="/dashboard/settings?section=appearance&panel=export#export-settings" target="_blank" rel="noopener noreferrer"
+                            aria-label="Колонки Excel (нова вкладка)" title="Колонки Excel (нова вкладка)"
+                            className="grid min-h-11 min-w-11 place-items-center rounded-md border border-slate-200 text-brand-blue focus-visible:outline-2 focus-visible:outline-brand-teal dark:border-slate-700 dark:text-brand-teal">
+                            <Settings2 className="size-4" aria-hidden="true" />
+                        </Link>
                         <Button
                             variant="outline"
                             className="gap-2 text-red-600 hover:text-red-700 hover:bg-red-50"

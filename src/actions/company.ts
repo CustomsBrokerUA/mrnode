@@ -106,6 +106,7 @@ export async function getCompanyInfo() {
             name: company.name,
             edrpou: company.edrpou,
             hasToken: !!company.customsToken,
+            role: access.role,
             isActive: company.isActive,
             createdAt: company.createdAt,
         };

@@ -72,3 +72,24 @@ it('sends one request per preset change and ignores a superseded response', asyn
     expect(screen.getByRole('heading', { name: /^30$/ })).toBeVisible();
     expect(screen.queryByRole('heading', { name: /^7$/ })).not.toBeInTheDocument();
 });
+
+it('controls legacy dashboard lists independently and updates them from storage', () => {
+    localStorage.setItem('dashboardSettings', JSON.stringify({ topCustomsOffices: false, topDeclarationTypes: true }));
+    try {
+        render(<DashboardPageClient analytics={{
+            total: 1,
+            topCustomsOffices: [{ office: 'Тестова митниця', count: 1, totalValue: 100 }],
+            topDeclarationTypes: [{ type: 'ІМ 40 ДЕ', count: 1, totalValue: 100 }],
+        }} />);
+        expect(screen.queryByText('Топ митниць')).not.toBeInTheDocument();
+        expect(screen.getByText('Типи декларацій')).toBeVisible();
+        act(() => {
+            localStorage.setItem('dashboardSettings', JSON.stringify({ topCustomsOffices: true, topDeclarationTypes: false }));
+            window.dispatchEvent(new Event('dashboardSettingsUpdated'));
+        });
+        expect(screen.getByText('Топ митниць')).toBeVisible();
+        expect(screen.queryByText('Типи декларацій')).not.toBeInTheDocument();
+    } finally {
+        localStorage.removeItem('dashboardSettings');
+    }
+});

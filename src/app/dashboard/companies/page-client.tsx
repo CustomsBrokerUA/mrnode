@@ -313,6 +313,13 @@ export default function CompaniesPageClient({ pilotCompanyId }: { pilotCompanyId
         </div>
       </div>}
 
+      {companies.some(company => company.isActiveCompany && !company.deletedAt) && (
+        <Link href="/dashboard/settings?section=company"
+          className="inline-flex min-h-11 items-center rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-brand-blue focus-visible:outline-2 focus-visible:outline-brand-teal dark:border-slate-700 dark:bg-slate-900 dark:text-brand-teal">
+          Налаштування активної компанії
+        </Link>
+      )}
+
       <div className={mobilePilot ? "flex min-w-0 flex-wrap items-center gap-2" : ""}>
       <div className="bg-slate-100 dark:bg-slate-800 p-1 rounded-lg inline-flex gap-1">
         <button
