@@ -4,6 +4,8 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { Building2, ChevronRight, History, MoreHorizontal, Plus, RotateCcw, Settings, Trash2, Users, LogOut } from 'lucide-react';
 import { MobileWorkspaceSheet } from '../mobile/workspace-sheet';
+import type { CompanyCustomsStatus } from '@/lib/company-customs-status';
+import { CompanyCustomsConnection } from './company-customs-status';
 import styles from './mobile-companies.module.css';
 
 export type MobileCompany = {
@@ -15,6 +17,7 @@ export type MobileCompany = {
   deletedAt?: Date | null;
   declarationsCount: number;
   syncHistoryCount: number;
+  customsStatus?: CompanyCustomsStatus;
 };
 
 const roleLabels = {
@@ -78,6 +81,8 @@ export function MobileCompaniesList({ companies, onActivate, onMembers, onHistor
               {!!company.deletedAt && <span className={styles.deleted}>Видалена</span>}
             </div>
           </div>
+          {!company.deletedAt && company.customsStatus &&
+            <CompanyCustomsConnection status={company.customsStatus} active={company.isActiveCompany} role={company.role} showAction={false} />}
           <div className={styles.actions}>
             {company.deletedAt ? (
               company.role === 'OWNER'
@@ -108,7 +113,9 @@ export function MobileCompaniesList({ companies, onActivate, onMembers, onHistor
               <div><dt>Декларацій</dt><dd>{selected.declarationsCount}</dd></div>
               <div><dt>Синхронізацій</dt><dd>{selected.syncHistoryCount}</dd></div>
             </dl>
-            {selected.isActiveCompany && !selected.deletedAt && <Link href="/dashboard/settings#companyName" className={styles.row} onClick={close}>
+            {!selected.deletedAt && selected.customsStatus &&
+              <CompanyCustomsConnection status={selected.customsStatus} active={selected.isActiveCompany} role={selected.role} />}
+            {selected.isActiveCompany && !selected.deletedAt && <Link href="/dashboard/settings?section=company" className={styles.row} onClick={close}>
               <Settings size={18} aria-hidden="true" /> Налаштування активної компанії
             </Link>}
           </> : <>

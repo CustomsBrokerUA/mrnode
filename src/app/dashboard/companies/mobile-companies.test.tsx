@@ -58,7 +58,7 @@ describe('FOP-only mobile companies', () => {
     const sheet = screen.getByRole('dialog', { name: 'Дані компанії' });
     expect(within(sheet).getByText('28')).toBeVisible();
     expect(within(sheet).getByText('6')).toBeVisible();
-    expect(within(sheet).getByRole('link', { name: /Налаштування активної/ })).toHaveAttribute('href', '/dashboard/settings#companyName');
+    expect(within(sheet).getByRole('link', { name: /Налаштування активної/ })).toHaveAttribute('href', '/dashboard/settings?section=company');
     fireEvent.click(within(sheet).getByRole('button', { name: 'Закрити панель' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
@@ -113,4 +113,32 @@ describe('FOP-only mobile companies', () => {
     expect(await screen.findByRole('heading', { name })).toHaveClass('truncate');
     expect(screen.queryByRole('button', { name: /^Інші дії:/ })).not.toBeInTheDocument();
   });
+});
+
+it('shows the saved status and gives a direct next step inside the active company on mobile', async () => {
+  const rows = items.map(company => company.id !== 'fop' ? company : {
+    ...company,
+    customsStatus: { state: 'attention', lastSuccessfulAt: '2026-12-10T04:37:00.000Z' },
+  });
+  companyMocks.fetch.mockResolvedValue({ success: true, companies: rows.filter(company => !company.deletedAt) });
+  render(<CompaniesPageClient pilotCompanyId="fop" />);
+  expect(await screen.findByText(/митниця не підтвердила доступ/)).toBeVisible();
+  expect(screen.getByText(/06:37 за Києвом/)).toHaveAttribute('datetime', '2026-12-10T04:37:00.000Z');
+  fireEvent.click(screen.getByRole('button', { name: 'Відкрити компанію' }));
+  const sheet = screen.getByRole('dialog', { name: 'Дані компанії' });
+  expect(within(sheet).getByRole('link', { name: 'Перевірити налаштування токена' }))
+    .toHaveAttribute('href', '/dashboard/settings?section=company#customs-token');
+  expect(companyMocks.fetch).toHaveBeenCalledWith(false, true);
+});
+
+it('shows a viewer how to get help without offering a token update on desktop', async () => {
+  phone = false;
+  const rows = [{
+    ...items[1], isActiveCompany: true, customsStatus: { state: 'not-configured', lastSuccessfulAt: null },
+  }];
+  companyMocks.fetch.mockResolvedValue({ success: true, companies: rows });
+  render(<CompaniesPageClient pilotCompanyId="other" />);
+  expect(await screen.findByText('Токен не додано')).toBeVisible();
+  expect(screen.getByText('Зверніться до власника компанії.')).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'Додати токен' })).not.toBeInTheDocument();
 });
