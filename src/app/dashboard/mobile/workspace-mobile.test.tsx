@@ -7,6 +7,7 @@ const mock = vi.hoisted(() => ({
     path: '/dashboard/archive',
     current: 'fop',
     mobile: true,
+    width: undefined as number | undefined,
     router: { push: vi.fn(), refresh: vi.fn() },
     sync: vi.fn(),
     switchCompany: vi.fn(),
@@ -41,8 +42,11 @@ vi.mock('@/components/company-switching-loader', () => ({ default: () => null })
 
 const fop = { fullName: 'Демо', email: 'audit@example.invalid', activeCompanyId: 'fop', company: { name: 'Довга пілотна назва ФОП' } };
 const legacyCompany = { ...fop, activeCompanyId: 'outside', company: { name: 'Інша компанія' } };
-function Page({ mobilePilotCompanyId, outside = false }: { mobilePilotCompanyId?: string; outside?: boolean }) {
-    return <DashboardLayoutClient userProfile={outside ? legacyCompany : fop} mobilePilotCompanyId={mobilePilotCompanyId}>
+function Page({ mobilePilotCompanyId, outside = false, mobileCabinetRollout, automaticSyncOnly }: {
+    mobilePilotCompanyId?: string; outside?: boolean; mobileCabinetRollout?: boolean; automaticSyncOnly?: boolean;
+}) {
+    return <DashboardLayoutClient userProfile={outside ? legacyCompany : fop} mobilePilotCompanyId={mobilePilotCompanyId}
+        mobileCabinetRollout={mobileCabinetRollout} automaticSyncOnly={automaticSyncOnly}>
         <h2>Архів для перевірки</h2>
     </DashboardLayoutClient>;
 }
@@ -51,13 +55,14 @@ beforeEach(() => {
     mock.path = '/dashboard/archive';
     mock.current = 'fop';
     mock.mobile = true;
+    mock.width = undefined;
     vi.clearAllMocks();
     mock.switchCompany.mockImplementation(async (companyId: string) => {
         mock.current = companyId;
         return { success: true, companyId };
     });
     vi.stubGlobal('matchMedia', (query: string) => ({
-        matches: mock.mobile,
+        matches: mock.width === undefined ? mock.mobile : query === '(width < 768px)' ? mock.width < 768 : mock.width <= 1023,
         media: query,
         addEventListener: vi.fn(),
         removeEventListener: vi.fn(),
@@ -119,5 +124,37 @@ describe('mobile workspace scope and controls', () => {
         mock.current = 'outside';
         await act(async () => { rerender(<Page outside />); });
         expect(screen.queryByRole('button', { name: 'Меню кабінету' })).not.toBeInTheDocument();
+    });
+
+    it.each([320, 375, 430, 767, 767.5])('uses the cabinet at %spx even without an archive/personal pilot', async (width) => {
+        mock.width = width;
+        mock.current = 'outside';
+        render(<Page outside mobileCabinetRollout automaticSyncOnly />);
+        const trigger = await screen.findByRole('button', { name: 'Меню кабінету' });
+        fireEvent.click(trigger);
+        const sheet = screen.getByRole('dialog', { name: 'Меню кабінету' });
+        expect(within(sheet).getByRole('link', { name: 'Стан синхронізації' })).toBeVisible();
+        expect(within(sheet).queryByRole('button', { name: 'Синхронізувати з останнього завантаження' })).toBeNull();
+        expect(document.querySelector('[data-mobile-workspace-pilot]')).toBeNull();
+    });
+
+    it.each([768, 1023, 1280])('retains the existing header at %spx when rollout is enabled', async (width) => {
+        mock.width = width;
+        render(<Page mobileCabinetRollout automaticSyncOnly />);
+        expect(await screen.findByRole('heading', { name: 'Панель керування' })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Меню кабінету' })).toBeNull();
+    });
+
+    it('keeps the mobile menu after switching companies and preserves the legacy manual-sync entry', async () => {
+        render(<Page mobileCabinetRollout mobilePilotCompanyId="fop" />);
+        fireEvent.click(await screen.findByRole('button', { name: /Активна компанія: Довга/ }));
+        fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Інша компанія/ }));
+        await waitFor(() => expect(mock.switchCompany).toHaveBeenCalledWith('outside'));
+        const menu = await screen.findByRole('button', { name: 'Меню кабінету' });
+        fireEvent.click(menu);
+        const sheet = screen.getByRole('dialog', { name: 'Меню кабінету' });
+        expect(within(sheet).getByRole('link', { name: 'Синхронізація' })).toBeVisible();
+        expect(within(sheet).getByRole('button', { name: 'Синхронізувати з останнього завантаження' })).toBeVisible();
+        expect(mock.sync).not.toHaveBeenCalled();
     });
 });

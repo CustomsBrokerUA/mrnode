@@ -9,6 +9,7 @@ import { Button } from '@/components/ui';
 import CompanyMembersModal from '@/components/company-members-modal';
 import CompanyAuditLogModal from '@/components/company-audit-log-modal';
 import { AddMobileCompany, MobileCompaniesList } from './mobile-companies';
+import { MOBILE_CABINET_MEDIA_QUERY } from '../mobile/workspace-breakpoint';
 
 interface Company {
   id: string;
@@ -36,7 +37,7 @@ interface OperationLogEntry {
   createdAt: Date;
 }
 
-export default function CompaniesPageClient({ pilotCompanyId }: { pilotCompanyId?: string } = {}) {
+export default function CompaniesPageClient({ pilotCompanyId, mobileCabinetRollout = false }: { pilotCompanyId?: string; mobileCabinetRollout?: boolean } = {}) {
   const [companies, setCompanies] = useState<Company[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [showDeleted, setShowDeleted] = useState(false);
@@ -45,17 +46,17 @@ export default function CompaniesPageClient({ pilotCompanyId }: { pilotCompanyId
   const [isLoadingOps, setIsLoadingOps] = useState(false);
   const router = useRouter();
   const [isPhone, setIsPhone] = useState(false);
-  const mobilePilot = isPhone && !!pilotCompanyId &&
-    companies.some(company => company.id === pilotCompanyId && company.isActiveCompany && !company.deletedAt);
+  const mobilePilot = isPhone && (mobileCabinetRollout || (!!pilotCompanyId &&
+    companies.some(company => company.id === pilotCompanyId && company.isActiveCompany && !company.deletedAt)));
 
   useEffect(() => {
-    if (!pilotCompanyId) return;
-    const query = window.matchMedia('(max-width: 767px)');
+    if (!pilotCompanyId && !mobileCabinetRollout) return;
+    const query = window.matchMedia(MOBILE_CABINET_MEDIA_QUERY);
     const update = () => setIsPhone(query.matches);
     update();
     query.addEventListener('change', update);
     return () => query.removeEventListener('change', update);
-  }, [pilotCompanyId]);
+  }, [pilotCompanyId, mobileCabinetRollout]);
 
   useEffect(() => {
     loadCompanies();
@@ -643,7 +644,7 @@ export default function CompaniesPageClient({ pilotCompanyId }: { pilotCompanyId
 
       {selectedCompanyId && selectedCompanyRole && (
         <CompanyMembersModal
-          mobilePilot={mobilePilot && selectedCompanyId === pilotCompanyId}
+          mobilePilot={mobilePilot && (mobileCabinetRollout || selectedCompanyId === pilotCompanyId)}
           isOpen={membersModalOpen}
           onClose={() => setMembersModalOpen(false)}
           companyId={selectedCompanyId}
