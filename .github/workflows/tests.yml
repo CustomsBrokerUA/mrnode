@@ -114,4 +114,25 @@ jobs:
           run_suite mrnode_test mrnode_multi_archive_test MRNODE_MULTI_ARCHIVE_TEST_DB src/lib/__tests__/multi-company-archive.integration.test.ts
           run_suite audit mrnode_recovery_test MRNODE_PASSWORD_RECOVERY_TEST_DB src/lib/__tests__/password-recovery.integration.test.ts
           run_suite otptest postgres MRNODE_OTP_TEST_ISOLATED src/actions/__tests__/email-registration.integration.test.ts
+          sql 'CREATE DATABASE mrnode_excel_preferences_test OWNER audit'
+          excel_url="postgresql://audit@$addr/mrnode_excel_preferences_test"
+          excel_baseline="$(mktemp -d)"
+          cp -a prisma/. "$excel_baseline/"
+          rm -rf "$excel_baseline/migrations/20261210053000_user_excel_preferences"
+          env DATABASE_URL="$excel_url" npx --no-install prisma migrate deploy --schema "$excel_baseline/schema.prisma"
+          excel_result="$(mktemp)"
+          env DATABASE_URL="$excel_url" MRNODE_EXCEL_PREF_TEST_DB=1 AUTH_SECRET=ci-fixtures-only \
+            npx --no-install vitest run --reporter=default --reporter=json --outputFile.json="$excel_result" \
+              src/actions/__tests__/excel-preferences.integration.test.ts
+          excel_count="$(node -e '
+            const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            if (!r.success || r.numPassedTests < 1 || r.numPassedTests !== r.numTotalTests) {
+              throw new Error("Excel migration integration tests did not run or pass");
+            }
+            console.log(r.numPassedTests);
+          ' "$excel_result")"
+          suites_run=$((suites_run + 1))
+          tests_passed=$((tests_passed + excel_count))
+          rm -rf "$excel_baseline"
+          rm -f "$excel_result"
           printf 'PostgreSQL: %s tests passed across %s files.\n' "$tests_passed" "$suites_run"

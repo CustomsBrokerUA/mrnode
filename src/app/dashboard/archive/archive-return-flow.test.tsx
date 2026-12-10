@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
     navigate: vi.fn<(href: string) => void>(),
     back: vi.fn<() => void>(),
     download: vi.fn(),
+    excelPreference: vi.fn(),
 }));
 
 type LinkProps = Omit<ComponentProps<'a'>, 'href'> & {
@@ -39,6 +40,7 @@ vi.mock('@/actions/declarations', () => ({
     getArchiveAutocompleteSuggestions: mocks.suggestions,
     deleteDeclaration: vi.fn(), deleteDeclarationsByIds: vi.fn(), deleteDeclarationsByPeriod: vi.fn(),
 }));
+vi.mock('@/actions/excel-preferences', () => ({ getExcelPreference: mocks.excelPreference }));
 vi.mock('@/actions/company-settings', () => ({
     getArchiveStatsSettings: vi.fn(async () => ({ success: false })),
     updateArchiveStatsSettings: vi.fn(),
@@ -217,3 +219,26 @@ it('keeps the mobile archive filters and scopes suggestions to the selected comp
         expect.objectContaining({ dateFrom: '2026-12-01', declarationType: 'ІМ 40 АА', currency: 'all' }),
         null, 'asc', 'list61', companyIds));
 }, 15000);
+
+it('uses the latest account template when starting an Excel preview, not stale browser preferences', async () => {
+    history.replaceState({}, '', archivePath);
+    vi.stubGlobal('matchMedia', vi.fn((media: string) => ({
+        matches: true, media, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    })));
+    localStorage.setItem('exportColumns', '{"mrn":false}');
+    HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    HTMLDialogElement.prototype.close = function () { this.open = false; };
+    mocks.page.mockResolvedValue({ declarations: [record], total: 1, totalPages: 1 });
+    mocks.companies.mockResolvedValue({ success: true, companies: [] });
+    mocks.excelPreference.mockResolvedValue({ ok: true, storage: 'account', preset: { columns: ['mrn'], order: ['mrn', 'mdNumber'] } });
+    const fetchPreview = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ found: 1, ready: 1, skipped: 0 }) });
+    vi.stubGlobal('fetch', fetchPreview);
+    render(<main><Archive declarations={[record]} total={1} totalPages={1}
+        activeCompanyId="fixture-company" archiveFormPilot archiveReturnUserId="fixture-owner" /></main>);
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Експорт в Excel' }))[0]);
+    await waitFor(() => expect(fetchPreview).toHaveBeenCalledWith(
+        expect.stringContaining('columns=mrn&columnOrder=mrn%2CmdNumber'),
+        expect.any(Object),
+    ));
+    expect(await screen.findByRole('heading', { name: 'Перед експортом в Excel' })).toBeInTheDocument();
+});

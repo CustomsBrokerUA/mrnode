@@ -13,7 +13,9 @@ import { getArchiveStatistics } from "@/actions/declarations";
 import { getDeclarationsPaginated } from "@/actions/declarations";
 import { getArchiveStatsSettings, updateArchiveStatsSettings } from "@/actions/company-settings";
 import { Declaration, DeclarationWithRawData, SortColumn } from './types';
-import { DEFAULT_STATS_SETTINGS, DEFAULT_EXPORT_COLUMNS } from './constants';
+import { getExcelPreference } from '@/actions/excel-preferences';
+import { applyExcelPreset, readBrowserExcelPreset } from '@/lib/excel-preset';
+import { DEFAULT_STATS_SETTINGS } from './constants';
 import { getRawData, decodeWindows1251 } from './utils';
 import { exportExtendedGoodsToExcel } from './export-utils';
 import ArchiveStatistics from './components/archive-statistics';
@@ -239,21 +241,6 @@ export default function ArchivePageClient({
     useEffect(() => {
         setIsMounted(true);
         if (typeof window !== 'undefined') {
-            // Export
-            const savedExportColumns = localStorage.getItem('exportColumns');
-            if (savedExportColumns) {
-                try {
-                    setExportColumns({ ...DEFAULT_EXPORT_COLUMNS, ...JSON.parse(savedExportColumns) });
-                } catch (e) { console.error(e); }
-            }
-
-            const savedExportOrder = localStorage.getItem('exportColumnOrder');
-            if (savedExportOrder) {
-                try {
-                    setExportColumnOrder(JSON.parse(savedExportOrder));
-                } catch (e) { console.error(e); }
-            }
-
             // Tabs & View
             // 61.1-only: ignore persisted tab
 
@@ -284,41 +271,8 @@ export default function ArchivePageClient({
             // ignore
         }
     }, []);
-    const [exportColumns, setExportColumns] = useState<{ [key: string]: boolean }>(DEFAULT_EXPORT_COLUMNS);
-
-    const [exportColumnOrder, setExportColumnOrder] = useState<string[]>(Object.keys(DEFAULT_EXPORT_COLUMNS));
-
-    // Initialize export columns when tab changes
-    useEffect(() => {
-        if (typeof window !== 'undefined') {
-            const saved = localStorage.getItem('exportColumns');
-            if (saved) {
-                try {
-                    const parsed = JSON.parse(saved);
-                    // Merge with defaults to ensure all keys exist
-                    const defaults = {
-                        mdNumber: true,
-                        registeredDate: true,
-                        status: true,
-                        type: true,
-                        transport: true,
-                        consignor: true,
-                        consignee: true,
-                        invoiceValue: true,
-                        invoiceCurrency: true,
-                        goodsCount: true,
-                        customsOffice: true,
-                        declarantName: true,
-                        guid: true,
-                        mrn: true,
-                    };
-                    setExportColumns({ ...defaults, ...parsed });
-                } catch {
-                    // Invalid saved data, keep current state
-                }
-            }
-        }
-    }, [activeTab]);
+    const loadingExcelPreference = useRef(false);
+    const [isLoadingExcelPreference, setIsLoadingExcelPreference] = useState(false);
 
     // A normal link to Details snapshots the current archive history entry.
     // On Back, requery the saved page before scrolling the dashboard's <main>.
@@ -837,30 +791,39 @@ export default function ArchivePageClient({
             params.set('companyIds', activeCompanyId);
         }
 
-        const selectedKeys = Object.keys(exportColumns || {}).filter((k) => (exportColumns as any)[k]);
-        if (selectedKeys.length > 0) params.set('columns', selectedKeys.join(','));
-        if (Array.isArray(exportColumnOrder) && exportColumnOrder.length > 0) {
-            params.set('columnOrder', exportColumnOrder.join(','));
-        }
-
-        if (debug) {
-            params.set('debug', '1');
-        }
-
-        return params.toString();
+        if (debug) params.set('debug', '1');
+        return params;
     };
 
-    const handleExtendedExport = (e?: React.MouseEvent) => {
+    const handleExtendedExport = async (e?: React.MouseEvent) => {
         if (activeTab !== 'list61') {
             alert('Розширений експорт доступний лише на вкладці "Деталі декларацій"');
             return;
         }
-
-        const query = buildExtendedExportQuery(e?.shiftKey === true);
-        if (pilotLayout) {
-            setExcelPreviewQuery(query);
-        } else if (confirm('Експорт може тривати довго, якщо декларацій багато. Продовжити?')) {
-            void downloadExtendedExport(query);
+        if (loadingExcelPreference.current || extendedExportAbortRef.current) return;
+        const params = buildExtendedExportQuery(e?.shiftKey === true);
+        loadingExcelPreference.current = true;
+        setIsLoadingExcelPreference(true);
+        try {
+            // Fetch on every new export so a save from another device is picked up.
+            // The subsequent preview and download use the same captured query.
+            const result = await getExcelPreference();
+            if (!result.ok) {
+                alert(result.error);
+                return;
+            }
+            applyExcelPreset(params, result.preset ?? readBrowserExcelPreset());
+            const query = params.toString();
+            if (pilotLayout) {
+                setExcelPreviewQuery(query);
+            } else if (confirm('Експорт може тривати довго, якщо декларацій багато. Продовжити?')) {
+                void downloadExtendedExport(query);
+            }
+        } catch {
+            alert('Не вдалося завантажити шаблон Excel. Спробуйте ще раз.');
+        } finally {
+            loadingExcelPreference.current = false;
+            setIsLoadingExcelPreference(false);
         }
     };
 
@@ -1228,7 +1191,7 @@ export default function ArchivePageClient({
                             variant="outline"
                             className="gap-2"
                             onClick={(e) => handleExtendedExport(e)}
-                            disabled={isExtendedExporting}
+                            disabled={isExtendedExporting || isLoadingExcelPreference}
                         >
                             <FileSpreadsheet className="w-4 h-4" />
                             Експорт в Excel
@@ -1255,7 +1218,7 @@ export default function ArchivePageClient({
                     <summary className="cursor-pointer px-3 py-3 text-sm font-medium">Дії архіву</summary>
                     <div className="grid gap-2 px-3 pb-3">
                         <Button type="button" variant="outline" className="min-h-11 justify-start gap-2 whitespace-normal"
-                            onClick={handleExtendedExport} disabled={isExtendedExporting}>
+                            onClick={handleExtendedExport} disabled={isExtendedExporting || isLoadingExcelPreference}>
                             <FileSpreadsheet className="size-4 shrink-0" /> Експорт в Excel
                         </Button>
                         <Button type="button" variant="outline" className="min-h-11 justify-start gap-2 whitespace-normal"
