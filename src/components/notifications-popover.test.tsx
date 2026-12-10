@@ -1,0 +1,64 @@
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { InboxNotification } from '@/lib/notification-inbox';
+import NotificationsPopover from './notifications-popover';
+
+const mock = vi.hoisted(() => ({ fetch: vi.fn(), dismiss: vi.fn(), read: vi.fn(), respond: vi.fn(), refresh: vi.fn(),
+    toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/actions/notifications', () => ({ getUserNotifications: mock.fetch, dismissNotification: mock.dismiss,
+    markNotificationAsRead: mock.read, respondToNotificationInvitation: mock.respond }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: mock.refresh }), usePathname: () => '/dashboard' }));
+vi.mock('sonner', () => ({ toast: mock.toast }));
+
+const invite: InboxNotification = {
+    id: 'invite', title: 'Запрошення ФОП', message: 'Роль: Переглядач', createdAt: '2025-09-01T10:00:00Z',
+    dismissedAt: null, read: false, status: 'pending',
+};
+const old: InboxNotification = { ...invite, id: 'old', title: 'Давнє запрошення', status: 'expired' };
+
+beforeEach(() => vi.resetAllMocks());
+afterEach(cleanup);
+
+it.each([false, true])('hides via the named cross on mobile=%s without rejecting and preserves history', async (mobileSheet) => {
+    let dismissed = false;
+    mock.fetch.mockImplementation(async (view: string) => ({
+        notifications: view === 'history' ? [{ ...invite, dismissedAt: invite.createdAt }, old] : dismissed ? [] : [invite],
+        unreadCount: dismissed ? 0 : 21, hasMore: false,
+    }));
+    mock.dismiss.mockImplementation(async () => { dismissed = true; return { success: true }; });
+    render(<NotificationsPopover mobileSheet={mobileSheet} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Сповіщення: непрочитаних 21' }));
+    const panel = await screen.findByRole('dialog', { name: 'Сповіщення' });
+    expect(within(panel).queryByText(old.title)).not.toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole('button', { name: 'Приховати сповіщення: Запрошення ФОП' }));
+    expect(mock.dismiss).toHaveBeenCalledWith(invite.id);
+    expect(mock.respond).not.toHaveBeenCalled();
+    expect(await within(panel).findByText('Немає сповіщень у вхідних.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Сповіщення' })).toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole('button', { name: 'Історія' }));
+    await within(panel).findByText('Строк дії минув');
+    const cards = within(panel).getAllByRole('article');
+    expect(within(cards[0]).getByText('Приховано зі списку вхідних')).toBeVisible();
+    expect(within(cards[0]).getByRole('button', { name: 'Прийняти' })).toBeVisible();
+    expect(within(cards[1]).queryByRole('button', { name: 'Прийняти' })).not.toBeInTheDocument();
+    expect(within(cards[1]).queryByRole('button', { name: 'Відхилити' })).not.toBeInTheDocument();
+});
+
+it('marks read without dismissing and pages with the same badge total', async () => {
+    let read = false;
+    mock.fetch.mockImplementation(async (_view: string, page: number) => ({
+        notifications: page === 2 ? [{ ...invite, title: 'Друга сторінка' }] : [{ ...invite, read }],
+        unreadCount: read ? 20 : 21, hasMore: page === 1,
+    }));
+    mock.read.mockImplementation(async () => { read = true; return { success: true }; });
+    render(<NotificationsPopover />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Сповіщення: непрочитаних 21' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Позначити прочитаним' }));
+    await screen.findByRole('button', { name: 'Сповіщення: непрочитаних 20' });
+    expect(screen.getByText(invite.title)).toBeVisible();
+    expect(mock.dismiss).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Прийняти' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Далі' }));
+    expect(await screen.findByText('Друга сторінка')).toBeVisible();
+    expect(screen.getByText('Сторінка 2')).toBeVisible();
+});
