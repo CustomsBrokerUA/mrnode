@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { GOOGLE_ADMIN_CUSTOM_HOST, GOOGLE_ADMIN_CUSTOM_ORIGIN } from "@/lib/google-auth-policy";
-import { accountSecurityRecommendation } from "./account-security-recommendation";
+import { accountSecurityRecommendation, type AccountSecuritySuggestion } from "./account-security-recommendation";
 
 type Account = { email: string; role: string };
 type Capabilities = { enabled: boolean; linked: boolean; hasPassword: boolean };
@@ -18,7 +18,7 @@ export async function getAccountSecurityNoticeData<A extends Account>({
     getAccount: (userId: string) => Promise<A | null>;
     getCapabilities: (account: A) => Capabilities;
     findProof: (query: ProofQuery) => Promise<{ id: string } | null>;
-}) {
+}): Promise<{ suggestion: AccountSecuritySuggestion; dismissalKey: string } | null> {
     try {
         if (config?.origin !== GOOGLE_ADMIN_CUSTOM_ORIGIN) return null;
         const requestHeaders = await getHeaders();
