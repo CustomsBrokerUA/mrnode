@@ -2,7 +2,7 @@
 
 import { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
-import { getArchiveFormPilotContext } from '@/lib/archive-form-pilot-access';
+import { getOverviewCompany } from '@/lib/overview-access';
 import { currentOverviewDay, isOverviewRange, parseOverviewDay, type OverviewDay, type OverviewRange, type OverviewSnapshot } from '@/lib/pilot-overview-model';
 import { readOverviewPayments } from '@/lib/pilot-overview-payments';
 
@@ -11,13 +11,11 @@ const PAYMENT_BATCH = 30;
 const PAYMENT_LIMIT = 5000;
 const PAYMENT_TIME_LIMIT_MS = 12_000;
 
-async function scope() {
-    const pilot = await getArchiveFormPilotContext();
-    if (!pilot) return null;
-    const company = await db.company.findUnique({ where: { id: pilot.companyId }, select: { syncSettings: true } });
-    if (!company) return null;
+async function scope(expectedCompanyId?: unknown) {
+    const company = await getOverviewCompany();
+    if (!company || (expectedCompanyId !== undefined && expectedCompanyId !== company.id)) return null;
     const settings = company.syncSettings as { showEeDeclarations?: boolean } | null;
-    return { companyId: pilot.companyId, showEe: settings?.showEeDeclarations === true };
+    return { companyId: company.id, showEe: settings?.showEeDeclarations === true };
 }
 
 function eligible(companyId: string, showEe: boolean) {
@@ -26,17 +24,20 @@ function eligible(companyId: string, showEe: boolean) {
         AND d."status" = 'CLEARED'
         AND (${showEe} OR right(trim(coalesce(s."declarationType", '')), 2) <> 'ЕЕ')`;
 }
+// One declaration belongs to one day across the overview: registration first,
+// with the saved declaration date only when registration is unavailable.
+const overviewDate = Prisma.sql`coalesce(s."registeredDate", d."date")`;
 function rangeBounds(r: OverviewRange) {
-    return Prisma.sql`coalesce(s."registeredDate", d."date")::date BETWEEN ${r.from}::date AND ${r.to}::date`;
+    return Prisma.sql`${overviewDate}::date BETWEEN ${r.from}::date AND ${r.to}::date`;
 }
 
-export async function getPilotOverview(): Promise<OverviewSnapshot | null> {
+export async function getPilotOverview(): Promise<(OverviewSnapshot & { companyId: string }) | null> {
     const access = await scope();
     if (!access) return null;
     const today = currentOverviewDay();
     const [data, sync] = await Promise.all([
         db.$queryRaw<OverviewDay[]>(Prisma.sql`
-            SELECT to_char(coalesce(s."registeredDate", d."date")::date, 'YYYY-MM-DD') AS day,
+            SELECT to_char(${overviewDate}::date, 'YYYY-MM-DD') AS day,
                 count(*)::int AS count,
                 count(*) FILTER (WHERE upper(left(trim(s."declarationType"),2)) IN ('ІМ','IM'))::int AS imports,
                 count(*) FILTER (WHERE upper(left(trim(s."declarationType"),2)) IN ('ЕК','EK','EX'))::int AS exports,
@@ -45,7 +46,7 @@ export async function getPilotOverview(): Promise<OverviewSnapshot | null> {
                 count(s."customsValue")::int AS "customsKnown"
             FROM "Declaration" d LEFT JOIN "DeclarationSummary" s ON s."declarationId" = d."id"
             WHERE ${eligible(access.companyId, access.showEe)}
-                AND coalesce(s."registeredDate", d."date")::date BETWEEN DATE '1900-01-01' AND ${today}::date
+                AND ${overviewDate}::date BETWEEN DATE '1900-01-01' AND ${today}::date
             GROUP BY 1 ORDER BY 1
         `),
         db.backgroundSyncState.findUnique({where:{companyId:access.companyId}, select:{
@@ -55,23 +56,24 @@ export async function getPilotOverview(): Promise<OverviewSnapshot | null> {
     ]);
     const firstDay = data[0]?.day ?? null;
     const verified = (sync?.days ?? []).map(d => d.day).filter(d => !!parseOverviewDay(d));
-    return { today, firstDay, days: data, verified, lastCheckedAt: sync?.lastCompletedAt?.toISOString() ?? null };
+    return { companyId: access.companyId, today, firstDay, days: data, verified, lastCheckedAt: sync?.lastCompletedAt?.toISOString() ?? null };
 }
 
 type StoredRow = { id:string; number:string | null; day:string; type:string | null; customs:number | null };
-export async function getPilotOverviewDeclarations(range: unknown, page: unknown) {
-    const access = await scope();
+export async function getPilotOverviewDeclarations(range: unknown, page: unknown, companyId: unknown) {
+    if (typeof companyId !== 'string') return null;
+    const access = await scope(companyId);
     if (!access || !isOverviewRange(range, currentOverviewDay()) || typeof page !== 'number' || !Number.isInteger(page) || page < 0 || page > 50_000) return null;
     const r = range;
     const predicate = Prisma.sql`${eligible(access.companyId, access.showEe)} AND ${rangeBounds(r)}`;
     const [rows, total] = await Promise.all([
         db.$queryRaw<StoredRow[]>(Prisma.sql`
         SELECT d."id", coalesce(d."mrn",d."customsId") AS number,
-            to_char(coalesce(s."registeredDate", d."date")::date,'YYYY-MM-DD') AS day,
+            to_char(${overviewDate}::date,'YYYY-MM-DD') AS day,
             s."declarationType" AS type, s."customsValue" AS customs
         FROM "Declaration" d LEFT JOIN "DeclarationSummary" s ON s."declarationId" = d."id"
         WHERE ${predicate}
-        ORDER BY coalesce(s."registeredDate",d."date") DESC, d."id" ASC LIMIT ${PAGE_SIZE} OFFSET ${page * PAGE_SIZE}
+        ORDER BY ${overviewDate} DESC, d."id" ASC LIMIT ${PAGE_SIZE} OFFSET ${page * PAGE_SIZE}
         `),
         db.$queryRaw<{ count:number }[]>(Prisma.sql`
         SELECT count(*)::int AS count FROM "Declaration" d LEFT JOIN "DeclarationSummary" s ON s."declarationId"=d."id"
@@ -83,8 +85,9 @@ export async function getPilotOverviewDeclarations(range: unknown, page: unknown
 type PaymentRow={ id:string; raw:string | null; day:string };
 type PaymentSuccess={ ok:true; values:Array<{code:string;cents:number}>; days:Array<{day:string;cents:number;complete:boolean}>; scanned:number; incomplete:number };
 type PaymentResult=PaymentSuccess|{ok:false;reason:'unavailable'|'narrow'};
-export async function getPilotOverviewPayments(range: unknown): Promise<PaymentResult> {
-    const access = await scope();
+export async function getPilotOverviewPayments(range: unknown, companyId: unknown): Promise<PaymentResult> {
+    if (typeof companyId !== 'string') return {ok:false,reason:'unavailable'};
+    const access = await scope(companyId);
     if (!access || !isOverviewRange(range,currentOverviewDay())) return {ok:false,reason:'unavailable'};
     const since = Date.now();
     const predicate = Prisma.sql`${eligible(access.companyId,access.showEe)} AND ${rangeBounds(range)}`;

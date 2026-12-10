@@ -26,7 +26,7 @@ const rangeLabel=(r:OverviewRange)=>r.from===r.to?dateLabel(r.from):dateLabel(r.
 const pointLabel=(p:OverviewPoint,monthly:boolean)=>monthly?month.format(day(p.from)):dateLabel(p.from);
 const compact=(n:number)=>moneyShort.format(n)+' грн';
 
-export default function PilotOverview({snapshot}:{snapshot:OverviewSnapshot}) {
+export default function PilotOverview({snapshot}:{snapshot:OverviewSnapshot & {companyId:string}}) {
     const [preset,setPreset]=useState<OverviewPreset>('all');
     const [view,setView]=useState<'overview'|'finance'>('overview');
     const [metric,setMetric]=useState<Metric>('count');
@@ -52,10 +52,10 @@ export default function PilotOverview({snapshot}:{snapshot:OverviewSnapshot}) {
         let ignore=false;
         setRowsLoading(true);
         setRows(null);
-        getPilotOverviewDeclarations(selected.range,page).then(data=>{if(!ignore)setRows(data);})
+        getPilotOverviewDeclarations(selected.range,page,snapshot.companyId).then(data=>{if(!ignore)setRows(data);})
             .catch(()=>{if(!ignore)setRows(null);}).finally(()=>{if(!ignore)setRowsLoading(false);});
         return ()=>{ignore=true;};
-    },[selected,page]);
+    },[selected,page,snapshot.companyId]);
     useEffect(()=>{
         if(selected && dialog.current && !dialog.current.open){
             dialog.current.showModal();
@@ -82,7 +82,7 @@ export default function PilotOverview({snapshot}:{snapshot:OverviewSnapshot}) {
         if(payLoading)return;
         const seq=++paySequence.current;
         setPayLoading(true);
-        getPilotOverviewPayments(model.range).then(data=>{
+        getPilotOverviewPayments(model.range,snapshot.companyId).then(data=>{
             if(seq===paySequence.current){setPay({key:rangeKey,data});if(data.ok&&changeMetric)setMetric('payments');}
         }).catch(()=>{
             if(seq===paySequence.current)setPay({key:rangeKey,data:{ok:false,reason:'unavailable'}});
@@ -127,7 +127,7 @@ export default function PilotOverview({snapshot}:{snapshot:OverviewSnapshot}) {
     const unknownPayment=payment?.ok&&payment.incomplete>0;
 
     return <div className={css.root}>
-        <header className={css.intro}><div><p className={css.kicker}>Митна аналітика</p><h1>Огляд і звіти</h1><p className={css.muted}>Від динаміки оформлень до конкретної декларації.</p></div><div className={css.headActions}><span className={css.pill}>Пілот · твій ФОП</span><Link href="/dashboard?view=classic" className={css.outline}>Попередній дашборд</Link></div></header>
+        <header className={css.intro}><div><p className={css.kicker}>Митна аналітика</p><h1>Огляд і звіти</h1><p className={css.muted}>Дані активної компанії за датою реєстрації МД. Якщо її немає, використовуємо збережену дату декларації.</p></div><div className={css.headActions}><Link href="/dashboard?view=classic" className={css.outline}>Попередній дашборд</Link></div></header>
         <div className={css.toolbar}>
             <div className={css.segment} role="group" aria-label="Розділ">
                 <button type="button" aria-pressed={view==='overview'} onClick={()=>setView('overview')}>Огляд</button>
@@ -183,7 +183,7 @@ export default function PilotOverview({snapshot}:{snapshot:OverviewSnapshot}) {
                 </div>
             </section>
             <div className={css.bottom}>
-                <section className={css.card}><p className={css.kicker}>Для щоденної роботи</p><h2>Оформлені декларації</h2><p className={css.muted}>Відкрий МД за вибраний період або перейди в архів.</p><div className={css.buttons}><button className={css.primary} type="button" onClick={()=>open(model.range,'Декларації за період')}>Список за період</button><Link className={css.outline} href="/dashboard/archive">Весь архів</Link></div></section>
+                <section className={css.card}><p className={css.kicker}>Для щоденної роботи</p><h2>Оформлені декларації</h2><p className={css.muted}>Список за період використовує ті самі дати, що й графік. В архіві діють окремі фільтри.</p><div className={css.buttons}><button className={css.primary} type="button" onClick={()=>open(model.range,'Декларації за період')}>Список за період</button><Link className={css.outline} href="/dashboard/archive">Весь архів</Link></div></section>
                 <section className={css.card}><p className={css.kicker}>Якість даних</p><h2>Покриття історії</h2><p className={css.muted}>{model.unknown?model.unknown+' з '+model.points.length+(model.monthly?' міс.':' дн.')+' ще не повністю звірено. Відсутність даних не означає 0 оформлень.':'Дати вибраного періоду звірено.'}</p>{snapshot.lastCheckedAt&&<p className={css.muted}>Остання успішна перевірка: {new Intl.DateTimeFormat('uk-UA',{ timeZone:'Europe/Kyiv',dateStyle:'short',timeStyle:'short' }).format(new Date(snapshot.lastCheckedAt))}.</p>}</section>
             </div>
         </>:<section className={css.card} aria-label="Фінансова звірка">

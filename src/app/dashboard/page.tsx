@@ -11,6 +11,11 @@ import PilotOverview from "./overview/pilot-overview";
 export const dynamic = 'force-dynamic';
 
 async function DashboardContent({ classic }: { classic: boolean }) {
+    if (!classic) {
+        const overview = await getPilotOverview().catch(() => null);
+        if (overview) return <PilotOverview key={overview.companyId} snapshot={overview} />;
+    }
+
     const session = await auth();
 
     // Більш надійний спосіб отримання activeCompanyId
@@ -34,10 +39,6 @@ async function DashboardContent({ classic }: { classic: boolean }) {
     }
 
     const pilot = await getArchiveFormPilotContext();
-    if (!classic && pilot?.companyId === activeCompanyId) {
-        const overview = await getPilotOverview().catch(() => null);
-        if (overview) return <PilotOverview snapshot={overview} />;
-    }
     const analytics = await getDashboardAnalytics();
     return <DashboardPageClient analytics={analytics} activeCompanyId={activeCompanyId} companyFilterPilot={pilot?.companyId === activeCompanyId} />;
 }
