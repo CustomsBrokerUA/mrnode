@@ -25,7 +25,9 @@ async function handle(announcePresence: boolean) {
         where: { id: companyId, ...scope },
         select: { id: true, customsToken: canAnnounce },
     });
-    if (!company) return respond({ enabled: false });
+    if (!company) return isTokenBasedBackgroundSync()
+        ? respond({ enabled: true, status: 'blocked' })
+        : respond({ enabled: false });
     if (isDemo) return respond({ enabled: true, status: 'idle' });
     if (canAnnounce) {
         if (!company.customsToken) return respond({ enabled: true, status: 'blocked' });

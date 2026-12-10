@@ -230,4 +230,7 @@ it('never sends a tokenless company back to the manual page in token mode', asyn
     company.customsToken = 'fake-token';
     expect(await (await POST(new Request(endpoint, { method: 'POST' }))).json()).toEqual({ enabled: true, status: 'syncing' });
     expect(mocks.record).toHaveBeenCalledExactlyOnceWith(company.id, 'fake-token');
+    company.isActive = false;
+    expect(await (await GET()).json()).toEqual({ enabled: true, status: 'blocked' });
+    expect(mocks.record).toHaveBeenCalledTimes(1);
 });
