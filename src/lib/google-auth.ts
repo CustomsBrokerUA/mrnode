@@ -46,12 +46,16 @@ export async function applyGoogleIdentity(intent: GoogleIntent, profileData: unk
     publicLaunch?: Pick<GooglePilot, "publicLogin" | "publicRegistration"> & { recoveryStaging?: boolean }): Promise<Result> {
     const scope: GooglePilot = { ...publicLaunch, pilotEmail, adminPilotUserId };
     const profile = readGoogleProfile(profileData);
-    if (!profile || profile.sub !== accountSubject) return deny();
+    if (!profile || profile.sub !== accountSubject) {
+        if (publicLaunch?.recoveryStaging) console.info("[google-stage] policy", !profile ? "profile-unusable" : "subject-mismatch");
+        return deny();
+    }
     if (intent.mode === "register" && !canRegisterWithGoogle(scope)) return deny();
     const approvedAdminProfile = profile.authoritative && profile.email === GOOGLE_ADMIN_EMAIL && !intent.invite;
     if (isMemberFlow(intent.mode)) {
         if (!activeUserId || activeUserId !== intent.userId || intent.version === undefined) return deny();
     } else if (activeUserId) {
+        if (publicLaunch?.recoveryStaging) console.info("[google-stage] policy active-session");
         // Login/registration never silently switch or link the current account.
         return deny();
     }
@@ -99,7 +103,10 @@ export async function applyGoogleIdentity(intent: GoogleIntent, profileData: unk
 
         if (profileIdentity) {
             const user = profileIdentity.user;
-            if (!eligibleGoogleUser(user, scope)) return deny();
+            if (!eligibleGoogleUser(user, scope)) {
+                if (publicLaunch?.recoveryStaging) console.info("[google-stage] policy", isGoogleAdminAccount(user) ? "identity-admin" : "identity-not-allowlisted");
+                return deny();
+            }
             if (isGoogleAdminAccount(user) && (!approvedAdminProfile || intent.mode !== "login")) return deny();
             if (publicLaunch?.recoveryStaging && intent.mode === "login" && profile.authoritative &&
                 profile.email === pilotEmail && user.email.toLowerCase() === pilotEmail &&
@@ -110,7 +117,11 @@ export async function applyGoogleIdentity(intent: GoogleIntent, profileData: unk
             return await permittedInvitation(intent.invite, user.email) ? done : deny("invite");
         }
         if (profile.email === GOOGLE_ADMIN_EMAIL || profile.email === DEMO_EMAIL ||
-            (!scope.publicLogin && profile.email !== pilotEmail)) return deny();
+            (!scope.publicLogin && profile.email !== pilotEmail)) {
+            if (publicLaunch?.recoveryStaging) console.info("[google-stage] policy profile-not-allowlisted");
+            return deny();
+        }
+        if (publicLaunch?.recoveryStaging) console.info("[google-stage] policy no-google-identity");
         const found = await db.user.findFirst({ where: { email: { equals: profile.email, mode: "insensitive" } }, select: { id: true } });
         if (found) return deny("existing");
         if (intent.mode !== "register" || !profile.authoritative) return deny("unlinked");
