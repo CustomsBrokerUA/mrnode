@@ -1,7 +1,8 @@
 import { auth } from '@/auth';
 import { getActiveCompanyWithAccess } from '@/lib/company-access';
 import { db } from '@/lib/db';
-import { getBackgroundSyncCompanyWhere } from '@/lib/background-sync-config';
+import { getBackgroundSyncStatusCompanyWhere } from '@/lib/background-sync-config';
+import { isTokenBasedBackgroundSync } from '@/lib/background-sync-mode';
 import { getBackgroundSyncStatus, recordBackgroundSyncPresence } from '@/lib/background-sync-worker';
 
 export const runtime = 'nodejs';
@@ -11,11 +12,11 @@ const respond = (data: unknown, status = 200) =>
     Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 
 async function handle(announcePresence: boolean) {
-    if (!getBackgroundSyncCompanyWhere()) return respond({ enabled: false });
+    if (!getBackgroundSyncStatusCompanyWhere()) return respond({ enabled: false });
     const access = await getActiveCompanyWithAccess();
     if (!access.success || !access.companyId || !access.role) return respond({ enabled: true, status: 'idle' }, 401);
     const companyId = access.companyId;
-    const scope = getBackgroundSyncCompanyWhere();
+    const scope = getBackgroundSyncStatusCompanyWhere();
     if (!scope) return respond({ enabled: false });
     // The shared demo account must not trigger the real Customs transport.
     const isDemo = announcePresence && (await auth())?.user?.email === 'test@gmail.com';
@@ -24,13 +25,15 @@ async function handle(announcePresence: boolean) {
         where: { id: companyId, ...scope },
         select: { id: true, customsToken: canAnnounce },
     });
-    if (!company) return respond({ enabled: false });
+    if (!company) return isTokenBasedBackgroundSync()
+        ? respond({ enabled: true, status: 'blocked' })
+        : respond({ enabled: false });
     if (isDemo) return respond({ enabled: true, status: 'idle' });
     if (canAnnounce) {
         if (!company.customsToken) return respond({ enabled: true, status: 'blocked' });
         await recordBackgroundSyncPresence(companyId, company.customsToken);
     }
-    if (!announcePresence) {
+    if (!announcePresence || (isTokenBasedBackgroundSync() && !canAnnounce)) {
         const [status, tokenCount] = await Promise.all([
             getBackgroundSyncStatus(companyId),
             // On GET only check for a credential, never select its encrypted value.
@@ -39,6 +42,7 @@ async function handle(announcePresence: boolean) {
                 { customsToken: { not: '' } },
             ] } }),
         ]);
+        if (!tokenCount && isTokenBasedBackgroundSync()) return respond({ enabled: true, status: 'blocked' });
         return respond(status.enabled && !tokenCount ? { ...status, status: 'blocked' } : status);
     }
     return respond(await getBackgroundSyncStatus(companyId));

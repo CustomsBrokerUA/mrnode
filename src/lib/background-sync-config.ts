@@ -1,5 +1,6 @@
 import 'server-only';
 import type { Prisma } from '@prisma/client';
+import { isTokenBasedBackgroundSync } from './background-sync-mode';
 
 function parseList(raw: string | undefined): string[] {
     return [...new Set((raw ?? '').split(',').map((value) => value.trim()).filter(Boolean))];
@@ -26,9 +27,19 @@ export function getBackgroundSyncPilotCompanyWhere(now = new Date()): Prisma.Com
     return allowed.length ? { isActive: true, deletedAt: null, OR: allowed } : null;
 }
 
-/** Global availability is explicit and respects each company's existing settings. */
+/** Management/status is available even if a company has no token. */
+export function getBackgroundSyncStatusCompanyWhere(): Prisma.CompanyWhereInput | null {
+    return isTokenBasedBackgroundSync()
+        ? { isActive: true, deletedAt: null }
+        : getBackgroundSyncCompanyWhere();
+}
+
+/** Global availability is explicit; the broad token mode is separately switched. */
 export function getBackgroundSyncCompanyWhere(now = new Date()): Prisma.CompanyWhereInput | null {
     if (process.env.MRNODE_BACKGROUND_SYNC_ENABLED !== '1') return null;
+    if (isTokenBasedBackgroundSync()) {
+        return { isActive: true, deletedAt: null, customsToken: { not: null, notIn: [''] } };
+    }
     if (process.env.MRNODE_BACKGROUND_SYNC_ALL_OPTED_IN === '1') {
         return {
             isActive: true,
