@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { customsCompletionFromProtocol, customsCompletionFromStoredDetail } from '../customs-completion';
+import { customsCompletionFromProtocol, customsCompletionFromStoredDetail, inspectStoredCompletion } from '../customs-completion';
 
 const name = 'Завершення митного оформлення';
 const xml = (events: string) => `<ccd><MRN>TEST</MRN><ccd_status>R</ccd_status>${events}</ccd>`;
@@ -21,4 +21,12 @@ it('never uses registration, saved clocks, server time, code-only, malformed dat
     expect(customsCompletionFromStoredDetail(payload)).toBeNull();
     expect(customsCompletionFromStoredDetail(JSON.stringify({ data60_1: { ccd_registered: '20261101T000000', ccd_status: 'R' } }))).toBeNull();
     expect(customsCompletionFromStoredDetail('{broken')).toBeNull();
+});
+
+it('separates no detail, unreadable envelopes and parsed detail without a confirmed event', () => {
+    expect(inspectStoredCompletion(JSON.stringify({data60_1:{ccd_status:'R'}})))
+        .toEqual({ state:'no-detail', completedAt:null });
+    expect(inspectStoredCompletion('{broken')).toEqual({ state:'unreadable', completedAt:null });
+    expect(inspectStoredCompletion(xml(protocol('Інша дія','20261101T020001'))))
+        .toEqual({ state:'no-confirmed-event', completedAt:null });
 });

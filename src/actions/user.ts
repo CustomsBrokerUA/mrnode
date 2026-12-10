@@ -173,6 +173,28 @@ export async function changeUserPassword(formData: FormData) {
     }
 }
 
+export async function getAccountDeletionImpact() {
+    const email = (await auth())?.user?.email;
+    if (!email || email === 'test@gmail.com') return { ok: false } as const;
+
+    try {
+        const user = await db.user.findUnique({ where: { email }, select: { id: true } });
+        if (!user) return { ok: false } as const;
+
+        // Match deleteAccount's current ownership rule, including inactive ownership records.
+        const soleOwnerCount = await db.userCompany.count({
+            where: {
+                userId: user.id,
+                role: 'OWNER',
+                company: { userCompanies: { none: { role: 'OWNER', userId: { not: user.id } } } },
+            },
+        });
+        return { ok: true, soleOwnerCount } as const;
+    } catch {
+        return { ok: false } as const;
+    }
+}
+
 /**
  * Delete user account
  */

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useTransition } from "react";
+import React, { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
     Button,
@@ -15,11 +15,10 @@ import {
     DialogContent,
     DialogHeader,
     DialogTitle,
-    DialogFooter,
-    cn
+    DialogFooter
 } from "@/components/ui";
 import { AlertTriangle, Trash2, Eye, EyeOff, Loader2 } from "lucide-react";
-import { deleteAccount } from "@/actions/user";
+import { deleteAccount, getAccountDeletionImpact } from "@/actions/user";
 import { logout } from "@/actions/logout";
 
 export function DeleteAccountSection() {
@@ -32,23 +31,52 @@ export function DeleteAccountSection() {
     const [deleteData, setDeleteData] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
+    const [impact, setImpact] = useState<Awaited<ReturnType<typeof getAccountDeletionImpact>> | null>(null);
+    const [attempt, setAttempt] = useState(0);
+
+    useEffect(() => {
+        if (!isOpen) return;
+        let current = true;
+        void getAccountDeletionImpact().then(
+            (value) => { if (current) setImpact(value); },
+            () => { if (current) setImpact({ ok: false }); },
+        );
+        return () => { current = false; };
+    }, [isOpen, attempt]);
+
+    const closeDialog = () => {
+        if (isPending) return;
+        setIsOpen(false);
+        setPassword("");
+        setShowPassword(false);
+        setDeleteData(false);
+        setError(null);
+        setImpact(null);
+    };
+
     const handleDelete = () => {
+        if (!impact?.ok || !password || isPending) return;
         setError(null);
         startTransition(async () => {
             const formData = new FormData();
             formData.append("password", password);
             formData.append("deleteData", deleteData.toString());
 
-            const result = await deleteAccount(formData);
-
-            if (result?.error) {
-                setError(result.error);
-            } else {
-                // Success: close modal and logout
-                setIsOpen(false);
-                await logout();
-                router.push("/");
+            const unknownResult = "Не вдалося підтвердити результат видалення. Оновіть сторінку.";
+            let result: Awaited<ReturnType<typeof deleteAccount>>;
+            try {
+                result = await deleteAccount(formData);
+            } catch {
+                setError(unknownResult);
+                return;
             }
+            if (!result?.success) {
+                setError(result?.error || unknownResult);
+                return;
+            }
+            setIsOpen(false);
+            await logout();
+            router.push("/");
         });
     };
 
@@ -69,7 +97,7 @@ export function DeleteAccountSection() {
                         <AlertTriangle className="w-5 h-5 flex-shrink-0" />
                         <div className="text-sm">
                             <p className="font-bold mb-1">Увага! Ця дія є незворотною.</p>
-                            <p>Після видалення ви втратите доступ до всіх своїх даних, налаштувань та синхронізованих декларацій.</p>
+                            <p>Ви втратите профіль і доступ до компаній. Перед підтвердженням ви побачите, що буде з компаніями та їхніми деклараціями.</p>
                         </div>
                     </div>
                 </div>
@@ -82,35 +110,41 @@ export function DeleteAccountSection() {
                     Видалити акаунт
                 </Button>
 
-                <Dialog open={isOpen} onOpenChange={setIsOpen}>
-                    <DialogContent className="max-w-md">
+                <Dialog open={isOpen} onOpenChange={closeDialog}>
+                    <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto p-4 sm:p-6">
                         <DialogHeader>
                             <DialogTitle>
                                 <span className="text-red-600">Підтвердження видалення</span>
                             </DialogTitle>
                         </DialogHeader>
 
-                        <div className="space-y-6">
-                            <p className="text-sm text-slate-500">
-                                Будь ласка, введіть пароль та оберіть параметри видалення для підтвердження.
-                            </p>
-
-                            <div className="space-y-4">
-                                <label className="flex items-start space-x-3 p-3 bg-slate-50 dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 cursor-pointer">
-                                    <div className="pt-0.5">
-                                        <input
-                                            type="checkbox"
-                                            checked={deleteData}
-                                            onChange={(e) => setDeleteData(e.target.checked)}
-                                            className="w-4 h-4 text-red-600 border-slate-300 rounded focus:ring-red-500"
-                                        />
-                                    </div>
-                                    <div className="text-sm">
-                                        <p className="font-bold text-slate-900 dark:text-slate-100">Видалити всі дані компанії</p>
-                                        <p className="text-xs text-slate-500">Ми видалимо всі декларації та компанії, де ви є єдиним власником.</p>
-                                    </div>
-                                </label>
+                        <div className="space-y-4">
+                            <div className="space-y-2 text-sm text-slate-700 dark:text-slate-200">
+                                <p>Буде видалено ваш профіль і налаштування. Ви втратите доступ до всіх компаній.</p>
+                                <p>За замовчуванням компанії та їхні декларації залишаться в MRNode. Компанії з іншим власником не видаляються за жодного з варіантів.</p>
                             </div>
+                            {impact === null ? (
+                                <p role="status" className="text-sm text-slate-500">Перевіряємо, які компанії це зачепить…</p>
+                            ) : !impact.ok ? (
+                                <div className="space-y-2">
+                                    <p role="alert" className="text-sm text-red-600 dark:text-red-400">Не вдалося перевірити наслідки видалення.</p>
+                                    <Button variant="outline" onClick={() => { setImpact(null); setAttempt(n => n + 1); }}>Спробувати ще раз</Button>
+                                </div>
+                            ) : impact.soleOwnerCount > 0 ? (
+                                <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm dark:border-slate-800 dark:bg-slate-950">
+                                    <p>Компаній, де ви є єдиним власником: <strong>{impact.soleOwnerCount}</strong>.</p>
+                                    {!deleteData && <p>Якщо залишити ці компанії, вони залишаться без власника в MRNode.</p>}
+                                    <label className="flex cursor-pointer items-start gap-2">
+                                        <input type="checkbox" checked={deleteData} disabled={isPending}
+                                            onChange={(event) => setDeleteData(event.target.checked)}
+                                            className="mt-0.5 size-4 shrink-0 rounded border-slate-300" />
+                                        <span className="font-semibold">Також видалити компанії, де я є єдиним власником, та їхні декларації</span>
+                                    </label>
+                                    {deleteData && <p className="text-red-700 dark:text-red-400">Дані цих компаній стануть недоступними й іншим учасникам. Під час підтвердження MRNode перевірить власників ще раз.</p>}
+                                </div>
+                            ) : (
+                                <p className="text-sm text-slate-700 dark:text-slate-200">Ви не є єдиним власником жодної компанії. Жодна компанія або декларація не буде видалена.</p>
+                            )}
 
                             <div className="space-y-2">
                                 <Label htmlFor="confirm-password">Введіть пароль для підтвердження</Label>
@@ -121,32 +155,35 @@ export function DeleteAccountSection() {
                                         value={password}
                                         onChange={(e) => setPassword(e.target.value)}
                                         placeholder="Пароль"
+                                        autoComplete="current-password"
+                                        disabled={!impact?.ok || isPending}
                                         className="pr-10"
                                     />
                                     <button
                                         type="button"
+                                        aria-label={showPassword ? "Приховати пароль" : "Показати пароль"}
                                         onClick={() => setShowPassword(!showPassword)}
                                         className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
                                     >
                                         {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                                     </button>
                                 </div>
-                                {error && <p className="text-xs font-medium text-red-500 mt-1">{error}</p>}
+                                {error && <p role="alert" className="text-xs font-medium text-red-500 mt-1">{error}</p>}
                             </div>
                         </div>
 
-                        <DialogFooter>
-                            <Button variant="outline" onClick={() => setIsOpen(false)} disabled={isPending}>
+                        <DialogFooter className="flex-col-reverse gap-2 space-x-0 sm:flex-row">
+                            <Button variant="outline" onClick={closeDialog} disabled={isPending}>
                                 Скасувати
                             </Button>
                             <Button
                                 variant="primary"
                                 className="bg-red-600 hover:bg-red-700 border-none"
                                 onClick={handleDelete}
-                                disabled={!password || isPending}
+                                disabled={!impact?.ok || !password || isPending}
                             >
                                 {isPending ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Trash2 className="w-4 h-4 mr-2" />}
-                                Остаточно видалити
+                                {deleteData ? "Видалити акаунт і компанії" : "Видалити лише акаунт"}
                             </Button>
                         </DialogFooter>
                     </DialogContent>

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { execFileSync } from 'node:child_process';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 let overview: typeof import('../pilot-overview');
 let db: typeof import('@/lib/db').db;
@@ -148,6 +149,45 @@ describe.runIf(enabled)('overview on isolated PostgreSQL',()=>{
         } finally {
             await db.declaration.deleteMany({where:{id:{in:ids}}});
             await db.userCompany.deleteMany({where:{userId,companyId:other}});
+        }
+    });
+    it('verifies only scoped coverage aggregates and flags payloads lacking a summary before activation', async () => {
+        const company = 'verification-company', inactive = 'verification-inactive';
+        const companies = [company, inactive];
+        await db.company.createMany({data:[
+            {id:company,name:'Verification fixtures',edrpou:'96429641'},
+            {id:inactive,name:'Excluded fixtures',edrpou:'96429642',isActive:false},
+        ]});
+        await db.userCompany.createMany({data:companies.map(companyId=>({userId,companyId,role:'VIEWER'}))});
+        try {
+            const add = (suffix: string, companyId: string, xmlData: string | null, summary?: { customsCompletedAt?: Date }, status = 'CLEARED') =>
+                db.declaration.create({data:{id:'verification-'+suffix,companyId,xmlData,status,
+                    ...(summary ? {summary:{create:summary}} : {})}});
+            await add('without-summary',company,xml);
+            await add('without-summary-or-payload',company,null);
+            await add('empty-payload',company,'',{});
+            await add('unfilled',company,xml,{});
+            await add('filled',company,xml,{customsCompletedAt:new Date('2026-11-01T00:00:01Z')});
+            await add('pending',company,xml,{},'PROCESSING');
+            await add('inactive',inactive,xml);
+            const verify = (...args: string[]) => JSON.parse(execFileSync(process.execPath,
+                ['scripts/verify-overview-completion.cjs',...args], {encoding:'utf8'}));
+            expect(verify('--company-id',company)).toEqual({
+                companies:1, companiesWithCleared:1, companiesWithoutFilled:0, companiesWithMissingSummaryAndPayload:1,
+                cleared:5, filled:1, noSummaryNoPayload:1, noSummaryWithPayload:1, summaryNoPayload:1, summaryPayloadUnfilled:1,
+                earliestFilledDay:'2026-11-01',latestFilledDay:'2026-11-01',done:true,nextCompanyCursor:null,
+                missingSummaryWithPayloadAlarm:true,
+            });
+            const first=verify('--after','verification-', '--size','1');
+            expect(first).toMatchObject({companies:1,cleared:5,nextCompanyCursor:company,done:false});
+            expect(verify('--after',first.nextCompanyCursor,'--size','1')).toMatchObject({
+                companies:0, cleared:0,nextCompanyCursor:null,done:true,missingSummaryWithPayloadAlarm:false,
+            });
+            expect(verify('--company-id',inactive)).toMatchObject({companies:0,cleared:0,done:true});
+        } finally {
+            await db.declaration.deleteMany({where:{companyId:{in:companies}}});
+            await db.userCompany.deleteMany({where:{userId,companyId:{in:companies}}});
+            await db.company.deleteMany({where:{id:{in:companies}}});
         }
     });
     it('rejects malformed selection or a stale active company rather than broadening scope',async()=>{
