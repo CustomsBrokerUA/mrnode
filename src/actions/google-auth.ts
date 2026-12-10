@@ -10,6 +10,8 @@ import { GOOGLE_ADMIN_CUSTOM_ORIGIN, GOOGLE_AUTH_URL, GOOGLE_CALLBACK_PATH, GOOG
     eligibleGoogleUser, isGoogleAdminAccount, canRegisterWithGoogle, isMemberFlow, type GoogleMode } from "@/lib/google-auth-policy";
 import { readPilotAuthInvite } from "@/lib/invitation-pilot-auth";
 
+const stageGoogle = () => process.env.RENDER_EXTERNAL_URL === "https://mrnode-google-pilot.onrender.com" && process.env.MRNODE_GOOGLE_RECOVERY_E2E === "1";
+
 function readPassword(value: FormDataEntryValue | null) {
     return typeof value === "string" && value.length >= 6 && Buffer.byteLength(value) <= 72 ? value : null;
 }
@@ -71,5 +73,6 @@ async function authorizationUrl(data: FormData): Promise<{ url?: string; mode?: 
 
 export async function startGoogleAuth(data: FormData): Promise<void> {
     const result = await authorizationUrl(data);
+    if (stageGoogle()) console.info("[google-stage] start", result.url ? "provider-redirect" : result.code ?? "failed");
     redirect(result.url ?? googleErrorPath(result.mode, result.code));
 }

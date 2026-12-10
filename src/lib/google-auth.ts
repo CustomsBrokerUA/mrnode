@@ -125,6 +125,7 @@ export async function applyGoogleIdentity(intent: GoogleIntent, profileData: unk
         return done;
     } catch (error) {
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return deny("conflict");
+        if (publicLaunch?.recoveryStaging) console.warn("[google-stage] account-write-failed", error instanceof Prisma.PrismaClientKnownRequestError && /^P[0-9]{4}$/.test(error.code) ? error.code : "internal");
         // Do not attach Google profile data or query values to logs.
         return deny();
     }

@@ -4,6 +4,8 @@ import { clearGoogleIntent, readGoogleIntent } from "@/lib/google-auth-intent";
 import { GOOGLE_ADMIN_CUSTOM_HOST, GOOGLE_ADMIN_CUSTOM_ORIGIN, GOOGLE_CALLBACK_PATH, GOOGLE_FINISH_PATH, googleAuthConfig, googleErrorPath } from "@/lib/google-auth-policy";
 import { googleIntentContext } from "@/lib/google-auth";
 
+const stageGoogle = () => process.env.RENDER_EXTERNAL_URL === "https://mrnode-google-pilot.onrender.com" && process.env.MRNODE_GOOGLE_RECOVERY_E2E === "1";
+
 export async function GET(request: NextRequest) {
     if (request.nextUrl.pathname !== GOOGLE_CALLBACK_PATH) return handlers.GET(request);
     const config = googleAuthConfig();
@@ -14,6 +16,7 @@ export async function GET(request: NextRequest) {
     }
     const state = request.nextUrl.searchParams.get("state");
     const intent = await readGoogleIntent(state);
+    if (stageGoogle()) console.info("[google-stage] callback", !config ? "no-config" : !intent ? "no-intent" : request.nextUrl.searchParams.has("error") ? "provider-error" : "intent-ok");
     if (!intent || !config) return NextResponse.redirect(new URL(googleErrorPath(), config?.origin ?? request.nextUrl.origin), 303);
     await clearGoogleIntent();
     if (request.nextUrl.searchParams.has("error")) {
@@ -27,7 +30,18 @@ export async function GET(request: NextRequest) {
     const incoming = new URL(request.url);
     incoming.searchParams.set("callbackUrl", callback.toString());
     const boundRequest = new NextRequest(incoming, { headers: request.headers });
-    return googleIntentContext.run(intent, () => handlers.GET(boundRequest));
+    const response = await googleIntentContext.run(intent, () => handlers.GET(boundRequest));
+    if (stageGoogle()) {
+        const dest = response.headers.get("location");
+        let kind = "no-location";
+        if (dest) try {
+            const u = new URL(dest, config.origin);
+            const err = u.searchParams.get("error");
+            kind = u.pathname === GOOGLE_FINISH_PATH ? "finish" : err === "AccessDenied" ? "auth-access-denied" : err === "Configuration" ? "auth-configuration" : u.searchParams.get("google") === "failed" ? "app-denied" : "other-redirect";
+        } catch { kind = "invalid-location"; }
+        console.info("[google-stage] callback-result", response.status, kind);
+    }
+    return response;
 }
 
 export const POST = handlers.POST;
