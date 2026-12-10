@@ -165,4 +165,19 @@ describe.runIf(enabled)("Google auth with isolated PostgreSQL", () => {
             await db.company.delete({ where: { id: company.id } });
         }
     });
+    it("only allows administrator Google sign-in through the existing pinned identity", async () => {
+        const owner = await db.user.create({ data: { email: GOOGLE_ADMIN_EMAIL, passwordHash: hash, role: "ADMIN" } });
+        const ownerProfile = { sub: "google-owner-existing", email: GOOGLE_ADMIN_EMAIL, email_verified: true, hd: "brokerua.com" };
+        const scope = { publicLogin: true, publicRegistration: true, adminOwnerLogin: true };
+        const params = [undefined, GOOGLE_ADMIN_EMAIL, owner.id, scope] as const;
+        expect(await service.applyGoogleIdentity({ mode: "login", stateHash }, ownerProfile, ownerProfile.sub, ...params)).toMatchObject({ ok: false });
+        const link = { mode: "link" as const, stateHash, userId: owner.id, version: owner.sessionVersion, credential: getDigest(hash) };
+        expect(await service.applyGoogleIdentity(link, ownerProfile, ownerProfile.sub, owner.id, GOOGLE_ADMIN_EMAIL, owner.id, scope)).toMatchObject({ ok: false });
+        await db.googleIdentity.create({ data: { userId: owner.id, subject: ownerProfile.sub } });
+        expect(await service.applyGoogleIdentity({ mode: "login", stateHash }, ownerProfile, ownerProfile.sub, ...params)).toEqual({ ok: true });
+        expect(await service.applyGoogleIdentity({ mode: "register", stateHash }, ownerProfile, ownerProfile.sub, ...params)).toMatchObject({ ok: false });
+        expect(await service.applyGoogleIdentity({ mode: "login", stateHash }, { ...ownerProfile, hd: undefined }, ownerProfile.sub, ...params)).toMatchObject({ ok: false });
+        expect(await service.applyGoogleIdentity({ mode: "login", stateHash }, { ...ownerProfile, sub: "unlinked-owner" }, "unlinked-owner", ...params)).toMatchObject({ ok: false });
+        expect(await service.applyGoogleIdentity({ mode: "login", stateHash }, ownerProfile, ownerProfile.sub, undefined, GOOGLE_ADMIN_EMAIL, undefined, { publicLogin: true })).toMatchObject({ ok: false });
+    });
 });

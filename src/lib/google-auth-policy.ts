@@ -25,6 +25,7 @@ export type GooglePilot = {
     adminPilotUserId?: string;
     publicLogin?: boolean;
     publicRegistration?: boolean;
+    adminOwnerLogin?: boolean;
 };
 export function isGoogleAdminAccount(user: { email: string; role: string }) {
     return user.email.toLowerCase() === GOOGLE_ADMIN_EMAIL || user.role === "ADMIN";
@@ -72,13 +73,19 @@ export function googleAuthConfig(env: Record<string, string | undefined> = proce
         !!env.MRNODE_INVITE_MAIL_KEY?.trim() && !!env.MRNODE_INVITE_MAIL_FROM?.trim();
     let adminPilotUserId: string | undefined;
     let adminPilotUntil: number | undefined;
+    let adminOwnerLogin = false;
     let pilot = pilotEmail;
-    const adminModeRequested = !!(env.MRNODE_GOOGLE_ADMIN_PILOT_USER_ID || env.MRNODE_GOOGLE_ADMIN_PILOT_UNTIL);
+    const ownerRequested = env.MRNODE_GOOGLE_ADMIN_OWNER_ENABLED === "1";
+    const adminModeRequested = !!(env.MRNODE_GOOGLE_ADMIN_PILOT_USER_ID || env.MRNODE_GOOGLE_ADMIN_PILOT_UNTIL || ownerRequested);
     if (pilotEmail === GOOGLE_ADMIN_EMAIL || adminModeRequested) {
         const id = z.string().uuid().safeParse(env.MRNODE_GOOGLE_ADMIN_PILOT_USER_ID);
         const until = env.MRNODE_GOOGLE_ADMIN_PILOT_UNTIL ?? "";
         const expiry = Date.parse(until);
-        if (pilotEmail === GOOGLE_ADMIN_EMAIL && id.success &&
+        if (ownerRequested && publicLogin && pilotEmail === GOOGLE_ADMIN_EMAIL && id.success &&
+            rawOrigin === GOOGLE_ADMIN_CUSTOM_ORIGIN && env.MRNODE_GOOGLE_BROKERUA_PILOT === "1") {
+            adminPilotUserId = id.data;
+            adminOwnerLogin = true;
+        } else if (!ownerRequested && pilotEmail === GOOGLE_ADMIN_EMAIL && id.success &&
             /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(until) &&
             Number.isFinite(expiry) && expiry > now && expiry - now <= 48 * 60 * 60 * 1000) {
             adminPilotUserId = id.data;
@@ -102,6 +109,7 @@ export function googleAuthConfig(env: Record<string, string | undefined> = proce
                 if (!publicLogin) return null;
                 adminPilotUserId = undefined;
                 adminPilotUntil = undefined;
+                adminOwnerLogin = false;
                 pilot = undefined;
             }
         }
@@ -110,7 +118,7 @@ export function googleAuthConfig(env: Record<string, string | undefined> = proce
         const clientId = (customProvider ? env.MRNODE_GOOGLE_BROKERUA_ID_PENDING : env.AUTH_GOOGLE_ID)?.trim();
         const clientSecret = customProvider ? env.MRNODE_GOOGLE_BROKERUA_SECRET_PENDING : env.AUTH_GOOGLE_SECRET;
         if (!clientId?.endsWith(".apps.googleusercontent.com") || !clientSecret?.trim()) return null;
-        return { clientId, clientSecret, secret, pilotEmail: pilot, adminPilotUserId, adminPilotUntil, publicLogin, publicRegistration, origin: url.origin, secure: !local };
+        return { clientId, clientSecret, secret, pilotEmail: pilot, adminPilotUserId, adminPilotUntil, adminOwnerLogin, publicLogin, publicRegistration, origin: url.origin, secure: !local };
     } catch { return null; }
 }
 
