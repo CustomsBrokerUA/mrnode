@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({ startRestore: vi.fn(), startMailProbe: vi.fn()
 vi.mock('../invite-mail-probe-worker', () => ({ startInviteMailProbeWorker: mocks.startMailProbe }));
 vi.mock('../declaration-restore-worker', () => ({ startDeclarationRestoreWorker: mocks.startRestore }));
 vi.mock('../background-sync-worker', () => ({ startBackgroundSyncWorker: mocks.startBackground }));
-vi.mock('../background-sync-config', () => ({ getBackgroundSyncPilotCompanyWhere: mocks.scope }));
+vi.mock('../background-sync-config', () => ({ getBackgroundSyncCompanyWhere: mocks.scope }));
 
 import { register } from '@/instrumentation';
 

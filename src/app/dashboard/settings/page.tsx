@@ -1,3 +1,4 @@
+import { isTokenBasedBackgroundSync } from "@/lib/background-sync-mode";
 import { auth } from "@/auth";
 import { GoogleAccountSection } from "@/components/settings/google-account-section";
 import { googleSettings } from "@/lib/google-auth";
@@ -30,5 +31,6 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         excelPreference={excelPreference}
         showExportSettings={params.panel === "export"}
         hasLocalPassword={google?.hasPassword ?? true}
+        automaticSyncOnly={isTokenBasedBackgroundSync()}
         googleSection={google ? <GoogleAccountSection {...google} message={params.google === "linked" && !google.linked || params.google === "password-set" && !google.hasPassword ? null : googleMessage(params.google)} /> : null} />;
 }

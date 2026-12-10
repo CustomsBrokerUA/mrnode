@@ -99,6 +99,15 @@ describe('settings user entry point', () => {
         expect(payload.get('showEeDeclarations')).toBe('on');
     });
 
+    it('shows company sync status without a legacy checkbox when token mode is on', async () => {
+        render(<SettingsPageClient area="company" userProfile={profile} companyInfo={{ ...company, role: 'OWNER' }} automaticSyncOnly />);
+        const message = await screen.findByText('Декларації оновлюються автоматично після підключення токена митниці.');
+        expect(message).toBeVisible();
+        expect(screen.queryByRole('checkbox', { name: /Увімкнути автоматичну синхронізацію/ })).not.toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'Стан синхронізації' })).toHaveAttribute('href', '/dashboard/sync');
+        expect(screen.getByRole('button', { name: 'Зберегти налаштування' })).toBeVisible();
+    });
+
     it.each([['MEMBER', true], ['VIEWER', false]] as const)('renders the permitted controls for %s', async (role, canEditToken) => {
         render(<SettingsPageClient area="company" userProfile={profile} companyInfo={{ ...company, role }} />);
         expect(await screen.findByText('Ці параметри може змінити лише власник компанії.')).toBeVisible();
