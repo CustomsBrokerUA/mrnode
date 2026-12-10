@@ -95,6 +95,47 @@ describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
         expect(await db.backgroundSyncDay.count({ where: { companyId: otherCompanyId } })).toBe(0);
     });
 
+    it('runs two due companies in turn without parallel Customs calls or cross-company writes', async () => {
+        await db.company.create({ data: { id: otherCompanyId, name: 'Other Synthetic', edrpou: '99999998', customsToken: fakeToken } });
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_IDS', [companyId, otherCompanyId].join(','));
+        await worker.recordBackgroundSyncPresence(companyId, fakeToken, new Date('2026-12-06T11:59:00Z'));
+        await worker.recordBackgroundSyncPresence(otherCompanyId, fakeToken);
+        gateway.list.mockResolvedValue({ ok: true, guids: [], counts: zeroCounts });
+
+        await Promise.all([worker.runBackgroundSyncTick(), worker.runBackgroundSyncTick()]);
+        expect(gateway.list).toHaveBeenCalledExactlyOnceWith(companyId, '2026-11-30', '2026-12-06');
+        expect(await db.backgroundSyncDay.count({ where: { companyId: otherCompanyId } })).toBe(0);
+
+        vi.setSystemTime(new Date('2026-12-06T12:00:02Z'));
+        await Promise.all([worker.runBackgroundSyncTick(), worker.runBackgroundSyncTick()]);
+        expect(gateway.list).toHaveBeenCalledTimes(2);
+        expect(gateway.list).toHaveBeenLastCalledWith(otherCompanyId, '2026-11-30', '2026-12-06');
+        for (const id of [companyId, otherCompanyId]) {
+            expect(await db.backgroundSyncDay.count({ where: { companyId: id, verifiedAt: { not: null } } })).toBe(7);
+            expect(await db.backgroundSyncActivity.count({ where: { companyId: id } })).toBe(1);
+        }
+    });
+
+    it('holds the shared request budget for both companies after Customs asks to wait', async () => {
+        await db.company.create({ data: { id: otherCompanyId, name: 'Other Synthetic', edrpou: '99999998', customsToken: fakeToken } });
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_IDS', [companyId, otherCompanyId].join(','));
+        await worker.recordBackgroundSyncPresence(companyId, fakeToken, new Date('2026-12-06T11:59:00Z'));
+        await worker.recordBackgroundSyncPresence(otherCompanyId, fakeToken);
+        gateway.list.mockResolvedValueOnce({ ok: false, failure: { status: 429, code: 'RATE_LIMIT', retryAfter: 1200 } })
+            .mockResolvedValue({ ok: true, guids: [], counts: zeroCounts });
+
+        await worker.runBackgroundSyncTick();
+        vi.setSystemTime(new Date('2026-12-06T12:19:59Z'));
+        await worker.runBackgroundSyncTick();
+        expect(gateway.list).toHaveBeenCalledExactlyOnceWith(companyId, '2026-11-30', '2026-12-06');
+        expect(await db.backgroundSyncDay.count({ where: { verifiedAt: { not: null } } })).toBe(0);
+
+        vi.setSystemTime(new Date('2026-12-06T12:20:01Z'));
+        await worker.runBackgroundSyncTick();
+        expect(gateway.list).toHaveBeenCalledTimes(2);
+        expect(await db.backgroundSyncDay.count({ where: { verifiedAt: { not: null } } })).toBe(7);
+    });
+
     it('expires at the pilot deadline without claiming an existing due job', async () => {
         vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_IDS', undefined);
         vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_CODES', allowedCode);
