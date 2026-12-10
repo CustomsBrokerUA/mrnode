@@ -242,3 +242,39 @@ it('uses the latest account template when starting an Excel preview, not stale b
     ));
     expect(await screen.findByRole('heading', { name: 'Перед експортом в Excel' })).toBeInTheDocument();
 });
+
+it.each(['selected', 'all'] as const)('renders the released archive for %s without showing a previous selection', async mode => {
+    history.replaceState({}, '', archivePath);
+    vi.stubGlobal('matchMedia', vi.fn((media: string) => ({
+        matches: true, media, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    })));
+    const active = { id: record.companyId, edrpou: '00000000', name: 'Демо' };
+    const other = { id: 'fixture-client', edrpou: '00000001', name: 'Клієнт' };
+    const companyIds = mode === 'selected' ? [other.id] : [active.id, other.id];
+    localStorage.setItem('companyFilter', JSON.stringify({ mode, selectedCompanyIds: companyIds }));
+    mocks.companies.mockResolvedValue({ success: true, companies: [active, other] });
+
+    const partnerWinner = { ...record, id: 'authorized-client-row', companyId: other.id };
+    let finish!: (result: { declarations: typeof record[]; total: number; totalPages: number }) => void;
+    mocks.page.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    render(<main><Archive declarations={[record]} total={1} totalPages={1}
+        activeCompanyId={active.id} archiveFormPilot archiveFormRollout archiveReturnUserId="fixture-owner" /></main>);
+
+    await waitFor(() => expect(mocks.page.mock.lastCall?.[6]).toEqual(companyIds));
+    expect(screen.queryByRole('link', { name: 'Деталі' })).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Завантажуємо декларації вибраних компаній');
+    finish({ declarations: [partnerWinner], total: 1, totalPages: 1 });
+
+    const modern = await screen.findByRole('region', { name: 'Список декларацій' });
+    for (const link of within(modern).getAllByRole('link', { name: 'Деталі' })) {
+        expect(link).toHaveAttribute('href', `${archivePath}/${partnerWinner.id}`);
+    }
+    fireEvent.change(screen.getByRole('textbox', { name: 'Пошук декларацій' }), { target: { value: 'клієнт' } });
+    await waitFor(() => expect(mocks.page).toHaveBeenLastCalledWith(1, 20,
+        expect.objectContaining({ searchTerm: 'клієнт' }), null, 'asc', 'list61', companyIds));
+    // No data returned after authorization was withdrawn. Do not replace this
+    // explicit scope with the active company's seeded list.
+    finish({ declarations: [], total: 0, totalPages: 0 });
+    await waitFor(() => expect(within(modern).queryByRole('link', { name: 'Деталі' })).not.toBeInTheDocument());
+    expect(mocks.page.mock.calls.every(call => JSON.stringify(call[6]) === JSON.stringify(companyIds))).toBe(true);
+}, 15000);

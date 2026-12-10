@@ -17,6 +17,7 @@ const prev = '26UA123000000004D4';
 const scope = [own, client, foreign];
 const dates = { dateFrom: '2026-11-20', dateTo: '2026-11-20' };
 const reportDates = { dateFrom: '2026-11-20T00:00:00.000Z', dateTo: '2026-11-20T23:59:59.999Z' };
+let canUseForm: typeof import('@/lib/archive-form-pilot-access').getArchiveDeclarationFormAccess;
 let db: typeof import('@/lib/db').db;
 let list: typeof import('@/actions/declarations').getDeclarationsPaginated;
 let statistics: typeof import('@/actions/declarations').getArchiveStatistics;
@@ -50,6 +51,7 @@ async function seed(id: string, companyId: string, mrn: string | null, value: nu
 describe.runIf(enabled)('combined archive and reports on isolated PostgreSQL', () => {
     beforeAll(async () => {
         ({ db } = await import('@/lib/db'));
+        ({ getArchiveDeclarationFormAccess: canUseForm } = await import('@/lib/archive-form-pilot-access'));
         ({ getDeclarationsPaginated: list, getArchiveStatistics: statistics } = await import('@/actions/declarations'));
         ({ getDashboardAnalytics: dashboard, getDeclarationById: details } = await import('@/actions/analytics'));
         ({ GET: raw } = await import('@/app/api/declarations/[id]/route'));
@@ -196,6 +198,18 @@ describe.runIf(enabled)('combined archive and reports on isolated PostgreSQL', (
         expect(actual).toEqual(ids);
     });
 
+    it('keeps the released form tied to current membership rather than the active selector', async () => {
+        vi.stubEnv('MRNODE_ARCHIVE_FORM_ROLLOUT_ENABLED', '1');
+        try {
+            expect(await canUseForm(own)).toBe('enabled');
+            expect(await canUseForm(client)).toBe('enabled');
+            expect(await canUseForm(foreign)).toBe('denied');
+            const otherOnly = await list(1, 20, dates, null, 'desc', 'list61', [client]);
+            expect(otherOnly.declarations.map(row => row.id).sort()).toEqual(['client-b', 'client-c']);
+            expect((await list(1, 20, dates, null, 'desc', 'list61', [foreign])).declarations).toEqual([]);
+        } finally { vi.unstubAllEnvs(); }
+    });
+
     it('keeps the broker copy, but none of the client data after access is revoked', async () => {
         const read = (id: string) => raw(new Request('http://localhost/api/declarations/fixture'), { params: Promise.resolve({ id }) });
         const allowed = await read('client-b');
@@ -205,6 +219,10 @@ describe.runIf(enabled)('combined archive and reports on isolated PostgreSQL', (
         await db.userCompany.update({ where: { userId_companyId: { userId: user, companyId: client } }, data: { isActive: false } });
         expect((await page()).declarations.map(row => row.id).sort()).toEqual(['own-a', 'own-b']);
         expect(await details('client-b')).toBeNull();
+        expect((await list(1, 20, dates, null, 'desc', 'list61', [client])).declarations).toEqual([]);
+        vi.stubEnv('MRNODE_ARCHIVE_FORM_ROLLOUT_ENABLED', '1');
+        try { expect(await canUseForm(client)).toBe('denied'); }
+        finally { vi.unstubAllEnvs(); }
         const revoked = await read('client-b');
         expect(revoked.status).toBe(404);
         expect(await revoked.json()).toEqual({ error: 'Not found' });
