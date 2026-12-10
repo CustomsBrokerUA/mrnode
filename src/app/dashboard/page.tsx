@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { getArchiveFormPilotContext } from "@/lib/archive-form-pilot-access";
 import { getPilotOverview } from "@/actions/pilot-overview";
 import PilotOverview from "./overview/pilot-overview";
+import { AccountSecurityNotice } from "@/components/settings/account-security-notice";
 
 export const dynamic = 'force-dynamic';
 
@@ -45,8 +46,11 @@ async function DashboardContent({ classic }: { classic: boolean }) {
 export default async function DashboardPage({ searchParams }: { searchParams?: Promise<{ view?: string | string[] }> }) {
     const classic = (await searchParams)?.view === "classic";
     return (
-        <Suspense fallback={<DashboardLoading />}>
-            <DashboardContent classic={classic} />
-        </Suspense>
+        <>
+            <Suspense fallback={null}><AccountSecurityNotice /></Suspense>
+            <Suspense fallback={<DashboardLoading />}>
+                <DashboardContent classic={classic} />
+            </Suspense>
+        </>
     );
 }
