@@ -38,6 +38,7 @@ describe.runIf(enabled)('overview on isolated PostgreSQL',()=>{
     beforeEach(()=>{
         auth.mockResolvedValue({user:{id:userId,email:'overview-test@example.invalid',activeCompanyId:other}});
         vi.stubEnv('MRNODE_OVERVIEW_ROLLOUT_ENABLED','1');
+        vi.stubEnv('MRNODE_OVERVIEW_COMPLETION_DATES_ENABLED','0');
     });
     const assertDenied=async()=>{
         expect(await overview.getPilotOverview()).toBeNull();
@@ -104,6 +105,48 @@ describe.runIf(enabled)('overview on isolated PostgreSQL',()=>{
         } finally {
             await db.backgroundSyncState.deleteMany({where:{companyId:other}});
             await db.declaration.deleteMany({where:{id:{in:['dupe-active','dupe-complete']}}});
+            await db.userCompany.deleteMany({where:{userId,companyId:other}});
+        }
+    });
+    it('uses confirmed Kyiv completion dates consistently in tiles, list and payments without registration fallback', async () => {
+        vi.stubEnv('MRNODE_OVERVIEW_COMPLETION_DATES_ENABLED','1');
+        const ids = ['completion-before-midnight','completion-copy-old','completion-copy-win','completion-pending','completion-no-summary'];
+        const group = [companyId, other];
+        const cashXml = (moment: string, amount: string) => `<ccd><MRN>TEST</MRN><ccd_status>R</ccd_status>
+            <ccd_registered>20261031T180000</ccd_registered>
+            <ccd_proc><proc_name>Завершення митного оформлення</proc_name><pr_date>${moment}</pr_date></ccd_proc>
+            <ccd_payments><ccd_pay_code>028</ccd_pay_code><ccd_pay_sp>01</ccd_pay_sp><ccd_pay_sum>${amount}</ccd_pay_sum></ccd_payments></ccd>`;
+        const add = async (id: string, owner: string, mrn: string, moment: string, amount: string, status = 'CLEARED') => {
+            const xmlData = JSON.stringify({data61_1:cashXml(moment, amount)});
+            await db.declaration.create({data:{id,companyId:owner,mrn,date:new Date('2026-10-30T16:00:00Z'),xmlData,status}});
+            const { updateDeclarationSummary } = await import('@/lib/declaration-summary');
+            await updateDeclarationSummary(id, xmlData);
+            await db.declarationSummary.update({where:{declarationId:id},data:{declarationType:'ІМ 40 ДЕ',customsValue:100}});
+        };
+        await db.userCompany.create({data:{userId,companyId:other,role:'VIEWER'}});
+        try {
+            await add(ids[0],companyId,'AT-END','20261031T235959','2.01');
+            await add(ids[1],companyId,'SAME-MRN','20261031T235958','99.99');
+            await add(ids[2],other,' SAME-MRN ','20261101T000001','3.02');
+            await add(ids[3],other,'PENDING','20261101T100000','11.11','PROCESSING');
+            await db.declaration.create({ data: { id:ids[4],companyId:other,mrn:'MISSING',status:'CLEARED',date:new Date('2026-11-01T12:00:00Z') } });
+            expect(await db.declarationSummary.findUnique({where:{declarationId:ids[2]},select:{customsCompletedAt:true,registeredDate:true}}))
+                .toMatchObject({customsCompletedAt:new Date('2026-11-01T00:00:01Z'),registeredDate:expect.any(Date)});
+            const snapshot = await overview.getPilotOverview(group,companyId);
+            expect(snapshot).toMatchObject({completionDates:true,verified:[],firstDay:'2026-10-31',undatedCompleted:5,
+                days:[{day:'2026-10-31',count:1,customs:100},{day:'2026-11-01',count:1,customs:100}]});
+            const october={from:'2026-10-01',to:'2026-10-31'};
+            const november={from:'2026-11-01',to:'2026-11-01'};
+            expect(await overview.getPilotOverviewDeclarations(october,0,companyId,group)).toMatchObject({total:1,rows:[{id:ids[0],day:'2026-10-31'}]});
+            expect(await overview.getPilotOverviewDeclarations(november,0,companyId,group)).toMatchObject({total:1,rows:[{id:ids[2],day:'2026-11-01'}]});
+            expect(await overview.getPilotOverviewPayments(october,companyId,group)).toMatchObject({ok:true,scanned:1,values:[{code:'028',cents:201}]});
+            expect(await overview.getPilotOverviewPayments(november,companyId,group)).toMatchObject({ok:true,scanned:1,values:[{code:'028',cents:302}]});
+            await db.userCompany.update({where:{userId_companyId:{userId,companyId:other}},data:{isActive:false}});
+            expect(await overview.getPilotOverview(group,companyId)).toBeNull();
+            expect(await overview.getPilotOverviewDeclarations(november,0,companyId,group)).toBeNull();
+            expect(await overview.getPilotOverviewPayments(november,companyId,group)).toEqual({ok:false,reason:'unavailable'});
+        } finally {
+            await db.declaration.deleteMany({where:{id:{in:ids}}});
             await db.userCompany.deleteMany({where:{userId,companyId:other}});
         }
     });

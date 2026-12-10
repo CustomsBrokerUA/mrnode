@@ -44,7 +44,7 @@ function periodFilter(column: Prisma.Sql, { from, to }: Period) {
     ], ' AND ')})`;
 }
 
-function selection(scope: MultiCompanyArchiveScope, filters: MultiCompanyArchiveFilters, period: Period, overviewGuard?: Prisma.Sql) {
+function selection(scope: MultiCompanyArchiveScope, filters: MultiCompanyArchiveFilters, period: Period, overviewGuard?: Prisma.Sql, completionDates = false) {
     const conditions = [
         Prisma.sql`d."companyId" = ANY(${scope.companyIds}::text[])`,
         Prisma.sql`c."deletedAt" IS NULL`,
@@ -91,7 +91,9 @@ function selection(scope: MultiCompanyArchiveScope, filters: MultiCompanyArchive
                      THEN upper(btrim(d."mrn")) END AS mrn_key,
                 d."senderName" AS "headerSender", d."recipientName" AS "headerRecipient",
                 ds."id" IS NOT NULL AS has_summary,
-                ds."registeredDate", ds."customsValue", ds."invoiceValueUah", ds."totalItems",
+                ds."registeredDate",
+                ${completionDates ? Prisma.sql`ds."customsCompletedAt",` : Prisma.empty}
+                ds."customsValue", ds."invoiceValueUah", ds."totalItems",
                 ds."senderName", ds."recipientName", ds."contractHolder", ds."representativeName",
                 ds."carrierName", ds."bankName", ds."customsOffice", ds."declarationType"
             FROM "Declaration" d
@@ -108,6 +110,7 @@ function selection(scope: MultiCompanyArchiveScope, filters: MultiCompanyArchive
             FROM repeated r JOIN candidates a USING (mrn_key)
             JOIN "Declaration" src ON src."id" = a."id"
             ORDER BY a.mrn_key,
+                ${completionDates ? Prisma.sql`a."customsCompletedAt" DESC NULLS LAST,` : Prisma.empty}
                 -- 60.1 list-only envelopes are non-empty too. Look for the detail
                 -- marker on colliding rows only; never load raw detail into the result.
                 COALESCE(src."xmlData" ~ ${'^[[:space:]]*<|"data61_1"[[:space:]]*:[[:space:]]*"[^"]'}, false) DESC,
@@ -121,8 +124,8 @@ function selection(scope: MultiCompanyArchiveScope, filters: MultiCompanyArchive
 }
 
 /** Resolve canonical winners across the complete cleared history, before applying overview dates. */
-export function overviewCanonicalSelection(scope: MultiCompanyArchiveScope, guard: Prisma.Sql) {
-    return selection(scope, {}, {}, guard);
+export function overviewCanonicalSelection(scope: MultiCompanyArchiveScope, guard: Prisma.Sql, completionDates = false) {
+    return selection(scope, {}, {}, guard, completionDates);
 }
 
 function archivePeriod(filters: MultiCompanyArchiveFilters, fixedCalendar: boolean): Period {

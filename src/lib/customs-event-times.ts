@@ -9,7 +9,7 @@ export function customsWallClockCache(value: string | undefined): Date | null {
     return Number.isFinite(cached.getTime()) && cached.toISOString().startsWith(iso) ? cached : null;
 }
 
-type ProtocolStamp = { actionName: string; date: string };
+export type ProtocolStamp = { actionName: string; date: string };
 
 export function declarationEventTimes(protocol: readonly ProtocolStamp[]) {
     let registered: { order: number; label: string } | undefined;

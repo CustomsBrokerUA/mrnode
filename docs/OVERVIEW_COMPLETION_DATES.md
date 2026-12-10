@@ -1,0 +1,13 @@
+# Overview dates by confirmed Customs completion
+
+The new Overview uses the latest valid `pr_date` of the event “Завершення митного оформлення” from stored detail (61.1). The same parser is used by the declaration details view. The source clock is Kyiv local; its digits are stored unshifted in the nullable summary column. No event, no completion date; 60.1, a mere cleared status, `pr_srv_date`, registration and saved dates cannot substitute. Only completed declarations are in scope. Registration/exchange rates and the separate Archive/Excel filters are unchanged.
+
+For selected companies, deduplication is performed before the calendar filter. Prefer a copy with confirmed completion and the latest confirmed completion if copies disagree. Keep the existing tie-break for equal dates. Lists, graph and payments use that same winning declaration. The 60.1 submission journal cannot establish completeness by completion day.
+
+## Release sequence (after independent approval)
+1. Back up and keep a rollback point. Apply the additive `20261210202000_overview_customs_completion` migration and deploy with `MRNODE_OVERVIEW_COMPLETION_DATES_ENABLED=0`. Ordinary summary projection now fills new detail. The screen remains on its existing explicitly labelled registration dates.
+2. From a controlled job with the checkout and database credentials, dry-run a capped sample first:
+   `bash scripts/backfill-overview-completion.sh --company-id COMPANY_ID --size 25 --batches 4`.
+3. Review scanned/found/missing totals; the backfill emits only aggregate statistics and an opaque resume cursor. After a dry run, add `--apply`; resume with `--after NEXT_CURSOR` until `done` is true. For a separately approved full backfill choose `--all-companies` instead of `--company-id`. Each invocation scans at most 100 × 20 cached summaries, default 25 × 4. Retry from an earlier cursor if the job stopped or rows changed. Already populated values are never overwritten; rows without usable XML remain undated. Existing declaration or summary fields, storage, access and rate calculations are not rewritten.
+4. Verify a boundary-spanning synthetic or specifically authorized pilot case: chart/tiles, drawer and payments agree; one copy per MRN; missing confirmation is shown separately. Review unpopulated rows before enabling. Turn on `MRNODE_OVERVIEW_COMPLETION_DATES_ENABLED=1` only after the backfill is sufficiently complete for the intended scope. An undated cleared declaration is explicitly outside all period metrics even after activation.
+5. Switch the flag off to restore the previous Overview behavior if needed; the additive column can remain. Do not perform a DB restore without an explicit instruction.

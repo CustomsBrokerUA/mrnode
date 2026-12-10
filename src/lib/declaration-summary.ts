@@ -1,6 +1,7 @@
 'use server';
 
 import { db } from "@/lib/db";
+import { customsCompletionFromProtocol } from "@/lib/customs-completion";
 import { mapXmlToDeclaration } from "@/lib/xml-mapper";
 
 /**
@@ -141,6 +142,7 @@ export async function updateDeclarationSummary(declarationId: string, xmlData: s
                     declarationType: mapped.header.type || null,
                     contractHolder: mapped.header.contractHolder || null,
                     registeredDate: registeredDate || null,
+                    customsCompletedAt: customsCompletionFromProtocol(mapped.protocol),
                     invoiceValue: mapped.header.invoiceValue || null,
                     invoiceCurrency: mapped.header.invoiceCurrency || null,
                     invoiceValueUah: computedInvoiceValueUah > 0 ? computedInvoiceValueUah : null,
@@ -190,6 +192,7 @@ export async function updateDeclarationSummary(declarationId: string, xmlData: s
                         customsOffice: data60.ccd_07_01 || null,
                         registeredDate: data60.ccd_registered ? new Date(data60.ccd_registered.replace(/(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})/, '$1-$2-$3T$4:$5:$6')) : null,
                         transportDetails: data60.trn_all || null, // Extract trn_all from 60.1
+                        customsCompletedAt: null,
                     };
                 }
             } catch {

@@ -148,6 +148,7 @@ model DeclarationSummary {
   declarationType  String?
   contractHolder   String?
   registeredDate   DateTime?
+  customsCompletedAt DateTime? // Kyiv clock stored without timezone conversion; no registration fallback
   invoiceValue     Float?
   invoiceCurrency  String?
   invoiceValueUah  Float?
