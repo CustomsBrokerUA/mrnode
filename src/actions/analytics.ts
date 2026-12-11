@@ -1,6 +1,7 @@
 'use server';
 
 import { db } from "@/lib/db";
+import { archiveVisibleDeclaration } from "@/lib/archive-visibility";
 import type { Prisma } from "@prisma/client";
 import { readMultiCompanyDashboardRows, readMultiCompanyPeriodTotals, type MultiCompanyArchiveScope } from "@/lib/multi-company-archive";
 import { auth } from "@/auth";
@@ -35,7 +36,8 @@ export async function getDeclarationById(id: string) {
 
     const declaration = await db.declaration.findFirst({
         where: {
-            id: id,
+            id,
+            ...archiveVisibleDeclaration,
             company: {
                 userCompanies: {
                     some: {
@@ -124,6 +126,7 @@ export async function getDashboardAnalytics(params?: {
             ? targetCompanyIds[0]
             : { in: targetCompanyIds },
         ...eeExcludeClause,
+        ...archiveVisibleDeclaration,
     };
 
     const where: Prisma.DeclarationWhereInput = {
@@ -441,7 +444,8 @@ async function calculateLegacyComparison(
                 declaration: {
                     companyId: targetCompanyIds.length === 1
                         ? targetCompanyIds[0]
-                        : { in: targetCompanyIds }
+                        : { in: targetCompanyIds },
+                    ...archiveVisibleDeclaration,
                 },
                 registeredDate: {
                     gte: prevStart,

@@ -4,6 +4,7 @@ vi.mock('server-only', () => ({}));
 const m = vi.hoisted(() => ({ context: vi.fn(), row: vi.fn() }));
 vi.mock('@/lib/archive-form-pilot-access', () => ({ getArchiveFormContext: m.context }));
 vi.mock('@/lib/db', () => ({ db: { declaration: { findFirst: m.row } } }));
+import { archiveVisibleDeclaration } from '@/lib/archive-visibility';
 import { GET } from './route';
 const req = new Request('http://localhost/api/archive/form/row-id');
 const get = (id = 'row-id') => GET(req, { params: Promise.resolve({ id }) });
@@ -21,7 +22,7 @@ describe('archive form API', () => {
         m.row.mockResolvedValue(null);
         expect((await get('foreign-record')).status).toBe(404);
         expect(m.row).toHaveBeenCalledWith({
-            where: { id: 'foreign-record', companyId: 'allowed', company: { is: companyWhere } },
+            where: { id: 'foreign-record', ...archiveVisibleDeclaration, companyId: 'allowed', company: { is: companyWhere } },
             select: { xmlData: true },
         });
     });

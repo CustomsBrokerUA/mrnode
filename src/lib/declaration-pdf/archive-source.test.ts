@@ -4,12 +4,13 @@ const fakes = vi.hoisted(() => ({ auth: vi.fn(), lookup: vi.fn() }));
 vi.mock('server-only', () => ({}));
 vi.mock('@/auth', () => ({ auth: fakes.auth }));
 vi.mock('@/lib/db', () => ({ db: { declaration: { findFirst: fakes.lookup } } }));
+import { archiveVisibleDeclaration } from '../archive-visibility';
 import { canDownloadDeclarationPdf, getDeclarationPdfSource } from './archive-source';
 
 const companyCode = '0000000123';
 const email='owner@example.invalid';
 const eligible = {
-  id: 'declaration-123', status: 'CLEARED',
+  id: 'declaration-123', status: 'CLEARED', ...archiveVisibleDeclaration,
   company: {
     edrpou: companyCode, isActive: true, deletedAt: null,
     userCompanies: { some: { userId: 'owner-id', isActive: true, role: 'OWNER', user: {email} } },
@@ -79,7 +80,7 @@ describe('independent PDF rollout', () => {
     expect(await canDownloadDeclarationPdf('declaration-123')).toBe(true);
     expect(await getDeclarationPdfSource('declaration-123')).toBeNull();
     const where = {
-      id: 'declaration-123', status: 'CLEARED',
+      id: 'declaration-123', status: 'CLEARED', ...archiveVisibleDeclaration,
       company: { isActive: true, deletedAt: null,
         userCompanies: { some: { isActive: true, userId: 'reader-id', user: { email: 'reader@example.invalid' } } } },
     };

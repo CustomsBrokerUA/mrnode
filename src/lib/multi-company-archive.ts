@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { archiveVisibleSql } from './archive-visibility';
 import { db } from './db';
 import { getArchiveDayBound } from './report-periods';
 
@@ -48,6 +49,7 @@ function selection(scope: MultiCompanyArchiveScope, filters: MultiCompanyArchive
     const conditions = [
         Prisma.sql`d."companyId" = ANY(${scope.companyIds}::text[])`,
         Prisma.sql`c."deletedAt" IS NULL`,
+        archiveVisibleSql(Prisma.sql`d."mrn"`, Prisma.sql`ds."declarationType"`),
         // Recheck the membership in the same snapshot used to produce IDs and totals.
         Prisma.sql`EXISTS (
             SELECT 1 FROM "UserCompany" uc JOIN "User" u ON u."id" = uc."userId"

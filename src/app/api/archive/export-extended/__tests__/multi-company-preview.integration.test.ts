@@ -62,6 +62,8 @@ describe.runIf(enabled)('expanded Excel preview via the export route on isolated
         await seed('preview-own-copy', own, shared, 0);
         await seed('preview-client-full', client, shared, 2);
         await seed('preview-own-full', own, personal, 1, '2026-11-20T23:59:59.999Z');
+        await seed('preview-ts-own', own, '26TS999000000002X2', 1);
+        await seed('preview-ts-client', client, '26TS999000000003X3', 1);
         await seed('preview-client-pending', client, pending, 0);
         await seed('preview-foreign-full', foreign, '26UA000000000004XX', 1);
         await seed('preview-outside-day', client, '26UA000000000005XX', 1, '2026-11-21T00:00:00Z');

@@ -27,6 +27,7 @@ describe.runIf(enabled)('overview on isolated PostgreSQL',()=>{
         };
         await make('a-pilot',companyId,'CLEARED','ІМ 40 ДЕ','2026-11-05T13:00:00Z',xml);
         await make('b-pilot',companyId,'CLEARED','ЕК 10 АА','2026-11-06T14:00:00Z',null);
+        await make('ts-pilot',companyId,'CLEARED','/  / TS','2026-11-05T13:00:00Z',xml);
         await make('ee-pilot',companyId,'CLEARED','ІМ 40 ЕЕ','2026-11-07T15:00:00Z',xml);
         await make('unfiled-pilot',companyId,'DRAFT','ІМ 40 ДЕ','2026-11-08T15:00:00Z',xml);
         await make('other-hidden',other,'CLEARED','ІМ 40 ДЕ','2026-11-09T16:00:00Z',xml);

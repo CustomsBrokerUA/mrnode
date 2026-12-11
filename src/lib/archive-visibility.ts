@@ -1,0 +1,24 @@
+import { Prisma } from '@prisma/client';
+
+// TS is temporary storage, not a release declaration. Keep its stored XML
+// and sync history, but exclude it from archive and clearance reporting.
+const typeSuffixes = ['/TS', '/ TS'];
+const tsNumberStarts = Array.from({ length: 100 }, (_, year) => `${String(year).padStart(2, '0')}TS`);
+export const archiveVisibleDeclaration: Prisma.DeclarationWhereInput = {
+    AND: [
+        { OR: [{ mrn: null }, { NOT: { OR: tsNumberStarts.map(startsWith => ({ mrn: { startsWith, mode: 'insensitive' } })) } }] },
+        { NOT: { summary: { is: { OR: [
+            { declarationType: { equals: 'TS', mode: 'insensitive' } },
+            ...typeSuffixes.map(endsWith => ({ declarationType: { endsWith, mode: 'insensitive' as const } })),
+        ] } } } },
+    ],
+};
+
+// Same inputs as the typed Prisma filter; this also works with LEFT JOIN summaries.
+export function archiveVisibleSql(mrn: Prisma.Sql, declarationType: Prisma.Sql) {
+    return Prisma.sql`NOT (
+        coalesce(${mrn}, '') ~* '^[0-9]{2}TS'
+        OR upper(coalesce(${declarationType}, '')) = 'TS'
+        OR upper(coalesce(${declarationType}, '')) LIKE ANY(${typeSuffixes.map(suffix => '%' + suffix)}::text[])
+    )`;
+}

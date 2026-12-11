@@ -1,3 +1,4 @@
+import { archiveVisibleDeclaration } from "@/lib/archive-visibility";
 import type { Prisma } from "@prisma/client";
 import { multiCompanyHydrationFilter, readMultiCompanyExportIds } from "@/lib/multi-company-archive";
 import { auth } from '@/auth';
@@ -248,7 +249,7 @@ function buildWhere(params: {
     companyId: companyIds.length === 1 ? companyIds[0] : { in: companyIds },
   };
 
-  const andConditions: any[] = [];
+  const andConditions: any[] = [archiveVisibleDeclaration];
 
   if (!showEeDeclarations) {
     andConditions.push({
