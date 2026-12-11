@@ -8,6 +8,7 @@ import { findDeletedDeclaration } from '@/lib/deleted-declarations';
 import { writeSyncedDeclaration } from '@/lib/sync-declaration-guard';
 import { updateDeclarationSummary } from '@/lib/declaration-summary';
 import { mapXmlToDeclaration } from '@/lib/xml-mapper';
+import { definitelyMissingDetail, MANUAL_DETAIL_ROLES } from '@/lib/manual-background-detail';
 
 type Failure = { ok: false; failure: CustomsFailure };
 type ListResult = {
@@ -71,9 +72,10 @@ function promoteProvisionalArchiveDate(envelope: Envelope): Date | undefined {
     return registeredDate;
 }
 
-async function getService(companyId: string): Promise<{ ok: true; service: CustomsService } | Failure> {
+async function getService(companyId: string, requestedBy?: string): Promise<{ ok: true; service: CustomsService } | Failure> {
     const company = await db.company.findUnique({
-        where: { id: companyId },
+        where: { id: companyId, ...(requestedBy ? { userCompanies: { some: { userId: requestedBy,
+            isActive: true, role: { in: MANUAL_DETAIL_ROLES } } } } : {}) },
         select: { customsToken: true, edrpou: true, isActive: true, deletedAt: true },
     });
     if (!company?.isActive || company.deletedAt) return fail('ACCESS_DENIED');
@@ -224,7 +226,7 @@ async function projectStoredDetail(
     return true;
 }
 
-export async function loadBackgroundSyncDetail(companyId: string, guid: string): Promise<DetailResult> {
+export async function loadBackgroundSyncDetail(companyId: string, guid: string, requestedBy?: string): Promise<DetailResult> {
     if (!/^[\w.:/\-]{1,128}$/.test(guid)) return fail('INVALID_REQUEST');
     try {
         const declaration = await db.declaration.findFirst({
@@ -233,6 +235,7 @@ export async function loadBackgroundSyncDetail(companyId: string, guid: string):
         });
         const ids = { customsId: guid, mrn: declaration?.mrn };
         if (!declaration || await findDeletedDeclaration(db, companyId, ids)) return { ok: true, outcome: 'not-found' };
+        if (requestedBy && !definitelyMissingDetail(declaration.xmlData)) return { ok: true, outcome: 'already-present' };
         const envelope = parseEnvelope(declaration.xmlData);
         if (typeof envelope.data61_1 === 'string' && envelope.data61_1.trim()) {
             const registeredDate = promoteProvisionalArchiveDate(envelope);
@@ -253,7 +256,9 @@ export async function loadBackgroundSyncDetail(companyId: string, guid: string):
             return { ok: true, outcome: 'already-present' };
         }
 
-        const credentials = await getService(companyId);
+        const credentials = await getService(companyId, requestedBy);
+        // A revoked manual request may not block the whole company's scheduler.
+        if (!credentials.ok && requestedBy && credentials.failure.code === 'ACCESS_DENIED') return { ok:true, outcome:'not-found' };
         if (!credentials.ok) return credentials;
         const response = await credentials.service.getDeclarationDetails(guid);
         if (!response.success) return { ok: false, failure: response.failure ?? { code: 'INVALID_RESPONSE' } };
@@ -261,6 +266,13 @@ export async function loadBackgroundSyncDetail(companyId: string, guid: string):
         if (typeof xml !== 'string' || XMLValidator.validate(xml) !== true || !/<(?:[\w.-]+:)?ccd(?:\s|>)/i.test(xml) ||
             !mapXmlToDeclaration(xml)) {
             return fail('INVALID_RESPONSE');
+        }
+        if (requestedBy) {
+            const ccd = registrationParser.parse(xml)?.ccd;
+            const observedMrn = text(ccd?.MRN ?? ccd?.mrn)?.toUpperCase();
+            const observedGuid = text(ccd?.guid ?? ccd?.GUID)?.toLowerCase();
+            if (!observedMrn || observedMrn !== declaration.mrn?.trim().toUpperCase() ||
+                (observedGuid && observedGuid !== guid.trim().toLowerCase())) return fail('INVALID_RESPONSE');
         }
         const savedEnvelope: Envelope = { ...envelope, data61_1: xml, backgroundSummaryPending: true };
         const registeredDate = promoteProvisionalArchiveDate(savedEnvelope);

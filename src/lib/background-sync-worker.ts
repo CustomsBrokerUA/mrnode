@@ -4,6 +4,7 @@ import type { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import { lockDeclarationChanges, normalizeCustomsRefs } from '@/lib/deleted-declarations';
 import { getBackgroundSyncCompanyWhere } from './background-sync-config';
+import { manualDetailStillPermitted } from './manual-background-detail';
 import { countUnverifiedDays, getBackgroundSyncRecheckState, rememberBackgroundSyncListKind, selectBackgroundSyncList } from './background-sync-planner';
 import {
     BACKGROUND_SYNC_POLL_INTERVAL_MS, getBackgroundSyncHistoryFloor, getBackgroundSyncRetryDecision,
@@ -154,6 +155,10 @@ async function enqueueListDetails(
             originalGuid && customsId && !deletedGuids.has(customsId) && (!mrn || !deletedMrns.has(mrn)) ? [originalGuid] : [],
         );
         if (eligible.length) {
+            // Customs list is independent provenance. Preserve existing attempt/Retry-After
+            // while allowing automatic work even if the original requester loses access.
+            await tx.backgroundSyncDetail.updateMany({ where: { companyId, guid: { in: eligible }, requestedBy: { not: null } },
+                data: { requestedBy: null, requestedAt: null } });
             await tx.backgroundSyncDetail.createMany({
                 data: [...new Set(eligible)].map((guid) => ({ companyId, guid, priorityDay, retryAt })),
                 skipDuplicates: true,
@@ -270,7 +275,7 @@ export async function runBackgroundSyncTick() {
             db.backgroundSyncDay.findMany({ where: { companyId, day: { gte: floor, lte: today } } }),
             db.backgroundSyncDetail.findFirst({
                 where: { companyId, retryAt: { lte: started }, priorityDay: { gte: floor } },
-                orderBy: [{ priorityDay: 'desc' }, { retryAt: 'asc' }],
+                orderBy: [{ requestedAt: { sort: 'desc', nulls: 'last' } }, { priorityDay: 'desc' }, { retryAt: 'asc' }],
             }),
         ]);
         const list = selectBackgroundSyncList({ now: started, lastSeenAt: run.lastSeenAt, lastRecentAt: run.lastRecentAt,
@@ -326,7 +331,14 @@ export async function runBackgroundSyncTick() {
         if (nextDetail) {
             const { loadBackgroundSyncDetail } = await import('./background-sync-customs');
             if (!await isBackgroundSyncCompanyEnabled(companyId)) return;
-            const result = await loadBackgroundSyncDetail(companyId, nextDetail.guid);
+            const requestedBy = nextDetail.requestedBy;
+            if (requestedBy && !await manualDetailStillPermitted(companyId, requestedBy, nextDetail.requestedAt, new Date())) {
+                await checkpoint(tx => tx.backgroundSyncDetail.deleteMany({where:{companyId,guid:nextDetail.guid,requestedBy}}));
+                return;
+            }
+            const result = requestedBy
+                ? await loadBackgroundSyncDetail(companyId, nextDetail.guid, requestedBy)
+                : await loadBackgroundSyncDetail(companyId, nextDetail.guid);
             const finished = new Date();
             if (result.ok) {
                 await checkpoint(async (tx) => {

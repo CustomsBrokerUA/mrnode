@@ -422,6 +422,7 @@ model BackgroundSyncState {
   lastRecentAt      DateTime?
   lastListKind      String?
   lastCompletedAt   DateTime?
+  lastManualDetailRequestAt DateTime?
   blockedReason     String?
   days              BackgroundSyncDay[]
   details           BackgroundSyncDetail[]
@@ -448,6 +449,8 @@ model BackgroundSyncDetail {
   priorityDay String
   retryAt     DateTime
   attempts    Int      @default(0)
+  requestedBy String?
+  requestedAt DateTime?
 
   @@id([companyId, guid])
   @@index([companyId, retryAt, priorityDay])

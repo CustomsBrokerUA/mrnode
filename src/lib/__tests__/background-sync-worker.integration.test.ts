@@ -5,7 +5,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 let db: typeof import('../db').db;
 let worker: typeof import('../background-sync-worker');
 
-const gateway = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn() }));
+const gateway = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn(), auth: vi.fn() }));
+vi.mock('@/auth', () => ({auth:gateway.auth}));
 vi.mock('server-only', () => ({}));
 vi.mock('../background-sync-customs', () => ({
     loadBackgroundSyncList: gateway.list,
@@ -56,6 +57,56 @@ describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
     afterAll(async () => {
         vi.useRealTimers();
         await db.$disconnect();
+    });
+
+    it('lets a MEMBER request one missing entry, preserves automatic provenance, and safely handles revocation and provider wait', async () => {
+        vi.stubEnv('MRNODE_MANUAL_DETAIL_REQUEST_ENABLED','1');
+        const userId = 'fixture-manual-member';
+        const now = new Date();
+        await db.company.update({where:{id:companyId},data:{updatedAt:new Date(now.getTime()-300_000)}});
+        await db.user.create({data:{id:userId,email:'synthetic@invalid.example',passwordHash:'fixture',activeCompanyId:companyId,
+            companies:{create:{companyId,role:'MEMBER'}}}});
+        gateway.auth.mockResolvedValue({user:{id:userId,email:'synthetic@invalid.example'}});
+        await db.backgroundSyncActivity.create({data:{companyId,fromDay:'2026-12-06',toDay:'2026-12-06',
+            checkedAt:now,received:0,added:0,updated:0,skippedDeleted:0}});
+        await worker.recordBackgroundSyncPresence(companyId,fakeToken);
+        await db.backgroundSyncState.update({where:{companyId},data:{nextListAt:new Date(now.getTime()+7_200_000)}});
+        const {listMissingAutomaticDetails,queueSingleAutomaticDetail}=await import('@/actions/manual-background-detail');
+        const [a,b,c]=['first','second','stored'].map(key=>'fixture-manual-'+key);
+        try {
+            for (const id of [a,b,c]) await db.declaration.create({data:{id,companyId,customsId:id,mrn:id,
+                status:'CLEARED',date:now,xmlData:id===c?'<ccd><ccd_status>R</ccd_status></ccd>':'{"data60_1":{}}'}});
+            expect(await listMissingAutomaticDetails()).toMatchObject({companyId,items:[{id:a},{id:b}],needsToken:false});
+            expect(await listMissingAutomaticDetails(b.toUpperCase())).toMatchObject({items:[{id:b}]});
+            expect(await queueSingleAutomaticDetail(otherCompanyId,a)).toMatchObject({ok:false});
+            expect(await queueSingleAutomaticDetail(companyId,c)).toMatchObject({ok:false});
+            await db.backgroundSyncDetail.create({data:{companyId,guid:b,priorityDay:'2026-12-06',retryAt:now}});
+            expect(await queueSingleAutomaticDetail(companyId,b)).toEqual({ok:true,status:'already-queued'});
+            expect((await db.backgroundSyncDetail.findUnique({where:{companyId_guid:{companyId,guid:b}}}))?.requestedBy).toBeNull();
+            await db.backgroundSyncDetail.delete({where:{companyId_guid:{companyId,guid:b}}});
+            expect(await queueSingleAutomaticDetail(companyId,a)).toEqual({ok:true,status:'queued'});
+            expect(await queueSingleAutomaticDetail(companyId,a)).toEqual({ok:true,status:'already-queued'});
+            expect(await queueSingleAutomaticDetail(companyId,b)).toMatchObject({ok:false});
+            await db.userCompany.update({where:{userId_companyId:{userId,companyId}},data:{role:'VIEWER'}});
+            expect(await listMissingAutomaticDetails()).toBeNull();
+            expect(await queueSingleAutomaticDetail(companyId,b)).toMatchObject({ok:false});
+            await worker.runBackgroundSyncTick();
+            expect(gateway.detail).not.toHaveBeenCalled();
+            expect(await db.backgroundSyncDetail.count()).toBe(0);
+            await db.userCompany.update({where:{userId_companyId:{userId,companyId}},data:{role:'MEMBER'}});
+            vi.setSystemTime(new Date(now.getTime()+16*60_000));
+            expect(await queueSingleAutomaticDetail(companyId,b)).toEqual({ok:true,status:'queued'});
+            gateway.detail.mockResolvedValue({ok:false,failure:{code:'RATE_LIMIT',status:429,retryAfter:120}});
+            await worker.runBackgroundSyncTick();
+            expect(gateway.detail).toHaveBeenCalledExactlyOnceWith(companyId,b,userId);
+            expect((await db.backgroundSyncGate.findUnique({where:{id:'customs'}}))?.nextRequestAt?.getTime())
+                .toBeGreaterThanOrEqual(Date.now()+120_000);
+            await worker.runBackgroundSyncTick();
+            expect(gateway.detail).toHaveBeenCalledTimes(1);
+        } finally {
+            await db.userCompany.deleteMany({where:{userId}});
+            await db.user.delete({where:{id:userId}});
+        }
     });
 
     it('does not create state or select durable jobs when the allowlist is absent or empty', async () => {

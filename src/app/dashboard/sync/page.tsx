@@ -6,6 +6,7 @@ import { Button, Input, Card, CardContent, CardHeader, CardTitle, Label } from "
 import { RefreshCw, DownloadCloud, Clock, CheckCircle2, AlertCircle, Play, CheckSquare, Square, ChevronDown, Calendar } from "lucide-react";
 import { syncDeclarations, getDeclarationsWithoutDetails, fetchDeclarationDetail, getSyncHistory, syncAllPeriod, syncAllPeriodStaged, getSyncJobStatus, cancelSyncJob } from "@/actions/sync";
 import SyncPeriodsStatusBar from "@/components/sync-periods-status-bar";
+import { ManualAutomaticDetail } from "./manual-automatic-detail";
 import { AutomaticSyncDashboard, SyncUnavailable, useSyncSummary } from "./automatic-sync";
 import DeletedDeclarations from "./deleted-declarations";
 
@@ -37,6 +38,7 @@ export default function SyncPage() {
     return (
         <div className="max-w-5xl mx-auto space-y-8">
             {main}
+            {gate.mode === "automatic" && !gate.stale && <ManualAutomaticDetail />}
             {(gate.mode === "automatic" || gate.mode === "manual") && <DeletedDeclarations />}
         </div>
     );

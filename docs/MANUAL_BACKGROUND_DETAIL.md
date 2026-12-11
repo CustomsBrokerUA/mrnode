@@ -1,0 +1,7 @@
+# Queue one missing detailed declaration
+
+An active company OWNER or MEMBER may select a genuinely missing detail in the existing automatic «Стан синхронізації» page. If needed, find it by exact number. The dashboard does not fetch Customs directly and reports queueing, not delivery. VIEWER, demo, cross-company, expired or revoked membership, hidden EE where applicable, out-of-policy dates, ambiguous GUID, and any already stored/uncertain details do not admit new work. Existing automatically queued records preserve their origin and attempt schedule.
+
+The action is deliberately narrow: one pending manual item per company, at most one new admission per 15 minutes, same global Customs worker/gate/Retry-After. A proven credential requires a matching current token hash and a sufficiently recent successful list check after the last company update. Manually requested items are rechecked for membership and credential evidence at processing; if revoked they are removed without a request. A later independently scheduled list can adopt the item as ordinary automatic work without resetting attempts. A returned detail for a manual item must match the stored declaration's actual MRN and, if supplied, GUID.
+
+The separate feature flag `MRNODE_MANUAL_DETAIL_REQUEST_ENABLED=1` is off by default. Apply additive migration `20261211103000_manual_detail_requests` before application deployment. The flag neither enables background sync for other companies nor changes the Overview date flag. It does not refresh already stored declarations to recover missing completion dates.
