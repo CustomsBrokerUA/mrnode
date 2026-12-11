@@ -2,6 +2,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import AdmZip from 'adm-zip';
+import { createHash } from 'node:crypto';
 import axios from 'axios';
 
 const mocks = vi.hoisted(() => ({
@@ -82,6 +83,39 @@ describe('Customs adapter (fake gateway and database)', () => {
         const updated = mocks.update.mock.calls[0][0].data;
         expect(updated).toMatchObject({ customsId: 'synthetic-guid', mrn: 'SYNTH-1', status: 'CLEARED', date: new Date('2026-01-02') });
         expect(JSON.parse(updated.xmlData)).toMatchObject({ data61_1: xml61, data60_1: { guid: 'synthetic-guid' } });
+    });
+
+    it('rechecks the manual requester and rejects changed status or mismatched XML without updating the archive', async () => {
+        const missing={id:'row-1',mrn:'SYNTH-1',xmlData:'{"data60_1":{}}'};
+        mocks.findDeclaration.mockResolvedValue(missing);
+        const recent={customsToken:'encrypted-synthetic',edrpou:'12345678',isActive:true,deletedAt:null,updatedAt:new Date('2026-01-01Z')};
+        const proof={requestedBy:'manual-member',credentialVersion:createHash('sha256').update(recent.customsToken).digest('hex'),
+            companyUpdatedAt:recent.updatedAt};
+        mocks.findCompany.mockResolvedValue(recent);
+        mocks.findCompany.mockResolvedValueOnce(null);
+        expect(await loadBackgroundSyncDetail(companyId,'synthetic-guid',proof)).toEqual({ok:true,outcome:'not-found'});
+        expect(mocks.findCompany.mock.calls[0][0]).toMatchObject({where:{userCompanies:{some:{
+            userId:'manual-member',isActive:true,role:{in:['OWNER','MEMBER']},
+        }}}});
+        mocks.findCompany.mockResolvedValueOnce({...recent,customsToken:'rotated-ciphertext'});
+        expect(await loadBackgroundSyncDetail(companyId,'synthetic-guid',proof)).toEqual({ok:true,outcome:'not-found'});
+        mocks.findCompany.mockResolvedValueOnce({...recent,updatedAt:new Date('2026-01-02Z')});
+        expect(await loadBackgroundSyncDetail(companyId,'synthetic-guid',proof)).toEqual({ok:true,outcome:'not-found'});
+        expect(post).not.toHaveBeenCalled();
+        for(const xml of [
+            '<ccd><MRN>SYNTH-1</MRN><ccd_status>N</ccd_status></ccd>',
+            '<ccd><MRN>SYNTH-1</MRN><ccd_status>r</ccd_status></ccd>',
+            '<ccd><MRN>SOMEONE-ELSE</MRN><ccd_status>R</ccd_status></ccd>',
+            '<ccd><MRN>SYNTH-1</MRN><guid>another-guid</guid><ccd_status>R</ccd_status></ccd>',
+        ]) {
+            post.mockResolvedValueOnce(gatewayXml(xml));
+            expect(await loadBackgroundSyncDetail(companyId,'synthetic-guid',proof)).toEqual({ok:false,failure:{code:'INVALID_RESPONSE'}});
+        }
+        expect(mocks.updateMany).not.toHaveBeenCalled();
+        mocks.findDeclaration.mockResolvedValueOnce({...missing,xmlData:'<ccd><MRN>SYNTH-1</MRN></ccd>'});
+        expect(await loadBackgroundSyncDetail(companyId,'synthetic-guid',proof)).toEqual({ok:true,outcome:'already-present'});
+        expect(mocks.updateSummary).not.toHaveBeenCalled();
+        expect(post).toHaveBeenCalledTimes(4);
     });
 
     it('does not call customs for an already stored detail', async () => {

@@ -8,6 +8,7 @@ import { findDeletedDeclaration } from '@/lib/deleted-declarations';
 import { writeSyncedDeclaration } from '@/lib/sync-declaration-guard';
 import { updateDeclarationSummary } from '@/lib/declaration-summary';
 import { mapXmlToDeclaration } from '@/lib/xml-mapper';
+import { definitelyMissingDetail, MANUAL_DETAIL_ROLES, matchesManualDetailProof, type ManualDetailProof } from '@/lib/manual-background-detail';
 
 type Failure = { ok: false; failure: CustomsFailure };
 type ListResult = {
@@ -71,12 +72,14 @@ function promoteProvisionalArchiveDate(envelope: Envelope): Date | undefined {
     return registeredDate;
 }
 
-async function getService(companyId: string): Promise<{ ok: true; service: CustomsService } | Failure> {
+async function getService(companyId: string, manual?: ManualDetailProof): Promise<{ ok: true; service: CustomsService } | Failure> {
     const company = await db.company.findUnique({
-        where: { id: companyId },
-        select: { customsToken: true, edrpou: true, isActive: true, deletedAt: true },
+        where: { id: companyId, ...(manual ? { userCompanies: { some: { userId: manual.requestedBy,
+            isActive: true, role: { in: MANUAL_DETAIL_ROLES } } } } : {}) },
+        select: { customsToken: true, edrpou: true, isActive: true, deletedAt: true, updatedAt: !!manual },
     });
-    if (!company?.isActive || company.deletedAt) return fail('ACCESS_DENIED');
+    if (!company?.isActive || company.deletedAt ||
+        (manual && !matchesManualDetailProof(company.customsToken, company.updatedAt, manual))) return fail('ACCESS_DENIED');
     if (!company.customsToken || !/^\d{1,12}$/.test(company.edrpou)) return fail('TOKEN_MISSING');
     try {
         const token = await decrypt(company.customsToken);
@@ -224,7 +227,7 @@ async function projectStoredDetail(
     return true;
 }
 
-export async function loadBackgroundSyncDetail(companyId: string, guid: string): Promise<DetailResult> {
+export async function loadBackgroundSyncDetail(companyId: string, guid: string, manual?: ManualDetailProof): Promise<DetailResult> {
     if (!/^[\w.:/\-]{1,128}$/.test(guid)) return fail('INVALID_REQUEST');
     try {
         const declaration = await db.declaration.findFirst({
@@ -233,6 +236,7 @@ export async function loadBackgroundSyncDetail(companyId: string, guid: string):
         });
         const ids = { customsId: guid, mrn: declaration?.mrn };
         if (!declaration || await findDeletedDeclaration(db, companyId, ids)) return { ok: true, outcome: 'not-found' };
+        if (manual && !definitelyMissingDetail(declaration.xmlData)) return { ok: true, outcome: 'already-present' };
         const envelope = parseEnvelope(declaration.xmlData);
         if (typeof envelope.data61_1 === 'string' && envelope.data61_1.trim()) {
             const registeredDate = promoteProvisionalArchiveDate(envelope);
@@ -253,7 +257,9 @@ export async function loadBackgroundSyncDetail(companyId: string, guid: string):
             return { ok: true, outcome: 'already-present' };
         }
 
-        const credentials = await getService(companyId);
+        const credentials = await getService(companyId, manual);
+        // A revoked manual request may not block the whole company's scheduler.
+        if (!credentials.ok && manual && credentials.failure.code === 'ACCESS_DENIED') return { ok:true, outcome:'not-found' };
         if (!credentials.ok) return credentials;
         const response = await credentials.service.getDeclarationDetails(guid);
         if (!response.success) return { ok: false, failure: response.failure ?? { code: 'INVALID_RESPONSE' } };
@@ -261,6 +267,13 @@ export async function loadBackgroundSyncDetail(companyId: string, guid: string):
         if (typeof xml !== 'string' || XMLValidator.validate(xml) !== true || !/<(?:[\w.-]+:)?ccd(?:\s|>)/i.test(xml) ||
             !mapXmlToDeclaration(xml)) {
             return fail('INVALID_RESPONSE');
+        }
+        if (manual) {
+            const ccd = registrationParser.parse(xml)?.ccd;
+            const observedMrn = text(ccd?.MRN ?? ccd?.mrn)?.toUpperCase();
+            const observedGuid = text(ccd?.guid ?? ccd?.GUID)?.toLowerCase();
+            if (text(ccd?.ccd_status) !== 'R' || !observedMrn || observedMrn !== declaration.mrn?.trim().toUpperCase() ||
+                (observedGuid && observedGuid !== guid.trim().toLowerCase())) return fail('INVALID_RESPONSE');
         }
         const savedEnvelope: Envelope = { ...envelope, data61_1: xml, backgroundSummaryPending: true };
         const registeredDate = promoteProvisionalArchiveDate(savedEnvelope);

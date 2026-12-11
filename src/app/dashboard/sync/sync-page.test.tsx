@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SyncPage from './page';
 import { BACKGROUND_SYNC_UPDATED_EVENT } from '@/components/background-sync-indicator';
 
-const { list, restore } = vi.hoisted(() => ({ list: vi.fn(), restore: vi.fn() }));
+const { list, restore, missingDetails, queueDetail } = vi.hoisted(() => ({ list: vi.fn(), restore: vi.fn(), missingDetails: vi.fn(), queueDetail:vi.fn() }));
+vi.mock('@/actions/manual-background-detail',()=>({listMissingAutomaticDetails:missingDetails,queueSingleAutomaticDetail:queueDetail}));
 vi.mock('@/actions/deleted-declarations', () => ({
     listDeletedDeclarations: list,
     queueDeletedDeclarationRestores: restore,
@@ -28,6 +29,7 @@ beforeEach(() => {
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
     list.mockResolvedValue({ success: true, items: [], canRestore: true });
+    missingDetails.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -48,6 +50,18 @@ describe('Sync page', () => {
         expect(await screen.findByText('Стан синхронізації')).toBeInTheDocument();
         expect(screen.getByText('Отримано: 9 · Додано: 0 · Оновлено: 4 · Пропущено видалені: 2')).toBeInTheDocument();
         expect(screen.getByRole('link', { name: 'Відкрити архів декларацій' })).toHaveAttribute('href', '/dashboard/archive');
+        expect(screen.queryByText(manualTitle)).not.toBeInTheDocument();
+    });
+
+    it('opens the one-item queue in automatic status when the server returns member access', async () => {
+        fetchStatus.mockResolvedValue(Response.json(active));
+        missingDetails.mockResolvedValue({companyId:'synthetic-selected-company',items:[{id:'synthetic-md',mrn:'SYNTHETIC-MD'}],needsToken:false});
+        queueDetail.mockResolvedValue({ok:true,status:'queued'});
+        render(<SyncPage />);
+        fireEvent.change(await screen.findByRole('combobox',{name:'Митна декларація'}),{target:{value:'synthetic-md'}});
+        fireEvent.click(screen.getByRole('button',{name:'Додати одну МД до черги'}));
+        expect(await screen.findByText(/Додано до фонової черги. Дані ще не отримано/)).toBeVisible();
+        expect(queueDetail).toHaveBeenCalledExactlyOnceWith('synthetic-selected-company','synthetic-md');
         expect(screen.queryByText(manualTitle)).not.toBeInTheDocument();
     });
 
