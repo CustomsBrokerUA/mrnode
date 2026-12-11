@@ -106,6 +106,7 @@ jobs:
             tests_passed=$((tests_passed + count))
           }
 
+          run_suite audit mrnode_duplicate_dry_run MRNODE_DUPLICATE_DRY_RUN_TEST_DB src/lib/__tests__/declaration-alias-dry-run.integration.test.ts
           run_suite audit mrnode_overview_test MRNODE_OVERVIEW_TEST_DB src/actions/__tests__/pilot-overview.integration.test.ts
           run_suite audit mrnode_archive_test MRNODE_ARCHIVE_PILOT_TEST_DB src/lib/__tests__/archive-form-pilot.integration.test.ts
           run_suite audit mrnode_bg_test MRNODE_BACKGROUND_SYNC_TEST_DB src/lib/__tests__/background-sync-worker.integration.test.ts src/lib/__tests__/deleted-declarations.integration.test.ts
