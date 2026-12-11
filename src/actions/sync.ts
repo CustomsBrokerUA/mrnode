@@ -3,12 +3,23 @@
 import { AUTOMATIC_SYNC_ONLY_ERROR, isTokenBasedBackgroundSync } from "@/lib/background-sync-mode";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
+import { isUnambiguousIdentityBatch, resolveDeclarationIdentity } from "@/lib/declaration-identity";
+import { definitelyMissingDetail } from "@/lib/manual-background-detail";
 import { findDeletedDeclaration } from "@/lib/deleted-declarations";
 import { syncedDeclarationIdentity, writeSyncedDeclaration } from "@/lib/sync-declaration-guard";
 import { CustomsService } from "@/lib/customs-api";
 import { revalidatePath } from "next/cache";
 import { updateDeclarationSummary } from "@/lib/declaration-summary";
 import { splitPeriodIntoChunks } from "@/app/dashboard/sync/utils/period-splitter";
+
+async function legacyListPayloadCanBeReplaced(tx: Pick<typeof db,'$queryRaw'>, id: string) {
+    const [row] = await tx.$queryRaw<Array<{raw:string|null; small:boolean}>>`
+        SELECT "xmlData" IS NULL OR octet_length("xmlData") <= 65536 AS small,
+            CASE WHEN octet_length("xmlData") <= 65536 THEN "xmlData" END AS raw
+        FROM "Declaration" WHERE id=${id}
+    `;
+    return !!row?.small && definitelyMissingDetail(row.raw);
+}
 
 function getFullPeriodRange(nowInput?: Date): { dateFrom: Date; dateTo: Date } {
     const now = nowInput ? new Date(nowInput) : new Date();
@@ -570,7 +581,7 @@ export async function syncDeclarations(type: "60.1", dateFrom: Date, dateTo: Dat
         let newCount = 0; // Only new declarations (not in DB yet)
         let newGuidsList: string[] = []; // List of new GUIDs for details fetching
 
-        for (const item of declarations) {
+        for (const item of declarations.filter(isUnambiguousIdentityBatch(declarations, row => syncedDeclarationIdentity(row.guid, row.MRN)))) {
             // Status mapping: R = Оформлена, N = Анульована, F = Відкликана/Відмовлена
             // Also check numeric status codes
             let status = "PROCESSING";
@@ -602,36 +613,26 @@ export async function syncDeclarations(type: "60.1", dateFrom: Date, dateTo: Dat
             const ids = syncedDeclarationIdentity(item.guid, item.MRN);
             if (!ids.customsId && !ids.mrn) continue;
             const saved = await writeSyncedDeclaration(access.companyId, ids, async tx => {
-                // Manual upsert logic
-                // IMPORTANT: avoid selecting xmlData here (it can be huge on large companies)
-                const existing = await tx.declaration.findFirst({
-                    where: {
-                        companyId: access.companyId,
-                        OR: [
-                            ...(ids.customsId ? [{ customsId: ids.customsId }] : []),
-                            ...(ids.mrn ? [{ mrn: ids.mrn }] : []),
-                        ]
-                    },
-                    select: {
-                        id: true,
-                        date: true,
-                        declarantName: true,
-                        senderName: true,
-                        recipientName: true,
-                        summary: { select: { id: true } }
-                    }
+                const identity = await resolveDeclarationIdentity(tx, access.companyId, ids);
+                if (identity.kind === 'conflict') return null;
+                const existing = identity.kind === 'existing' && await tx.declaration.findFirst({
+                    where: { companyId: access.companyId, id: identity.match.id },
+                    select: { id: true, date: true, declarantName: true, senderName: true, recipientName: true,
+                        summary: { select: { id: true } } },
                 });
+                if (identity.kind === 'existing' && !existing) return null;
 
                 const isNew = !existing;
 
                 if (existing) {
-                    const has61_1Data = Boolean((existing as any).summary?.id);
+                    const has61_1Data = !!existing.summary || !await legacyListPayloadCanBeReplaced(tx, existing.id);
 
                     // If details were already processed (summary exists), do not touch xmlData.
                     if (has61_1Data) {
                         await tx.declaration.update({
                             where: { id: existing.id },
                             data: {
+                                customsId: identity.customsId, mrn: identity.mrn,
                                 status: status,
                                 date: registeredAt || existing.date,
                                 declarantName: item.ccd_decl_name || existing.declarantName,
@@ -645,6 +646,7 @@ export async function syncDeclarations(type: "60.1", dateFrom: Date, dateTo: Dat
                         const updated = await tx.declaration.update({
                             where: { id: existing.id },
                             data: {
+                                customsId: identity.customsId, mrn: identity.mrn,
                                 status: status,
                                 xmlData: JSON.stringify({ data60_1: data60_1 }),
                                 date: registeredAt || existing.date,
@@ -665,8 +667,8 @@ export async function syncDeclarations(type: "60.1", dateFrom: Date, dateTo: Dat
                     const created = await tx.declaration.create({
                         data: {
                             companyId: access.companyId,
-                            customsId: ids.customsId,
-                            mrn: ids.mrn,
+                            customsId: identity.customsId,
+                            mrn: identity.mrn,
                             xmlData: JSON.stringify(dataToStore),
                             status: status,
                             date: registeredAt || new Date(),
@@ -677,7 +679,7 @@ export async function syncDeclarations(type: "60.1", dateFrom: Date, dateTo: Dat
                 }
                 return { isNew, projection: null };
             });
-            if (!saved.applied) continue;
+            if (!saved.applied || !saved.value) continue;
             if (saved.value.isNew) {
                 newCount++;
                 if (ids.customsId) newGuidsList.push(ids.customsId);
@@ -1636,7 +1638,7 @@ async function syncDeclarationsForChunk(
 
     logMemory(`60.1 items=${Array.isArray(declarations) ? declarations.length : -1}`);
 
-    for (const item of declarations) {
+    for (const item of declarations.filter(isUnambiguousIdentityBatch(declarations, row => syncedDeclarationIdentity(row.guid, row.MRN)))) {
         let status = "PROCESSING";
         const ccdStatus = String(item.ccd_status || '').trim();
         if (ccdStatus === "R" || ccdStatus === "10" || ccdStatus === "11") {
@@ -1650,36 +1652,19 @@ async function syncDeclarationsForChunk(
         const ids = syncedDeclarationIdentity(item.guid, item.MRN);
         if (!ids.customsId && !ids.mrn) continue;
         const saved = await writeSyncedDeclaration(companyId, ids, async tx => {
-            const existing = await tx.declaration.findFirst({
-                where: {
-                    companyId: companyId,
-                    OR: [
-                        ...(ids.customsId ? [{ customsId: ids.customsId }] : []),
-                        ...(ids.mrn ? [{ mrn: ids.mrn }] : []),
-                    ]
-                },
-                select: {
-                    id: true,
-                    date: true,
-                    declarantName: true,
-                    senderName: true,
-                    recipientName: true,
-                    summary: {
-                        select: { id: true }
-                    }
-                }
+            const identity = await resolveDeclarationIdentity(tx, companyId, ids);
+            if (identity.kind === 'conflict') return null;
+            const existing = identity.kind === 'existing' && await tx.declaration.findFirst({
+                where: { companyId: companyId, id: identity.match.id },
+                select: { id: true, date: true, declarantName: true, senderName: true, recipientName: true,
+                    summary: { select: { id: true } } },
             });
+            if (identity.kind === 'existing' && !existing) return null;
 
             logMemory('60.1 after findFirst');
 
             if (existing) {
-                let has61_1Data = false;
-
-                // IMPORTANT: do not fetch/inspect xmlData here (it can be huge).
-                // If summary exists, it means 61.1 was already processed for this declaration.
-                if ((existing as any).summary?.id) {
-                    has61_1Data = true;
-                }
+                const has61_1Data = !!existing.summary || !await legacyListPayloadCanBeReplaced(tx, existing.id);
 
                 // Parse and validate date for update
                 let declarationDate = existing.date;
@@ -1708,6 +1693,7 @@ async function syncDeclarationsForChunk(
                     await tx.declaration.update({
                         where: { id: existing.id },
                         data: {
+                            customsId: identity.customsId, mrn: identity.mrn,
                             status: status,
                             date: declarationDate,
                             declarantName: item.ccd_decl_name || existing.declarantName,
@@ -1720,6 +1706,7 @@ async function syncDeclarationsForChunk(
                     await tx.declaration.update({
                         where: { id: existing.id },
                         data: {
+                            customsId: identity.customsId, mrn: identity.mrn,
                             xmlData: JSON.stringify({ data60_1: data60_1 }),
                             status: status,
                             date: declarationDate,
@@ -1757,8 +1744,8 @@ async function syncDeclarationsForChunk(
                 await tx.declaration.create({
                     data: {
                         companyId: companyId,
-                        customsId: ids.customsId,
-                        mrn: ids.mrn,
+                        customsId: identity.customsId,
+                        mrn: identity.mrn,
                         xmlData: JSON.stringify({ data60_1: data60_1 }),
                         status: status,
                         date: declarationDate,

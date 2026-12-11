@@ -1,4 +1,3 @@
-import { Prisma } from '@prisma/client';
 import 'server-only';
 
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
@@ -6,6 +5,7 @@ import { CustomsService, type CustomsFailure } from '@/lib/customs-api';
 import { decrypt } from '@/lib/crypto';
 import { db } from '@/lib/db';
 import { findDeletedDeclaration } from '@/lib/deleted-declarations';
+import { resolveDeclarationIdentity } from '@/lib/declaration-identity';
 import { writeSyncedDeclaration } from '@/lib/sync-declaration-guard';
 import { updateDeclarationSummary } from '@/lib/declaration-summary';
 import { mapXmlToDeclaration } from '@/lib/xml-mapper';
@@ -154,21 +154,9 @@ export async function loadBackgroundSyncList(companyId: string, fromDay: string,
                 continue;
             }
             const saved = await writeSyncedDeclaration(companyId, { customsId: guid, mrn }, async tx => {
-                const normalizedGuid = guid.toLowerCase();
-                const normalizedMrn = mrn?.toUpperCase();
-                // Match partial identities only under the same company write lock, without
-                // LIKE wildcards or flattening two distinct identities into one row.
-                const matches = await tx.$queryRaw<Array<{id:string;customsId:string|null;mrn:string|null}>>(Prisma.sql`
-                    SELECT id, "customsId", mrn FROM "Declaration"
-                    WHERE "companyId"=${companyId} AND (
-                        lower(regexp_replace("customsId",'^[[:space:]]+|[[:space:]]+$','','g') COLLATE "C")=${normalizedGuid}
-                        ${normalizedMrn ? Prisma.sql`OR upper(regexp_replace(mrn,'^[[:space:]]+|[[:space:]]+$','','g') COLLATE "C")=${normalizedMrn}` : Prisma.empty}
-                    ) LIMIT 2
-                `);
-                const match = matches[0];
-                if (matches.length > 1 ||
-                    (match?.customsId?.trim() && match.customsId.trim().toLowerCase() !== normalizedGuid) ||
-                    (normalizedMrn && match?.mrn?.trim() && match.mrn.trim().toUpperCase() !== normalizedMrn)) return null;
+                const resolution = await resolveDeclarationIdentity(tx, companyId, { customsId: guid, mrn });
+                if (resolution.kind === 'conflict') return null;
+                const match = resolution.kind === 'existing' ? resolution.match : null;
                 const existing = match && await tx.declaration.findFirst({
                     where: { companyId, id: match.id },
                     select: { id: true, xmlData: true, summary: { select: { id: true } } },
@@ -176,7 +164,7 @@ export async function loadBackgroundSyncList(companyId: string, fromDay: string,
                 if (match && !existing) return null;
                 // Keep a persisted, same-identity GUID spelling when possible; exact queue
                 // keys and old links may still refer to it. A padded legacy value is trimmed.
-                const queueGuid = match?.customsId?.trim() || guid;
+                const queueGuid = resolution.customsId ?? guid;
                 const ccdStatus = text(source.ccd_status);
                 const status = !ccdStatus ? undefined : ['R', '10', '11'].includes(ccdStatus) ? 'CLEARED'
                     : ['N', 'F', '90'].includes(ccdStatus) ? 'REJECTED' : 'PROCESSING';

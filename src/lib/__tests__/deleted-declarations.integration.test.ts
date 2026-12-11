@@ -4,11 +4,11 @@ import { beforeAll, beforeEach, afterAll, describe, expect, it, vi } from 'vites
 const mocks = vi.hoisted(() => ({ auth: vi.fn(), access: vi.fn(), fullAccess: vi.fn(), details: vi.fn(), list: vi.fn(), summary: vi.fn() }));
 vi.mock('server-only', () => ({}));
 vi.mock('@/auth', () => ({ auth: mocks.auth }));
-vi.mock('@/lib/company-access', () => ({ requireActiveCompanyAccess: mocks.access, requireActiveCompanyFullAccess: mocks.fullAccess }));
+vi.mock('@/lib/company-access', () => ({ requireActiveCompanyAccess: mocks.access, requireActiveCompanyFullAccess: mocks.fullAccess, getActiveCompanyFullAccess: mocks.fullAccess }));
 vi.mock('@/lib/customs-api', () => ({ CustomsService: class { getDeclarationDetails = mocks.details; getDeclarationsList = mocks.list; } }));
 vi.mock('@/lib/crypto', () => ({ decrypt: async () => 'fake-test-token' }));
 vi.mock('@/lib/declaration-summary', () => ({ updateDeclarationSummary: mocks.summary }));
-vi.mock('@/lib/statistics-cache', () => ({ invalidateCompanyStatisticsCache: vi.fn() }));
+vi.mock('@/lib/statistics-cache', () => ({ invalidateCompanyStatisticsCache: vi.fn(), clearAllStatisticsCache: vi.fn() }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 
 const url = new URL(process.env.DATABASE_URL ?? 'postgresql://localhost:1/disabled');
@@ -99,6 +99,49 @@ describe.runIf(enabled)('deletion markers and selected restore on isolated Postg
         });
         expect(await db.declaration.count({where:{companyId:company}})).toBe(5);
         expect(mocks.details).not.toHaveBeenCalled();
+    });
+
+    it('serializes simultaneous manual/automatic ingestion and preserves an existing unprojected detail', async () => {
+        const {loadBackgroundSyncList}=await import('../background-sync-customs');
+        const {syncDeclarations}=await import('@/actions/sync');
+        const recentFrom=new Date('2026-01-02T00:00:00Z'), recentTo=new Date('2026-01-04T00:00:00Z');
+        const makeResponse=(guid:string,mrn:string)=>({success:true,data:{md:[{
+            guid,MRN:mrn,ccd_submitted:'20260103T050000',ccd_status:'R',ccd_registered:'20260103T050000',
+        }]}});
+        await db.syncJob.create({data:{companyId:company,status:'processing',totalChunks60_1:0,dateFrom:recentFrom,dateTo:recentTo}});
+        try {
+            mocks.list.mockResolvedValueOnce(makeResponse('cross-path_GUID','SYNTH-MRN'));
+            mocks.list.mockResolvedValueOnce(makeResponse('CROSS-PATH_guid',' synth-mrn '));
+            const outcomes=await Promise.all([
+                syncDeclarations('60.1',recentFrom,recentTo),
+                loadBackgroundSyncList(company,'2026-01-02','2026-01-04'),
+            ]);
+            expect(outcomes[0]).toMatchObject({success:true});
+            expect(outcomes[1]).toMatchObject({ok:true});
+            const rows=await db.declaration.findMany({where:{companyId:company}});
+            expect(rows).toHaveLength(1);
+            const [row]=rows, detail='<ccd><MRN>SYNTH-MRN</MRN></ccd>';
+            await db.declaration.update({where:{id:row.id},data:{xmlData:detail}});
+            mocks.list.mockResolvedValueOnce(makeResponse('CROSS-PATH_GUID','SYNTH-MRN'));
+            expect(await syncDeclarations('60.1',recentFrom,recentTo)).toMatchObject({success:true,count:0});
+            expect(await db.declaration.findUnique({where:{id:row.id}})).toMatchObject({xmlData:detail});
+            expect(mocks.details).not.toHaveBeenCalled();
+        } finally { await db.syncJob.deleteMany({where:{companyId:company}}); }
+    });
+
+    it('does not let restore overwrite or remove a marker for conflicting normalized identifiers', async () => {
+        const {runDeclarationRestoreTick}=await import('../declaration-restore-worker');
+        const mrn='25UA120000012365U7';
+        const stored=await db.declaration.create({data:{companyId:company,customsId:' CASE_GUID ',mrn:'25UA120000012365UX',
+            xmlData:'<ccd><MRN>Other declaration</MRN></ccd>',date:oldDate}});
+        await marker('restore-normalized-collision',mrn,'case_guid');
+        mocks.details.mockResolvedValueOnce(response(mrn,'case_guid'));
+        expect(await action.queueDeletedDeclarationRestores({ids:['restore-normalized-collision']})).toMatchObject({success:true,queued:1});
+        await runDeclarationRestoreTick();
+        expect(await db.declaration.findUnique({where:{id:stored.id}})).toEqual(stored);
+        expect(await db.declaration.count({where:{companyId:company}})).toBe(1);
+        expect(await db.deletedDeclaration.findUnique({where:{id:'restore-normalized-collision'}})).not.toBeNull();
+        expect(await db.declarationRestoreJob.findUnique({where:{deletionId:'restore-normalized-collision'}})).toMatchObject({status:'failed'});
     });
 
     it('records the deletion atomically; both GUID and MRN guard the archive only in this company', async () => {

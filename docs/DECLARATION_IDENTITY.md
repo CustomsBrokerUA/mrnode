@@ -9,10 +9,10 @@ item. Only aggregate conflict counts are logged. The list checkpoint still
 means that Customs answered for those days, not that every item was applied.
 
 This does not find the historic source of an existing duplicate or clean it
-up. Manual/legacy list writes have two independent exact-match call sites;
-restoration uses a separate case-insensitive OR lookup. All use the company
-write guard today, but should share one normalized resolver and conflict
-contract. No separate declaration-import writer exists in the runtime src
+up. Both legacy list writers, the automatic writer and the restore worker
+now share the normalized write resolver in this stacked draft. They still
+use their existing company declaration write lock. The rule does not protect
+a direct SQL writer or an out-of-date process bypassing that lock. No separate declaration-import writer exists in the runtime src
 tree; the repository-root demo management scripts directly create test data
 and are not production ingest paths. A later GUID with neither usable
 identifier in common is not a safely inferable match.
@@ -24,13 +24,18 @@ Before any archive cleanup or database constraint:
    matching nonempty normalized GUID+MRN, GUID-only, MRN-only, blanks, one
    GUID with multiple MRNs, and one MRN with multiple GUIDs. Also count groups
    with different saved details, completion timestamps and linked objects.
-2. Capture synthetic query timings at real archive sizes. Current lookup can
-   use the company filter, but normalized expressions have no dedicated
-   index and may scan that company's identities once per candidate. Consider
-   non-unique normalized lookup indexes before any uniqueness rollout.
-3. Make the same transactional resolver authoritative for automatic, legacy
-   and restoration writers. Preserve unresolved versions separately;
-   failures to bind must not overwrite details or resurrect tombstones.
+2. **Release blocker:** apply and verify both separately approved non-unique
+   expression indexes from `DECLARATION_IDENTITY_INDEXES.sql` on a disposable
+   clone, then under the agreed production release procedure. This draft does
+   not automatically apply them. Exact shared SQL on two synthetic companies
+   with 20,000 rows each, prepared generic plan: 16.5–18.5 ms/candidate
+   without indexes (scan), 0.018–0.083 ms with matching indexes (both used).
+   The numbers are representative local measurements, not production SLOs.
+   Verify validity and plan before enabling any writer changes.
+3. Keep unresolved versions separate. Failures to bind must not overwrite
+   details, resurrect tombstones, or turn a conflicting restore into success.
+   `scripts/declaration-identity-inventory.sql` reports only counts under
+   REPEATABLE READ READ ONLY, with short timeouts and no raw payload scan.
 4. Design a reversible winner/alias mapping before touching historical rows.
    Preserve raw details and alternative versions, validated Customs date,
    summaries and HS-code records, comments, stable links and references,
