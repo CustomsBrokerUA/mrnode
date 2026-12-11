@@ -40,6 +40,21 @@ describe('dashboard overview controls', () => {
         actions.getPilotOverviewPayments.mockResolvedValue({ ok: true, values: [], days: [], scanned: 0, incomplete: 0 });
     });
 
+    it('shows separate archive-wide read-only guidance and links only for the active scope', async () => {
+        const completionNotice={missingDetail:2,storedDetail:4,uncertain:1};
+        actions.getPilotOverview.mockResolvedValue({...fixture,companyIds:['fixture-company','other-company'],completionNotice});
+        render(<PilotOverview snapshot={{...fixture,canSelectCompanies:true,completionNotice}} />);
+        expect(screen.getByText(/за всю історію вибраних компаній/)).toBeVisible();
+        expect(screen.getByText(/Немає завантажених деталей: 2/)).toBeVisible();
+        expect(screen.getByText(/Деталі збережено, але дата оформлення.*4/)).toBeVisible();
+        expect(screen.getByText(/Не вдалося однозначно визначити.*1/)).toBeVisible();
+        expect(screen.getByText(/не змінює дати й суми/)).toBeVisible();
+        expect(screen.getByRole('link',{name:'Синхронізація активної компанії'})).toHaveAttribute('href','/dashboard/sync');
+        fireEvent.click(screen.getByRole('button',{name:'Всі'}));
+        await screen.findByText(/за всю історію вибраних компаній/);
+        expect(screen.queryByRole('link',{name:'Синхронізація активної компанії'})).not.toBeInTheDocument();
+    });
+
     it('does not offer a way to switch to the old dashboard', () => {
         render(<PilotOverview snapshot={fixture} />);
         expect(screen.getByRole('heading', { name: 'Огляд і звіти' })).toBeInTheDocument();
