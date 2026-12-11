@@ -239,6 +239,40 @@ describe.runIf(enabled)('overview on isolated PostgreSQL',()=>{
             await db.declaration.deleteMany({where:{id:{in:ids}}});
         }
     });
+    it('recognizes historical JSON-escaped XML and distinguishes genuine gaps from saved details', async () => {
+        vi.stubEnv('MRNODE_OVERVIEW_DETAIL_NOTICE_ENABLED','1');
+        const prior=(await overview.getPilotOverview())!.completionNotice!;
+        const prefix='notice-legacy-';
+        const historicXml='<?xml version="1.0" encoding="windows-1251"?>\r\n\t'+xml;
+        const detail=JSON.stringify({data60_1:{},data61_1:historicXml});
+        const list=JSON.stringify({data60_1:{}});
+        const add=(id:string,guid:string,mrn:string,xmlData:string,completed=false)=>
+            db.declaration.create({data:{id:prefix+id,companyId,customsId:guid,mrn,xmlData,status:'CLEARED',
+                date:new Date('2026-11-19Z'),summary:{create:{declarationType:'ІМ 40 ДЕ',
+                    customsCompletedAt:completed?new Date('2026-11-19Z'):null}}}});
+        try {
+            for(let i=0;i<32;i++){
+                await add('short-'+i,'legacy-guid-'+i,'LEGACY-MRN-'+i,list);
+                await add('full-'+i,'LEGACY-GUID-'+i,'LEGACY-MRN-'+i,detail,true);
+            }
+            await add('saved-no-date','legacy-no-date-guid','LEGACY-NO-DATE',detail);
+            await add('missing','legacy-missing-guid','LEGACY-NO-DETAIL',list);
+            await add('unreadable','legacy-unknown-guid','LEGACY-UNKNOWN',
+                JSON.stringify({data61_1:'<?xml version="1.0"?>\r\n<not-a-declaration>unknown</not-a-declaration>'}));
+            // A conflicting opaque record must not be silently suppressed just
+            // because there is a readable record sharing both identifiers.
+            await add('opaque','legacy-opaque-guid','LEGACY-OPAQUE','{"unknown":true}');
+            await add('opaque-full','legacy-opaque-guid','LEGACY-OPAQUE',detail,true);
+            const result=await overview.getPilotOverview();
+            expect(result?.completionNotice).toEqual({
+                missingDetail:prior.missingDetail+1,storedDetail:prior.storedDetail+1,uncertain:prior.uncertain+2,
+            });
+            expect(result?.completionDates).toBeUndefined();
+            expect(await db.declaration.count({where:{companyId,id:{startsWith:prefix}}})).toBe(69);
+        } finally {
+            await db.declaration.deleteMany({where:{companyId,id:{startsWith:prefix}}});
+        }
+    });
     it('rejects malformed selection or a stale active company rather than broadening scope',async()=>{
         for (const input of [[],[companyId,companyId],[''],['unknown'],[123],{id:companyId}]) {
             expect(await overview.getPilotOverview(input,companyId)).toBeNull();

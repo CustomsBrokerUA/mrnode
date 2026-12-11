@@ -61,8 +61,19 @@ function rangeBounds(r: OverviewRange, date: Prisma.Sql) {
 
 // Only strong saved shapes enter the first two buckets. Do not infer evidence
 // from another MRN, inaccessible company, or a merely present summary row.
-const detailXml = Prisma.sql`(d."xmlData" ~ ${'^[[:space:]]*<([?]xml[^>]*>[[:space:]]*<)?([[:alnum:]_.-]+:)?ccd([[:space:]]|>)'}
-    OR d."xmlData" ~ ${'"data61_1"[[:space:]]*:[[:space:]]*"[[:space:]]*<([?]xml[^>]*>[[:space:]]*<)?([[:alnum:]_.-]+:)?ccd([[:space:]]|>)'})`;
+// In JSON envelopes line breaks and tabs in the XML header are escaped.
+// Recognize those escapes only inside the detail string, at XML boundaries.
+const rawXmlSpace = '[[:space:]]*';
+const jsonXmlSpace = String.raw`([[:space:]]|\\[rnt]|\\u000[9aAdD])*`;
+const ccdRoot = (space: string, boundary: string) =>
+    `${space}<(\\?xml[[:space:]][^>]*>${space}<)?([[:alnum:]_.-]+:)?ccd${boundary}`;
+const detailXml = Prisma.sql`(d."xmlData" ~ ${'^' + ccdRoot(rawXmlSpace, '([[:space:]]|>)')}
+    OR d."xmlData" ~ ${'"data61_1"[[:space:]]*:[[:space:]]*"' +
+        ccdRoot(jsonXmlSpace, String.raw`([[:space:]]|>|\\[rnt]|\\u000[9aAdD])`)})`;
+
+const listOnly = Prisma.sql`(d."xmlData" IS NULL OR d."xmlData" ~ '^[[:space:]]*$'
+    OR (d."xmlData" ~ ${'^[[:space:]]*[{][[:space:]]*"data60_1"[[:space:]]*:[[:space:]]*[{]'}
+        AND d."xmlData" !~ ${'"data61_1"[[:space:]]*:'}))`;
 
 async function readCompletionNotice(access: Scope) {
     const rows = await db.$queryRaw<[{ missingDetail: number; storedDetail: number; uncertain: number }]>(Prisma.sql`
@@ -84,14 +95,12 @@ async function readCompletionNotice(access: Scope) {
                 CASE
                 WHEN ${detailXml} THEN 2
                 WHEN a.guid IS NOT NULL THEN 1
-                WHEN d."xmlData" IS NULL OR d."xmlData" ~ '^[[:space:]]*$' THEN 0
-                WHEN d."xmlData" ~ ${'^[[:space:]]*[{][[:space:]]*"data60_1"[[:space:]]*:[[:space:]]*[{]'}
-                    AND d."xmlData" !~ ${'"data61_1"[[:space:]]*:'} THEN 0
+                WHEN ${listOnly} THEN 0
                 ELSE 1 END AS shape
             FROM selected picked JOIN "Declaration" d ON d.id = picked.id
             LEFT JOIN ambiguous_guid a ON a."companyId"=d."companyId" AND a.guid=lower(d."customsId")
             LEFT JOIN confirmed_twins t ON t."companyId"=d."companyId" AND t.guid=a.guid AND t.mrn=upper(trim(d.mrn))
-            WHERE picked."customsCompletedAt" IS NULL AND t.guid IS NULL AND (${authorization(access)})
+            WHERE picked."customsCompletedAt" IS NULL AND (t.guid IS NULL OR NOT ${listOnly}) AND (${authorization(access)})
         ), notice_items AS (
             SELECT max(shape) AS shape FROM classified
             GROUP BY "companyId", guid, mrn, CASE WHEN guid IS NULL OR mrn IS NULL THEN id END
