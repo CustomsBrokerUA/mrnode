@@ -12,6 +12,11 @@ import { revalidatePath } from "next/cache";
 import { updateDeclarationSummary } from "@/lib/declaration-summary";
 import { splitPeriodIntoChunks } from "@/app/dashboard/sync/utils/period-splitter";
 
+function legacyIdentity(value: unknown) {
+    const row = value && typeof value === 'object' ? value as Record<string, unknown> : {};
+    return syncedDeclarationIdentity(row.guid, row.MRN);
+}
+
 async function legacyListPayloadCanBeReplaced(tx: Pick<typeof db,'$queryRaw'>, id: string) {
     const [row] = await tx.$queryRaw<Array<{raw:string|null; small:boolean}>>`
         SELECT "xmlData" IS NULL OR octet_length("xmlData") <= 65536 AS small,
@@ -581,7 +586,7 @@ export async function syncDeclarations(type: "60.1", dateFrom: Date, dateTo: Dat
         let newCount = 0; // Only new declarations (not in DB yet)
         let newGuidsList: string[] = []; // List of new GUIDs for details fetching
 
-        for (const item of declarations.filter(isUnambiguousIdentityBatch(declarations, row => syncedDeclarationIdentity(row.guid, row.MRN)))) {
+        for (const item of declarations.filter(isUnambiguousIdentityBatch(declarations, legacyIdentity))) {
             // Status mapping: R = Оформлена, N = Анульована, F = Відкликана/Відмовлена
             // Also check numeric status codes
             let status = "PROCESSING";
@@ -1638,7 +1643,7 @@ async function syncDeclarationsForChunk(
 
     logMemory(`60.1 items=${Array.isArray(declarations) ? declarations.length : -1}`);
 
-    for (const item of declarations.filter(isUnambiguousIdentityBatch(declarations, row => syncedDeclarationIdentity(row.guid, row.MRN)))) {
+    for (const item of declarations.filter(isUnambiguousIdentityBatch(declarations, legacyIdentity))) {
         let status = "PROCESSING";
         const ccdStatus = String(item.ccd_status || '').trim();
         if (ccdStatus === "R" || ccdStatus === "10" || ccdStatus === "11") {
