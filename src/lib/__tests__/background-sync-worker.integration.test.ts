@@ -98,7 +98,10 @@ describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
             expect(await queueSingleAutomaticDetail(companyId,b)).toEqual({ok:true,status:'queued'});
             gateway.detail.mockResolvedValue({ok:false,failure:{code:'RATE_LIMIT',status:429,retryAfter:120}});
             await worker.runBackgroundSyncTick();
-            expect(gateway.detail).toHaveBeenCalledExactlyOnceWith(companyId,b,userId);
+            expect(gateway.detail).toHaveBeenCalledExactlyOnceWith(companyId,b,{
+                requestedBy:userId,credentialVersion:createHash('sha256').update(fakeToken).digest('hex'),
+                companyUpdatedAt:new Date(now.getTime()-300_000),
+            });
             expect((await db.backgroundSyncGate.findUnique({where:{id:'customs'}}))?.nextRequestAt?.getTime())
                 .toBeGreaterThanOrEqual(Date.now()+120_000);
             await worker.runBackgroundSyncTick();

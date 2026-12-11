@@ -40,12 +40,21 @@ export const manualCredentialSelect = {
 } as const;
 
 /** Called by the worker just before transport for manual-only entries. */
-export async function manualDetailStillPermitted(companyId: string, requestedBy: string, requestedAt: Date | null, now: Date) {
-    if (!manualDetailEnabled() || !requestedAt || requestedAt > now || now.getTime()-requestedAt.getTime()>86_400_000) return false;
+export type ManualDetailProof = { requestedBy: string; credentialVersion: string; companyUpdatedAt: Date };
+
+export function matchesManualDetailProof(token: string | null, updatedAt: Date | undefined, proof: ManualDetailProof) {
+    return !!token && updatedAt?.getTime() === proof.companyUpdatedAt.getTime() &&
+        createHash('sha256').update(token).digest('hex') === proof.credentialVersion;
+}
+
+export async function readManualDetailProof(companyId: string, requestedBy: string, requestedAt: Date | null, now: Date): Promise<ManualDetailProof | null> {
+    if (!manualDetailEnabled() || !requestedAt || requestedAt > now || now.getTime()-requestedAt.getTime()>86_400_000) return null;
     const member = await db.userCompany.findFirst({
         where: { companyId, userId: requestedBy, isActive: true, role: { in: MANUAL_DETAIL_ROLES },
             user: { email: { not: 'test@gmail.com' } }, company: { isActive: true, deletedAt: null } },
         select: { company: { select: manualCredentialSelect } },
     });
-    return !!member && member.company.updatedAt <= requestedAt && hasManualDetailCredentialProof(member.company, now);
+    if (!member?.company.backgroundSync || member.company.updatedAt > requestedAt ||
+        !hasManualDetailCredentialProof(member.company, now)) return null;
+    return { requestedBy, credentialVersion: member.company.backgroundSync.credentialVersion, companyUpdatedAt: member.company.updatedAt };
 }

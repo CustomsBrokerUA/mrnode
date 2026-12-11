@@ -4,7 +4,7 @@ import type { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import { lockDeclarationChanges, normalizeCustomsRefs } from '@/lib/deleted-declarations';
 import { getBackgroundSyncCompanyWhere } from './background-sync-config';
-import { manualDetailStillPermitted } from './manual-background-detail';
+import { readManualDetailProof } from './manual-background-detail';
 import { countUnverifiedDays, getBackgroundSyncRecheckState, rememberBackgroundSyncListKind, selectBackgroundSyncList } from './background-sync-planner';
 import {
     BACKGROUND_SYNC_POLL_INTERVAL_MS, getBackgroundSyncHistoryFloor, getBackgroundSyncRetryDecision,
@@ -332,12 +332,13 @@ export async function runBackgroundSyncTick() {
             const { loadBackgroundSyncDetail } = await import('./background-sync-customs');
             if (!await isBackgroundSyncCompanyEnabled(companyId)) return;
             const requestedBy = nextDetail.requestedBy;
-            if (requestedBy && !await manualDetailStillPermitted(companyId, requestedBy, nextDetail.requestedAt, new Date())) {
+            const proof = requestedBy ? await readManualDetailProof(companyId, requestedBy, nextDetail.requestedAt, new Date()) : null;
+            if (requestedBy && !proof) {
                 await checkpoint(tx => tx.backgroundSyncDetail.deleteMany({where:{companyId,guid:nextDetail.guid,requestedBy}}));
                 return;
             }
-            const result = requestedBy
-                ? await loadBackgroundSyncDetail(companyId, nextDetail.guid, requestedBy)
+            const result = proof
+                ? await loadBackgroundSyncDetail(companyId, nextDetail.guid, proof)
                 : await loadBackgroundSyncDetail(companyId, nextDetail.guid);
             const finished = new Date();
             if (result.ok) {
