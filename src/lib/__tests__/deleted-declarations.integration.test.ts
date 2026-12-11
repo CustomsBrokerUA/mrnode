@@ -1,11 +1,11 @@
 // @vitest-environment node
 import { beforeAll, beforeEach, afterAll, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ auth: vi.fn(), access: vi.fn(), fullAccess: vi.fn(), details: vi.fn(), summary: vi.fn() }));
+const mocks = vi.hoisted(() => ({ auth: vi.fn(), access: vi.fn(), fullAccess: vi.fn(), details: vi.fn(), list: vi.fn(), summary: vi.fn() }));
 vi.mock('server-only', () => ({}));
 vi.mock('@/auth', () => ({ auth: mocks.auth }));
 vi.mock('@/lib/company-access', () => ({ requireActiveCompanyAccess: mocks.access, requireActiveCompanyFullAccess: mocks.fullAccess }));
-vi.mock('@/lib/customs-api', () => ({ CustomsService: class { getDeclarationDetails = mocks.details; } }));
+vi.mock('@/lib/customs-api', () => ({ CustomsService: class { getDeclarationDetails = mocks.details; getDeclarationsList = mocks.list; } }));
 vi.mock('@/lib/crypto', () => ({ decrypt: async () => 'fake-test-token' }));
 vi.mock('@/lib/declaration-summary', () => ({ updateDeclarationSummary: mocks.summary }));
 vi.mock('@/lib/statistics-cache', () => ({ invalidateCompanyStatisticsCache: vi.fn() }));
@@ -66,6 +66,39 @@ describe.runIf(enabled)('deletion markers and selected restore on isolated Postg
     afterAll(async () => {
         await clean();
         await db.$disconnect();
+    });
+
+    it('keeps automatic list identity company-local, avoids normalized duplicates and does not merge conflicts', async () => {
+        const {loadBackgroundSyncList}=await import('../background-sync-customs');
+        const existing=await db.declaration.create({data:{companyId:company,customsId:'  MIXED_GUID  ',mrn:' synth-a ',
+            date:oldDate,xmlData:'<ccd><MRN>SYNTH-A</MRN></ccd>'}});
+        const late=await db.declaration.create({data:{companyId:company,mrn:' synth-late ',date:oldDate}});
+        const collision=await db.declaration.create({data:{companyId:company,customsId:'collision-a',mrn:'SYNTH-C',date:oldDate}});
+        const otherCollision=await db.declaration.create({data:{companyId:company,customsId:'collision-b',mrn:'SYNTH-D',date:oldDate}});
+        const foreign=await db.declaration.create({data:{companyId:other,customsId:'mixed_guid',mrn:'SYNTH-A',date:oldDate}});
+        const row=(guid:string, MRN?:string)=>({guid,MRN,ccd_submitted:'20260103T050000'});
+        mocks.list.mockResolvedValue({success:true,data:{md:[
+            row('mixed_guid'), row('late-guid','SYNTH-LATE'), row('collision-a','SYNTH-D'),
+            row('collision-other','SYNTH-C'), row('mixedXguid','SYNTH-NEW'),
+            row('new-conflict','SYNTH-E'), row('NEW-CONFLICT','SYNTH-F'),
+            row('new-conflict-1','SYNTH-H'), row('new-conflict-2','synth-h'),
+        ]}});
+        expect(await loadBackgroundSyncList(company,'2026-01-02','2026-01-04')).toMatchObject({
+            ok:true,counts:{added:1,updated:2,skippedDeleted:0},
+        });
+        expect(await db.declaration.count({where:{companyId:company}})).toBe(5);
+        expect(await db.declaration.findUnique({where:{id:existing.id}})).toMatchObject({customsId:'MIXED_GUID',mrn:' synth-a '});
+        expect((await db.declaration.findUnique({where:{id:existing.id}}))?.xmlData).toContain('data61_1');
+        expect(await db.declaration.findUnique({where:{id:late.id}})).toMatchObject({customsId:'late-guid'});
+        for(const unchanged of [collision,otherCollision,foreign]) {
+            expect(await db.declaration.findUnique({where:{id:unchanged.id}})).toEqual(unchanged);
+        }
+        mocks.list.mockResolvedValue({success:true,data:{md:[row('late-guid')]}});
+        expect(await loadBackgroundSyncList(company,'2026-01-02','2026-01-04')).toMatchObject({
+            ok:true,counts:{added:0,updated:1},
+        });
+        expect(await db.declaration.count({where:{companyId:company}})).toBe(5);
+        expect(mocks.details).not.toHaveBeenCalled();
     });
 
     it('records the deletion atomically; both GUID and MRN guard the archive only in this company', async () => {
