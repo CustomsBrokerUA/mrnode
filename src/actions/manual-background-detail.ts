@@ -12,6 +12,7 @@ import { definitelyMissingDetail, hasManualDetailCredentialProof, manualCredenti
 const pageLimit = 30;
 const validId = (id: string) => typeof id === 'string' && /^[\w-]{1,128}$/.test(id);
 const validGuid = (id: string | null): id is string => !!id && /^[\w.:/\-]{1,128}$/.test(id);
+const ambiguousGuid = { ok: false, message: 'Цю МД не можна додати: в архіві компанії є кілька записів з тим самим ідентифікатором.' } as const;
 const notAvailable = { ok: false, message: 'Ця дія недоступна для вибраної компанії.' } as const;
 
 async function scope() {
@@ -47,9 +48,15 @@ export async function listMissingAutomaticDetails(mrn = "") {
             if (!hasManualDetailCredentialProof(company,now)) return { companyId: company.id, items: [], needsToken: true };
             const {floor,today} = ranges(now);
             const candidates = await tx.$queryRaw<Array<{id:string;mrn:string|null;xmlData:string|null}>>(Prisma.sql`
+                WITH ambiguous_guid AS MATERIALIZED (
+                    SELECT lower("customsId") AS guid FROM "Declaration"
+                    WHERE "companyId"=${company.id} AND "customsId" IS NOT NULL
+                    GROUP BY lower("customsId") HAVING count(*)>1
+                )
                 SELECT d.id,d.mrn,d."xmlData"
                 FROM "Declaration" d LEFT JOIN "DeclarationSummary" s ON s."declarationId"=d.id
                 WHERE d."companyId"=${company.id} AND d.status='CLEARED' AND nullif(trim(d.mrn),'') IS NOT NULL AND d."customsId" ~ ${'^[A-Za-z0-9_.:/-]{1,128}$'}
+                    AND NOT EXISTS (SELECT 1 FROM ambiguous_guid a WHERE a.guid=lower(d."customsId"))
                     AND d.date >= ${floor}::date AND d.date < ${today}::date + INTERVAL '1 day'
                     ${needle ? Prisma.sql`AND upper(trim(d.mrn))=${needle}` : Prisma.empty}
                     AND (${showEe(company.syncSettings)} OR right(trim(coalesce(s."declarationType",'')),2)<>'ЕЕ')
@@ -93,7 +100,11 @@ export async function queueSingleAutomaticDetail(companyId: string, declarationI
                 (!showEe(company.syncSettings) && row.summary?.declarationType?.trim().endsWith('ЕЕ')) ||
                 await findDeletedDeclaration(tx,companyId,row)) return {ok:false,message:'Не знайдено декларацію без деталей у доступному періоді.'} as const;
             const guid = row.customsId;
-            if (await tx.declaration.count({where:{companyId,customsId:{equals:guid,mode:'insensitive'}}}) !== 1) return notAvailable;
+            const [{ matches }] = await tx.$queryRaw<[{matches:number}]>`
+                SELECT count(*)::int AS matches FROM "Declaration"
+                WHERE "companyId"=${companyId} AND lower("customsId")=lower(${guid})
+            `;
+            if (matches !== 1) return ambiguousGuid;
             if (await tx.backgroundSyncDetail.count({where:{companyId,guid}})) return {ok:true,status:'already-queued'} as const;
             const occupied = await tx.backgroundSyncDetail.count({where:{companyId,requestedBy:{not:null}}});
             const recent = company.backgroundSync?.lastManualDetailRequestAt;

@@ -219,6 +219,26 @@ describe.runIf(enabled)('overview on isolated PostgreSQL',()=>{
             await db.userCompany.deleteMany({where:{userId,companyId:other}});
         }
     });
+    it('keeps complete twins and unrelated GUID collisions out of the manual-detail advice',async()=>{
+        vi.stubEnv('MRNODE_OVERVIEW_DETAIL_NOTICE_ENABLED','1');
+        const prior=(await overview.getPilotOverview())!.completionNotice!;
+        const ids=['notice-stale','notice-complete','notice-missing-a','notice-missing-b','notice-unrelated'];
+        try {
+            for (const [i, id] of ids.entries()) {
+                await db.declaration.create({data:{id,companyId,status:'CLEARED',date:new Date('2026-11-19Z'),
+                    customsId:['Synthetic-A','SYNTHETIC-A','Synthetic-B','SYNTHETIC-B','SYNTHETIC-A'][i],
+                    mrn:['SAME-A','same-a','SAME-B','same-b','OTHER-MRN'][i],xmlData:i===1?xml:null,
+                    summary:{create:{declarationType:'ІМ 40 ДЕ',customsCompletedAt:i===1?new Date('2026-11-19Z'):null}}}});
+            }
+            // Complete twin suppresses the stale copy. Both-missing twins count once.
+            // The unrelated MRN stays unresolved, never borrowing the complete row's evidence.
+            expect((await overview.getPilotOverview())?.completionNotice).toEqual({
+                ...prior,uncertain:prior.uncertain+2,
+            });
+        } finally {
+            await db.declaration.deleteMany({where:{id:{in:ids}}});
+        }
+    });
     it('rejects malformed selection or a stale active company rather than broadening scope',async()=>{
         for (const input of [[],[companyId,companyId],[''],['unknown'],[123],{id:companyId}]) {
             expect(await overview.getPilotOverview(input,companyId)).toBeNull();

@@ -59,26 +59,47 @@ function rangeBounds(r: OverviewRange, date: Prisma.Sql) {
     return Prisma.sql`${date}::date BETWEEN ${r.from}::date AND ${r.to}::date`;
 }
 
-// Only strong saved shapes enter the first two buckets. Other encodings,
-// legacy wrappers and ambiguous envelopes do not imply a missing event.
+// Only strong saved shapes enter the first two buckets. Do not infer evidence
+// from another MRN, inaccessible company, or a merely present summary row.
+const detailXml = Prisma.sql`(d."xmlData" ~ ${'^[[:space:]]*<([?]xml[^>]*>[[:space:]]*<)?([[:alnum:]_.-]+:)?ccd([[:space:]]|>)'}
+    OR d."xmlData" ~ ${'"data61_1"[[:space:]]*:[[:space:]]*"[[:space:]]*<([?]xml[^>]*>[[:space:]]*<)?([[:alnum:]_.-]+:)?ccd([[:space:]]|>)'})`;
+
 async function readCompletionNotice(access: Scope) {
     const rows = await db.$queryRaw<[{ missingDetail: number; storedDetail: number; uncertain: number }]>(Prisma.sql`
         ${overviewSelection(access, true)},
-        classified AS (
-            SELECT CASE
-                WHEN d."xmlData" IS NULL OR d."xmlData" ~ '^[[:space:]]*$' THEN 'missing'
-                WHEN d."xmlData" ~ ${'^[[:space:]]*<([?]xml[^>]*>[[:space:]]*<)?([[:alnum:]_.-]+:)?ccd([[:space:]]|>)'}
-                    OR d."xmlData" ~ ${'"data61_1"[[:space:]]*:[[:space:]]*"[[:space:]]*<([?]xml[^>]*>[[:space:]]*<)?([[:alnum:]_.-]+:)?ccd([[:space:]]|>)'} THEN 'stored'
+        ambiguous_guid AS MATERIALIZED (
+            SELECT "companyId", lower("customsId") AS guid FROM "Declaration"
+            WHERE "companyId" = ANY(${access.companyIds}::text[]) AND "customsId" IS NOT NULL
+              AND (${authorization(access)})
+            GROUP BY "companyId", lower("customsId") HAVING count(*)>1
+        ), confirmed_twins AS MATERIALIZED (
+            SELECT DISTINCT d."companyId", a.guid, upper(trim(d.mrn)) AS mrn
+            FROM ambiguous_guid a JOIN "Declaration" d ON d."companyId"=a."companyId" AND lower(d."customsId")=a.guid
+            JOIN "DeclarationSummary" s ON s."declarationId"=d.id
+            WHERE d.status='CLEARED' AND nullif(trim(d.mrn),'') IS NOT NULL
+                AND s."customsCompletedAt" IS NOT NULL AND ${detailXml}
+                AND (${access.showEeDeclarations} OR right(trim(coalesce(s."declarationType",'')),2)<>'ЕЕ')
+        ), classified AS (
+            SELECT d.id, d."companyId", a.guid, nullif(upper(trim(d.mrn)),'') AS mrn,
+                CASE
+                WHEN ${detailXml} THEN 2
+                WHEN a.guid IS NOT NULL THEN 1
+                WHEN d."xmlData" IS NULL OR d."xmlData" ~ '^[[:space:]]*$' THEN 0
                 WHEN d."xmlData" ~ ${'^[[:space:]]*[{][[:space:]]*"data60_1"[[:space:]]*:[[:space:]]*[{]'}
-                    AND d."xmlData" !~ ${'"data61_1"[[:space:]]*:'} THEN 'missing'
-                ELSE 'uncertain' END AS shape
+                    AND d."xmlData" !~ ${'"data61_1"[[:space:]]*:'} THEN 0
+                ELSE 1 END AS shape
             FROM selected picked JOIN "Declaration" d ON d.id = picked.id
-            WHERE picked."customsCompletedAt" IS NULL AND (${authorization(access)})
+            LEFT JOIN ambiguous_guid a ON a."companyId"=d."companyId" AND a.guid=lower(d."customsId")
+            LEFT JOIN confirmed_twins t ON t."companyId"=d."companyId" AND t.guid=a.guid AND t.mrn=upper(trim(d.mrn))
+            WHERE picked."customsCompletedAt" IS NULL AND t.guid IS NULL AND (${authorization(access)})
+        ), notice_items AS (
+            SELECT max(shape) AS shape FROM classified
+            GROUP BY "companyId", guid, mrn, CASE WHEN guid IS NULL OR mrn IS NULL THEN id END
         )
-        SELECT count(*) FILTER (WHERE shape='missing')::int AS "missingDetail",
-            count(*) FILTER (WHERE shape='stored')::int AS "storedDetail",
-            count(*) FILTER (WHERE shape='uncertain')::int AS "uncertain"
-        FROM classified
+        SELECT count(*) FILTER (WHERE shape=0)::int AS "missingDetail",
+            count(*) FILTER (WHERE shape=2)::int AS "storedDetail",
+            count(*) FILTER (WHERE shape=1)::int AS "uncertain"
+        FROM notice_items
     `);
     return rows[0] ?? null;
 }
