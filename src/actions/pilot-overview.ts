@@ -59,13 +59,37 @@ function rangeBounds(r: OverviewRange, date: Prisma.Sql) {
     return Prisma.sql`${date}::date BETWEEN ${r.from}::date AND ${r.to}::date`;
 }
 
+// Only strong saved shapes enter the first two buckets. Other encodings,
+// legacy wrappers and ambiguous envelopes do not imply a missing event.
+async function readCompletionNotice(access: Scope) {
+    const rows = await db.$queryRaw<[{ missingDetail: number; storedDetail: number; uncertain: number }]>(Prisma.sql`
+        ${overviewSelection(access, true)},
+        classified AS (
+            SELECT CASE
+                WHEN d."xmlData" IS NULL OR d."xmlData" ~ '^[[:space:]]*$' THEN 'missing'
+                WHEN d."xmlData" ~ ${'^[[:space:]]*<([?]xml[^>]*>[[:space:]]*<)?([[:alnum:]_.-]+:)?ccd([[:space:]]|>)'}
+                    OR d."xmlData" ~ ${'"data61_1"[[:space:]]*:[[:space:]]*"[[:space:]]*<([?]xml[^>]*>[[:space:]]*<)?([[:alnum:]_.-]+:)?ccd([[:space:]]|>)'} THEN 'stored'
+                WHEN d."xmlData" ~ ${'^[[:space:]]*[{][[:space:]]*"data60_1"[[:space:]]*:[[:space:]]*[{]'}
+                    AND d."xmlData" !~ ${'"data61_1"[[:space:]]*:'} THEN 'missing'
+                ELSE 'uncertain' END AS shape
+            FROM selected picked JOIN "Declaration" d ON d.id = picked.id
+            WHERE picked."customsCompletedAt" IS NULL AND (${authorization(access)})
+        )
+        SELECT count(*) FILTER (WHERE shape='missing')::int AS "missingDetail",
+            count(*) FILTER (WHERE shape='stored')::int AS "storedDetail",
+            count(*) FILTER (WHERE shape='uncertain')::int AS "uncertain"
+        FROM classified
+    `);
+    return rows[0] ?? null;
+}
+
 export async function getPilotOverview(selection?: unknown, expectedActive?: unknown): Promise<ScopedOverviewSnapshot | null> {
     const access = await getOverviewScope(selection, expectedActive);
     if (!access) return null;
     const today = currentOverviewDay();
     const completionDates = useCompletionDates();
     const date = overviewDate(completionDates);
-    const [groups, coverage, status] = await Promise.all([
+    const [groups, coverage, status, completionNotice] = await Promise.all([
         db.$queryRaw<Array<Omit<OverviewDay, 'day'> & { day: string | null }>>(Prisma.sql`
             ${overviewSelection(access, completionDates)}
             SELECT to_char(${date}::date, 'YYYY-MM-DD') AS day,
@@ -94,6 +118,8 @@ export async function getPilotOverview(selection?: unknown, expectedActive?: unk
             FROM "BackgroundSyncState"
             WHERE "companyId" = ANY(${access.companyIds}::text[]) AND (${authorization(access)})
         `),
+        process.env.MRNODE_OVERVIEW_DETAIL_NOTICE_ENABLED === '1'
+            ? readCompletionNotice(access).catch(() => null) : Promise.resolve(null),
     ]);
     if (!status[0]?.allowed) return null;
     const data = groups.filter((row): row is OverviewDay => row.day !== null);
@@ -101,6 +127,7 @@ export async function getPilotOverview(selection?: unknown, expectedActive?: unk
     return { companyId: access.activeCompanyId, companyIds: access.companyIds, companies: access.companies,
         canSelectCompanies: access.rollout, today, firstDay: data[0]?.day ?? null, days: data,
         ...(completionDates ? { completionDates, undatedCompleted } : {}),
+        ...(completionNotice ? { completionNotice } : {}),
         verified: coverage.map(row => row.day).filter(day => !!parseOverviewDay(day)),
         lastCheckedAt: status[0].lastCheckedAt?.toISOString() ?? null };
 }
