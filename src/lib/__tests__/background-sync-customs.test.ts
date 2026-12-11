@@ -7,7 +7,7 @@ import axios from 'axios';
 
 const mocks = vi.hoisted(() => ({
     findCompany: vi.fn(), findDeclaration: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn(),
-    updateSummary: vi.fn(), findSummary: vi.fn(), findDeleted: vi.fn(), lockChanges: vi.fn(),
+    rawIdentity: vi.fn(), updateSummary: vi.fn(), findSummary: vi.fn(), findDeleted: vi.fn(), lockChanges: vi.fn(),
 }));
 vi.mock('server-only', () => ({}));
 vi.mock('axios', () => ({ default: { post: vi.fn() } }));
@@ -16,7 +16,7 @@ vi.mock('@/lib/db', () => {
     return {
         db: {
             company: { findUnique: mocks.findCompany }, declaration, declarationSummary: { findUnique: mocks.findSummary },
-            $transaction: (execute: (tx: { declaration: typeof declaration }) => unknown) => execute({ declaration }),
+            $transaction: (execute: (tx: { declaration: typeof declaration; $queryRaw: typeof mocks.rawIdentity }) => unknown) => execute({ declaration, $queryRaw: mocks.rawIdentity }),
         },
     };
 });
@@ -43,6 +43,7 @@ beforeEach(() => {
     vi.resetAllMocks();
     mocks.findCompany.mockResolvedValue({ customsToken: 'encrypted-synthetic', edrpou: '12345678', isActive: true, deletedAt: null });
     mocks.findDeclaration.mockResolvedValue(null);
+    mocks.rawIdentity.mockResolvedValue([]);
     mocks.updateMany.mockResolvedValue({ count: 1 });
     mocks.findDeleted.mockResolvedValue(null);
     mocks.findSummary.mockResolvedValueOnce(null).mockResolvedValue({ updatedAt: new Date('2026-01-01') });
@@ -76,6 +77,7 @@ describe('Customs adapter (fake gateway and database)', () => {
 
     it('preserves 61.1 in a rechecked list and keeps writes scoped', async () => {
         const xml61 = '<ccd><ccd_registered>20260102T120000</ccd_registered></ccd>';
+        mocks.rawIdentity.mockResolvedValue([{id:'row-1', customsId:'synthetic-guid', mrn:null}]);
         mocks.findDeclaration.mockResolvedValue({ id: 'row-1', xmlData: JSON.stringify({ data61_1: xml61 }), summary: {id:'s1'} });
         post.mockResolvedValueOnce(gatewayXml('<response><md><guid>synthetic-guid</guid><MRN>SYNTH-1</MRN><ccd_submitted>20260102T113000</ccd_submitted><ccd_registered>20260102T120000</ccd_registered><ccd_status>R</ccd_status></md></response>'));
         expect(await loadBackgroundSyncList(companyId, fromDay, toDay)).toMatchObject({ ok: true, guids: [] });
@@ -187,6 +189,7 @@ describe('Customs adapter (fake gateway and database)', () => {
     });
 
     it('keeps an existing registration and date when optional registration and status are absent', async () => {
+        mocks.rawIdentity.mockResolvedValue([{id:'row-1',customsId:'synthetic-guid',mrn:null}]);
         mocks.findDeclaration.mockResolvedValue({
             id: 'row-1',
             date: new Date('2026-01-09'),

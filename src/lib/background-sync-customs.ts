@@ -5,6 +5,7 @@ import { CustomsService, type CustomsFailure } from '@/lib/customs-api';
 import { decrypt } from '@/lib/crypto';
 import { db } from '@/lib/db';
 import { findDeletedDeclaration } from '@/lib/deleted-declarations';
+import { resolveDeclarationIdentity } from '@/lib/declaration-identity';
 import { writeSyncedDeclaration } from '@/lib/sync-declaration-guard';
 import { updateDeclarationSummary } from '@/lib/declaration-summary';
 import { mapXmlToDeclaration } from '@/lib/xml-mapper';
@@ -105,7 +106,15 @@ export async function loadBackgroundSyncList(companyId: string, fromDay: string,
         if (!Array.isArray(response.data?.md)) return fail('INVALID_RESPONSE');
 
         const counts = { received: response.data.md.length, added: 0, updated: 0, skippedDeleted: 0 };
+        let skippedIdentityConflicts = 0;
+        const guidsByMrn = new Map<string, Set<string>>();
+        const mrnsByGuid = new Map<string, Set<string>>();
         const seen = new Set<string>();
+        const addIdentity = (map: Map<string, Set<string>>, key: string, value: string) => {
+            const values = map.get(key) ?? new Set<string>();
+            values.add(value);
+            map.set(key, values);
+        };
         const pending = new Set<string>();
         const items: Array<{
             source: CustomsListItem;
@@ -125,23 +134,43 @@ export async function loadBackgroundSyncList(companyId: string, fromDay: string,
             if (!guid || !/^[\w.:/\-]{1,128}$/.test(guid) ||
                 !submittedDate || submittedDate < dateFrom || submittedDate > dateTo ||
                 (text(source.ccd_registered) && !registeredDate)) return fail('INVALID_RESPONSE');
-            if (seen.has(guid)) continue;
-            seen.add(guid);
-            items.push({ source, guid, mrn: text(source.MRN), submittedDate, registeredDate });
+            const mrn = text(source.MRN);
+            if (mrn) {
+                addIdentity(guidsByMrn, mrn.toUpperCase(), guid.toLowerCase());
+                addIdentity(mrnsByGuid, guid.toLowerCase(), mrn.toUpperCase());
+            }
+            items.push({ source, guid, mrn, submittedDate, registeredDate });
         }
 
         for (const { source, guid, mrn, submittedDate, registeredDate } of items) {
+            const key = guid.toLowerCase();
+            if (seen.has(key)) continue;
+            const paired = mrnsByGuid.get(key);
+            if (!mrn && paired?.size === 1) continue; // Prefer the richer copy in the same response.
+            seen.add(key);
+            const pairedMrn = paired?.values().next().value;
+            if ((paired?.size ?? 0) > 1 || (pairedMrn && (guidsByMrn.get(pairedMrn)?.size ?? 0) > 1)) {
+                skippedIdentityConflicts++;
+                continue;
+            }
             const saved = await writeSyncedDeclaration(companyId, { customsId: guid, mrn }, async tx => {
-                const existing = await tx.declaration.findFirst({
-                    where: { companyId, OR: [{ customsId: guid }, ...(mrn ? [{ mrn }] : [])] },
+                const resolution = await resolveDeclarationIdentity(tx, companyId, { customsId: guid, mrn });
+                if (resolution.kind === 'conflict') return null;
+                const match = resolution.kind === 'existing' ? resolution.match : null;
+                const existing = match && await tx.declaration.findFirst({
+                    where: { companyId, id: match.id },
                     select: { id: true, xmlData: true, summary: { select: { id: true } } },
                 });
+                if (match && !existing) return null;
+                // Keep a persisted, same-identity GUID spelling when possible; exact queue
+                // keys and old links may still refer to it. A padded legacy value is trimmed.
+                const queueGuid = resolution.customsId ?? guid;
                 const ccdStatus = text(source.ccd_status);
                 const status = !ccdStatus ? undefined : ['R', '10', '11'].includes(ccdStatus) ? 'CLEARED'
                     : ['N', 'F', '90'].includes(ccdStatus) ? 'REJECTED' : 'PROCESSING';
                 const metadata = {
-                    date: registeredDate, status, customsId: guid,
-                    mrn, declarantName: text(source.ccd_decl_name),
+                    date: registeredDate, status, customsId: queueGuid,
+                    mrn: match?.mrn?.trim() ? undefined : mrn, declarantName: text(source.ccd_decl_name),
                     senderName: text(source.ccd_sender_name), recipientName: text(source.ccd_recipient_name),
                 };
                 if (existing) {
@@ -162,7 +191,7 @@ export async function loadBackgroundSyncList(companyId: string, fromDay: string,
                         },
                     });
                     return {
-                        added: false,
+                        added: false, queueGuid,
                         detailNeeded: !envelope.data61_1?.trim() || !existing.summary || !!envelope.backgroundSummaryPending,
                     };
                 }
@@ -178,20 +207,22 @@ export async function loadBackgroundSyncList(companyId: string, fromDay: string,
                         }),
                     },
                 });
-                return { added: true, detailNeeded: true };
+                return { added: true, detailNeeded: true, queueGuid };
             });
             if (!saved.applied) {
                 counts.skippedDeleted++;
                 continue;
             }
+            if (!saved.value) { skippedIdentityConflicts++; continue; }
             if (saved.value.added) counts.added++;
             else counts.updated++;
-            if (saved.value.detailNeeded) pending.add(guid);
+            if (saved.value.detailNeeded) pending.add(saved.value.queueGuid);
         }
         // Aggregate pilot diagnostics, including exclusions.
         // Never log company identifiers, declaration identifiers, tokens or response bodies.
         console.info('[background-sync] list persisted', JSON.stringify({
             fromDay, toDay, ...counts,
+            ...(skippedIdentityConflicts ? { skippedIdentityConflicts } : {}),
             archived: counts.added + counts.updated, pendingDetails: pending.size,
         }));
         // A successful, empty list is positive evidence that the period has been checked.

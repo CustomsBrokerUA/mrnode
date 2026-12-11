@@ -2,6 +2,7 @@ import 'server-only';
 
 import { randomUUID } from 'node:crypto';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
+import { resolveDeclarationIdentity } from '@/lib/declaration-identity';
 import { db } from '@/lib/db';
 import { CustomsService, type CustomsFailure } from '@/lib/customs-api';
 import { decrypt } from '@/lib/crypto';
@@ -124,16 +125,14 @@ export async function executeQueuedDeclarationRestore(job: Job): Promise<Restore
             if (await tx.deletedDeclaration.count({ where: { companyId: job.companyId, id: { not: marker.id }, OR: [
                 { mrn: marker.mrn }, ...(detail.guid ? [{ customsId: detail.guid }] : []),
             ] } })) return null;
-            const matches = await tx.declaration.findMany({
-                where: { companyId: job.companyId, OR: [
-                    { mrn: { equals: marker.mrn, mode: 'insensitive' } },
-                    ...(detail.guid ? [{ customsId: { equals: detail.guid, mode: 'insensitive' as const } }] : []),
-                ] }, select: { id: true, xmlData: true }, take: 2,
+            const identity = await resolveDeclarationIdentity(tx, job.companyId, { customsId: detail.guid, mrn: marker.mrn });
+            if (identity.kind === 'conflict') return null;
+            const present = identity.kind === 'existing' && await tx.declaration.findFirst({
+                where: { id: identity.match.id, companyId: job.companyId }, select: { id: true, xmlData: true },
             });
-            if (matches.length > 1) return null;
-            const data = { companyId: job.companyId, customsId: detail.guid, mrn: marker.mrn, xmlData: detail.xmlData,
+            if (identity.kind === 'existing' && !present) return null;
+            const data = { companyId: job.companyId, customsId: identity.customsId, mrn: identity.mrn, xmlData: detail.xmlData,
                 status: detail.status ?? current.archiveStatus, date: detail.date ?? current.archiveDate };
-            const present = matches[0];
             const stored = !present ? await tx.declaration.create({ data, select: { id: true } })
                 : !present.xmlData ? await tx.declaration.update({ data, where: { id: present.id }, select: { id: true } }) : present;
 
@@ -144,7 +143,7 @@ export async function executeQueuedDeclarationRestore(job: Job): Promise<Restore
                 data: { status: 'restored', finishedAt: new Date(), leaseId: null, leaseUntil: null, lastError: null },
             });
             if (!complete.count) throw new Error('restore lease changed; roll back');
-            return { id: stored.id, project: !present?.xmlData };
+            return { id: stored.id, project: !present || !present.xmlData };
         }, { isolationLevel: 'ReadCommitted' });
         if (!saved) return failed('Запис або доступ змінилися. Оновіть список.');
         if (saved.project) await updateDeclarationSummary(saved.id, detail.xmlData).catch(() => {});
