@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { isReportDatesFiltersPilot } from "@/lib/report-dates-filters-pilot";
 import { getArchiveDayBound } from "@/lib/report-periods";
 import { getArchivePartySummaryFilters } from "@/lib/archive-party-filters";
+import { archiveVisibleDeclaration, archiveVisibleSql } from "@/lib/archive-visibility";
 import { Prisma } from "@prisma/client";
 import { multiCompanyHydrationFilter, readMultiCompanyArchivePage, readMultiCompanyArchiveStatistics } from "@/lib/multi-company-archive";
 import { revalidatePath } from "next/cache";
@@ -72,7 +73,8 @@ export async function getDeclarations() {
     const declarations = await db.declaration.findMany({
         where: {
             companyId: effectiveCompanyId,
-            ...eeExcludeClause
+            ...eeExcludeClause,
+            ...archiveVisibleDeclaration,
         },
         select: {
             id: true,
@@ -192,7 +194,7 @@ export async function getDeclarationsPaginated(
     };
 
     // Build AND array for complex filters
-    const andConditions: any[] = [];
+    const andConditions: any[] = [archiveVisibleDeclaration];
 
     if (!showEeDeclarations) {
         andConditions.push({
@@ -508,7 +510,7 @@ export async function getArchiveStatistics(
             : { in: targetCompanyIds }
     };
 
-    const andConditions: any[] = [];
+    const andConditions: any[] = [archiveVisibleDeclaration];
 
     if (!showEeDeclarations) {
         andConditions.push({
@@ -641,7 +643,7 @@ export async function getArchiveStatistics(
     // directly on DeclarationSummary (not nested via Declaration.where.summary),
     // otherwise groupBy/aggregate won't match the filtered list.
     const summaryWhere: any = {
-        declaration: baseDeclarationWhere,
+        declaration: { ...baseDeclarationWhere, ...archiveVisibleDeclaration },
     };
 
     if (!showEeDeclarations) {
@@ -903,6 +905,7 @@ export async function getArchiveStatistics(
             FROM "DeclarationSummary" ds
             JOIN "Declaration" d ON d."id" = ds."declarationId"
             WHERE d."companyId" = ANY(${companyIdArray}::text[])
+            AND ${archiveVisibleSql(Prisma.sql`d."mrn"`, Prisma.sql`ds."declarationType"`)}
             ${eeSql}
             ${dateSql}
             ${customsOfficeSql}
@@ -928,6 +931,7 @@ export async function getArchiveStatistics(
             FROM "DeclarationSummary" ds
             JOIN "Declaration" d ON d."id" = ds."declarationId"
             WHERE d."companyId" = ANY(${companyIdArray}::text[])
+            AND ${archiveVisibleSql(Prisma.sql`d."mrn"`, Prisma.sql`ds."declarationType"`)}
             ${eeSql}
             ${dateSql}
             ${customsOfficeSql}
@@ -953,6 +957,7 @@ export async function getArchiveStatistics(
             FROM "DeclarationSummary" ds
             JOIN "Declaration" d ON d."id" = ds."declarationId"
             WHERE d."companyId" = ANY(${companyIdArray}::text[])
+            AND ${archiveVisibleSql(Prisma.sql`d."mrn"`, Prisma.sql`ds."declarationType"`)}
             ${eeSql}
             ${dateSql}
             ${customsOfficeSql}
@@ -983,7 +988,8 @@ export async function getArchiveStatistics(
         JOIN "Declaration" d ON d."id" = dh."declarationId"
         LEFT JOIN "DeclarationSummary" ds ON ds."declarationId" = d."id"
         WHERE d."companyId" = ANY(${companyIdArray}::text[])
-        ${eeSql}
+        AND ${archiveVisibleSql(Prisma.sql`d."mrn"`, Prisma.sql`ds."declarationType"`)}
+            ${eeSql}
         ${dateSql}
         ${customsOfficeSql}
         ${currencySql}
@@ -1137,7 +1143,7 @@ export async function getArchiveAutocompleteSuggestions(
         companyId: targetCompanyIds.length === 1 ? targetCompanyIds[0] : { in: targetCompanyIds },
     };
 
-    const summaryWhere: any = { declaration: baseDeclarationWhere };
+    const summaryWhere: any = { declaration: { ...baseDeclarationWhere, ...archiveVisibleDeclaration } };
 
     if (!showEeDeclarations) {
         summaryWhere.NOT = { declarationType: { endsWith: 'ЕЕ' } };
@@ -1239,7 +1245,7 @@ export async function getArchiveAutocompleteSuggestions(
     }
 
     if (field === 'hsCode') {
-        const declAnd: any[] = [];
+        const declAnd: any[] = [archiveVisibleDeclaration];
 
         if (!showEeDeclarations) {
             declAnd.push({ NOT: { summary: { declarationType: { endsWith: 'ЕЕ' } } } });
@@ -1479,7 +1485,7 @@ export async function deleteDeclaration(id: string) {
         });
 
         const { deleteDeclarationsAndRemember } = await import("@/lib/deleted-declarations");
-        const result = await deleteDeclarationsAndRemember(access.companyId, userId, { id }, 1);
+        const result = await deleteDeclarationsAndRemember(access.companyId, userId, { id, ...archiveVisibleDeclaration }, 1);
         if (!result.found) {
             await finishOperationLog({
                 id: op.id,
@@ -1735,6 +1741,7 @@ export async function deleteDeclarationsByPeriod(dateFrom: Date, dateTo: Date) {
 
         const { deleteDeclarationsAndRemember } = await import("@/lib/deleted-declarations");
         const result = await deleteDeclarationsAndRemember(access.companyId, userId, {
+            ...archiveVisibleDeclaration,
             date: { gte: startOfDay, lte: endOfDay },
         });
         if (!result.found) return { error: "Недостатньо прав для видалення." };
@@ -1866,6 +1873,7 @@ export async function deleteDeclarationsByIds(ids: string[]) {
         const selectedIds = [...new Set(ids)];
         const { deleteDeclarationsAndRemember } = await import("@/lib/deleted-declarations");
         const result = await deleteDeclarationsAndRemember(access.companyId, userId, {
+            ...archiveVisibleDeclaration,
             id: { in: selectedIds },
         }, selectedIds.length);
         if (!result.found) {

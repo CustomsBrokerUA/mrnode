@@ -1,6 +1,7 @@
 import 'server-only';
 import type { Prisma } from '@prisma/client';
 import { auth } from '@/auth';
+import { archiveVisibleDeclaration } from '@/lib/archive-visibility';
 import { db } from '@/lib/db';
 
 export const PDF_DECLARATION_ID = /^[a-zA-Z0-9-]{1,96}$/;
@@ -28,6 +29,7 @@ async function declarationWhere(id: string): Promise<Prisma.DeclarationWhereInpu
     if (!user?.id || !user.email) return null;
     return {
       id,
+      ...archiveVisibleDeclaration,
       status: 'CLEARED',
       company: {
         isActive: true,
@@ -44,6 +46,7 @@ async function declarationWhere(id: string): Promise<Prisma.DeclarationWhereInpu
   if (!user?.id || user.email?.toLowerCase() !== ownerEmail) return null;
   return {
     id,
+    ...archiveVisibleDeclaration,
     status: 'CLEARED',
     company: {
       edrpou: companyCode,

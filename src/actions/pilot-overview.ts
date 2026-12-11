@@ -1,5 +1,6 @@
 'use server';
 
+import { archiveVisibleSql } from "@/lib/archive-visibility";
 import { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import { getOverviewScope } from '@/lib/overview-access';
@@ -48,6 +49,7 @@ function overviewSelection(scope: Scope, completionDates: boolean) {
                 ${completionDates ? Prisma.sql`, s."customsCompletedAt"` : Prisma.empty}
             FROM "Declaration" d LEFT JOIN "DeclarationSummary" s ON s."declarationId" = d."id"
             WHERE d."companyId" = ${scope.companyIds[0]} AND d."status" = 'CLEARED'
+                AND ${archiveVisibleSql(Prisma.sql`d."mrn"`, Prisma.sql`s."declarationType"`)}
                 AND (${scope.showEeDeclarations} OR right(trim(coalesce(s."declarationType", '')), 2) <> 'ЕЕ')
                 AND (${guard})
         )`;

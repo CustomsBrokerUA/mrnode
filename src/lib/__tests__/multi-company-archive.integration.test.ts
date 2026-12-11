@@ -67,6 +67,10 @@ describe.runIf(enabled)('combined archive and reports on isolated PostgreSQL', (
         await seed('client-c', client, C, 300);
         await seed('foreign-b', foreign, B, 9999);
         await seed('foreign-q', foreign, '26UA123000000099Q9', 9999);
+        await seed('hidden-ts-owned', own, '26TS999000000001X1', 1234);
+        await seed('hidden-ts-shared', client, null, 777);
+        await db.declarationSummary.update({ where: { declarationId: 'hidden-ts-shared' },
+            data: { declarationType: '/  / ts', senderName: 'Лише TS' } });
         await seed('own-prev', own, prev, 40, 1, true, 19);
         await seed('client-prev', client, prev, 40, 1, true, 19);
         await seed('own-no-mrn', own, null, 0, 1, false, 22);
@@ -114,6 +118,16 @@ describe.runIf(enabled)('combined archive and reports on isolated PostgreSQL', (
             comparison: { lastPeriodCount: 1, lastPeriodValue: 40 },
         });
         expect((await workbook()).sort()).toEqual([A, B, B, C]);
+    });
+
+    it('omits TS for an exact search, one company and all companies, without deleting anything', async () => {
+        const search = await list(1, 20, { searchTerm: '26TS999000000001X1' }, null, 'desc', 'list60', [own]);
+        expect(search.total).toBe(0);
+        expect(await statistics(dates, 'list61', [own])).toMatchObject({ total: 2, totalCustomsValue: 1000 });
+        expect((await workbook([own])).sort()).toEqual([A]);
+        expect(await details('hidden-ts-owned')).toBeNull();
+        expect(await details('hidden-ts-shared')).toBeNull();
+        expect(await db.declaration.count({ where: { id: { startsWith: 'hidden-ts-' } } })).toBe(2);
     });
 
     it('intersects filters, treats wildcard characters literally, and keeps records without an MRN distinct', async () => {

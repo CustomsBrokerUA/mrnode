@@ -1,3 +1,4 @@
+import { archiveVisibleDeclaration } from '@/lib/archive-visibility';
 import { db } from '@/lib/db';
 import { getArchiveFormContext } from '@/lib/archive-form-pilot-access';
 import { extractArchiveFormBoxes } from '@/lib/archive-form-boxes';
@@ -13,7 +14,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     const context = await getArchiveFormContext();
     if (!context) return respond(null, 404);
     const row = await db.declaration.findFirst({
-        where: { id, companyId: context.companyId, company: { is: context.companyWhere } },
+        where: { id, ...archiveVisibleDeclaration, companyId: context.companyId, company: { is: context.companyWhere } },
         select: { xmlData: true },
     });
     if (!row) return respond(null, 404);
