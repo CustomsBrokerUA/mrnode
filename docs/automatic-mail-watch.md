@@ -35,5 +35,18 @@ The Node CLI above remains an alternative observer; do not schedule both.
   remains delivered. No historical sweep, no full-thread deletion, no permanent
   deletion, no change to real mail or alerts. If status publication fails, the
   canary stays in the inbox and the script retries within the active slot.
+- The Apps Script checks the same slot again at least 15 minutes after a non-inbox
+  result. Two successful searches without the expected message are required before
+  reporting non-delivery. A Gmail access or API failure is a separate result and
+  interrupts that confirmation; it does not replace a confirmed failure in the
+  same slot. Late delivery clears the incident on recheck. A confirmed Inbox hit
+  ends searches for that slot; status publication and cleanup can still retry.
+  A failed Gmail alert is retried without blocking the admin status update.
+  The trigger and Resend probe schedule remain unchanged. The automatic admin
+  status is stale after 175 minutes, allowing the two-hour cadence, one late
+  initial tick, up to two confirmation ticks, and ten minutes of reporting grace.
+  The manual-check freshness rule is unchanged.
+- To verify this logic offline, run
+  `npx vitest run src/lib/__tests__/mail-observer-bridge.test.mjs`.
 - Rollback: remove the Apps Script cleanup flag immediately, then remove
   the bridge key or restore the previous Apps Script handler if needed.
