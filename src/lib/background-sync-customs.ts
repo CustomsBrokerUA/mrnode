@@ -271,7 +271,7 @@ export async function loadBackgroundSyncDetail(companyId: string, guid: string, 
             const ccd = registrationParser.parse(xml)?.ccd;
             const observedMrn = text(ccd?.MRN ?? ccd?.mrn)?.toUpperCase();
             const observedGuid = text(ccd?.guid ?? ccd?.GUID)?.toLowerCase();
-            if (!observedMrn || observedMrn !== declaration.mrn?.trim().toUpperCase() ||
+            if (text(ccd?.ccd_status) !== 'R' || !observedMrn || observedMrn !== declaration.mrn?.trim().toUpperCase() ||
                 (observedGuid && observedGuid !== guid.trim().toLowerCase())) return fail('INVALID_RESPONSE');
         }
         const savedEnvelope: Envelope = { ...envelope, data61_1: xml, backgroundSummaryPending: true };

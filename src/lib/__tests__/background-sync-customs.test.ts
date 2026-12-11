@@ -84,6 +84,30 @@ describe('Customs adapter (fake gateway and database)', () => {
         expect(JSON.parse(updated.xmlData)).toMatchObject({ data61_1: xml61, data60_1: { guid: 'synthetic-guid' } });
     });
 
+    it('rechecks the manual requester and rejects changed status or mismatched XML without updating the archive', async () => {
+        const missing={id:'row-1',mrn:'SYNTH-1',xmlData:'{"data60_1":{}}'};
+        mocks.findDeclaration.mockResolvedValue(missing);
+        mocks.findCompany.mockResolvedValueOnce(null);
+        expect(await loadBackgroundSyncDetail(companyId,'synthetic-guid','manual-member')).toEqual({ok:true,outcome:'not-found'});
+        expect(mocks.findCompany.mock.calls[0][0]).toMatchObject({where:{userCompanies:{some:{
+            userId:'manual-member',isActive:true,role:{in:['OWNER','MEMBER']},
+        }}}});
+        expect(post).not.toHaveBeenCalled();
+        for(const xml of [
+            '<ccd><MRN>SYNTH-1</MRN><ccd_status>N</ccd_status></ccd>',
+            '<ccd><MRN>SOMEONE-ELSE</MRN><ccd_status>R</ccd_status></ccd>',
+            '<ccd><MRN>SYNTH-1</MRN><guid>another-guid</guid><ccd_status>R</ccd_status></ccd>',
+        ]) {
+            post.mockResolvedValueOnce(gatewayXml(xml));
+            expect(await loadBackgroundSyncDetail(companyId,'synthetic-guid','manual-member')).toEqual({ok:false,failure:{code:'INVALID_RESPONSE'}});
+        }
+        expect(mocks.updateMany).not.toHaveBeenCalled();
+        mocks.findDeclaration.mockResolvedValueOnce({...missing,xmlData:'<ccd><MRN>SYNTH-1</MRN></ccd>'});
+        expect(await loadBackgroundSyncDetail(companyId,'synthetic-guid','manual-member')).toEqual({ok:true,outcome:'already-present'});
+        expect(mocks.updateSummary).not.toHaveBeenCalled();
+        expect(post).toHaveBeenCalledTimes(3);
+    });
+
     it('does not call customs for an already stored detail', async () => {
         mocks.findDeclaration.mockResolvedValue({ id: 'row-1', xmlData: JSON.stringify({ data61_1: '<ccd/>' }), summary: { id: 's1' } });
         expect(await loadBackgroundSyncDetail(companyId, 'synthetic-guid')).toEqual({ ok: true, outcome: 'already-present' });
