@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SyncPage from './page';
 import { BACKGROUND_SYNC_UPDATED_EVENT } from '@/components/background-sync-indicator';
@@ -33,6 +33,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+    cleanup();
     vi.resetAllMocks();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -51,6 +52,20 @@ describe('Sync page', () => {
         expect(screen.getByText('Отримано: 9 · Додано: 0 · Оновлено: 4 · Пропущено видалені: 2')).toBeInTheDocument();
         expect(screen.getByRole('link', { name: 'Відкрити архів декларацій' })).toHaveAttribute('href', '/dashboard/archive');
         expect(screen.queryByText(manualTitle)).not.toBeInTheDocument();
+    });
+
+    it('distinguishes a failed attempt, last success and earliest retry in Kyiv time', async () => {
+        fetchStatus.mockResolvedValue(Response.json({
+            ...active, lastSuccessfulCheckAt: '2026-12-06T10:00:00Z',
+            lastAttempt: { at: '2026-12-06T10:10:00Z', kind: 'list', result: 'rate-limit', raw: 'secret-provider-info' },
+            nextCheckNotBefore: '2026-12-06T10:40:00Z',
+        }));
+        render(<SyncPage />);
+        expect(await screen.findByText('Митниця тимчасово обмежила частоту запитів')).toBeVisible();
+        expect(screen.getByText(/12:00/)).toBeVisible();
+        expect(screen.getByText(/12:10/)).toBeVisible();
+        expect(screen.getByText(/12:40/)).toBeVisible();
+        expect(screen.queryByText(/secret-provider-info/)).not.toBeInTheDocument();
     });
 
     it('opens the one-item queue in automatic status when the server returns member access', async () => {

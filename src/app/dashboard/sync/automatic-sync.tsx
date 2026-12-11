@@ -5,6 +5,21 @@ import Link from 'next/link';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui';
 import { BACKGROUND_SYNC_UPDATED_EVENT } from '@/components/background-sync-indicator';
 
+import {
+    isBackgroundSyncAttemptKind, isBackgroundSyncAttemptResult,
+    type BackgroundSyncAttemptKind, type BackgroundSyncAttemptResult,
+} from '@/lib/background-sync-diagnostics';
+
+const attemptCopy: Record<BackgroundSyncAttemptResult, string> = {
+    ok: 'Успішно',
+    'rate-limit': 'Митниця тимчасово обмежила частоту запитів',
+    transient: 'Тимчасовий збій під час синхронізації',
+    'auth-denied': 'Доступ до митниці відхилено',
+    credential: 'Не вдалося використати налаштування доступу до митниці',
+    'invalid-response': 'Формат отриманих даних не вдалося розпізнати',
+    unknown: 'Не вдалося завершити перевірку. Причину не визначено',
+};
+
 const statusCopy = {
     idle: 'Перша фонова перевірка ще не завершилася.',
     syncing: 'Завантажуємо декларації у фоні.',
@@ -26,6 +41,8 @@ type Activity = {
 type Snapshot = {
     status: keyof typeof statusCopy;
     lastSuccessfulCheckAt?: string;
+    lastAttempt?: { at: string; kind: BackgroundSyncAttemptKind; result: BackgroundSyncAttemptResult };
+    nextCheckNotBefore?: string;
     failedDetails?: number;
     refreshRetryDays?: number;
     pendingDays?: number;
@@ -57,13 +74,18 @@ function parseActivity(value: unknown): Activity | null {
 
 function parseGate(value: unknown): Gate | null {
     if (!value || typeof value !== 'object') return null;
-    const { enabled, status, lastSuccessfulCheckAt, pendingDays, pendingDetails, failedDetails, refreshRetryDays, activity } = value as Record<string, unknown>;
+    const { enabled, status, lastSuccessfulCheckAt, lastAttempt, nextCheckNotBefore, pendingDays, pendingDetails, failedDetails, refreshRetryDays, activity } = value as Record<string, unknown>;
+    const attempt = lastAttempt && typeof lastAttempt === 'object' ? lastAttempt as Record<string, unknown> : null;
     if (enabled === false) return { mode: 'manual' };
     if (enabled !== true || typeof status !== 'string' || !Object.hasOwn(statusCopy, status)) return null;
     return {
         mode: 'automatic', stale: false, snapshot: {
             status: status as Snapshot['status'],
             lastSuccessfulCheckAt: timestamp(lastSuccessfulCheckAt) ? lastSuccessfulCheckAt : undefined,
+            lastAttempt: attempt && timestamp(attempt.at) && isBackgroundSyncAttemptKind(attempt.kind)
+                && isBackgroundSyncAttemptResult(attempt.result)
+                ? { at: attempt.at, kind: attempt.kind, result: attempt.result } : undefined,
+            nextCheckNotBefore: timestamp(nextCheckNotBefore) ? nextCheckNotBefore : undefined,
             failedDetails: number(failedDetails) ? failedDetails : undefined,
             refreshRetryDays: number(refreshRetryDays) ? refreshRetryDays : undefined,
             pendingDays: number(pendingDays) ? pendingDays : undefined,
@@ -208,6 +230,24 @@ export function AutomaticSyncDashboard({ snapshot, stale }: { snapshot: Snapshot
                         {snapshot.pendingDetails !== undefined && <div>
                             <dt className="text-sm text-slate-500">Декларацій у черзі на деталі</dt>
                             <dd className="font-medium">{snapshot.pendingDetails}</dd>
+                        </div>}
+                    </dl>
+                    <dl className="grid gap-4 sm:grid-cols-2">
+                        <div>
+                            <dt className="text-sm text-slate-500">Остання спроба (Київ)</dt>
+                            <dd>{snapshot.lastAttempt ? <>
+                                <time className="font-medium" dateTime={snapshot.lastAttempt.at}>
+                                    {syncTime.format(new Date(snapshot.lastAttempt.at))}
+                                </time>
+                                <span className="block">{snapshot.lastAttempt.kind === 'list' ? 'Перевірка списку МД' : 'Завантаження деталей'}</span>
+                                <span className="block">{attemptCopy[snapshot.lastAttempt.result]}</span>
+                            </> : 'Ще не зафіксовано'}</dd>
+                        </div>
+                        {!stale && snapshot.nextCheckNotBefore && <div>
+                            <dt className="text-sm text-slate-500">Наступна фонова перевірка не раніше (Київ)</dt>
+                            <dd><time className="font-medium" dateTime={snapshot.nextCheckNotBefore}>
+                                {syncTime.format(new Date(snapshot.nextCheckNotBefore))}
+                            </time></dd>
                         </div>}
                     </dl>
                     {(snapshot.refreshRetryDays ?? 0) > 0 && (
