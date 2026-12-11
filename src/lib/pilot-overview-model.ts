@@ -12,6 +12,7 @@ export type OverviewPoint = OverviewDay & OverviewRange & {
 export type OverviewSnapshot = {
     today: string; firstDay: string | null;
     days: OverviewDay[]; verified: string[]; lastCheckedAt: string | null;
+    completionNotice?: { missingDetail: number; storedDetail: number; uncertain: number };
     completionDates?: boolean; undatedCompleted?: number;
 };
 export const isOverviewPreset = (value: unknown): value is OverviewPreset =>

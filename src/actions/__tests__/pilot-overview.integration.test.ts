@@ -190,6 +190,35 @@ describe.runIf(enabled)('overview on isolated PostgreSQL',()=>{
             await db.company.deleteMany({where:{id:{in:companies}}});
         }
     });
+    it('counts undated detail states for the authorized selection without changing registration-mode totals', async () => {
+        vi.stubEnv('MRNODE_OVERVIEW_DETAIL_NOTICE_ENABLED','1');
+        const prior = await db.userCompany.findUniqueOrThrow({where:{userId_companyId:{userId,companyId}},select:{role:true}});
+        await db.userCompany.update({where:{userId_companyId:{userId,companyId}},data:{role:'MEMBER'}});
+        const ids=['notice-list','notice-copy','notice-detail','notice-unknown','notice-ee'];
+        await db.userCompany.create({data:{userId,companyId:other,role:'VIEWER'}});
+        const add=(id:string,company:string,mrn:string,xmlData:string|null,declarationType='ІМ 40 ДЕ',customsCompletedAt?:Date)=>
+            db.declaration.create({data:{id,companyId:company,mrn,xmlData,status:'CLEARED',date:new Date('2026-11-19Z'),
+                summary:{create:{declarationType,customsCompletedAt}}}});
+        try {
+            await add(ids[0],companyId,'NOTICE-DUP','{"data60_1":{}}');
+            await add(ids[1],other,'NOTICE-DUP',xml,'ІМ 40 ДЕ',new Date('2026-11-19Z'));
+            await add(ids[2],other,'NOTICE-DETAIL',xml);
+            await add(ids[3],other,'NOTICE-UNKNOWN','{"differentData":true}');
+            await add(ids[4],other,'NOTICE-EE',null,'ІМ 40 ЕЕ');
+            const selected=[companyId,other];
+            expect(await overview.getPilotOverview(selected,companyId)).toMatchObject({
+                completionNotice:{missingDetail:2,storedDetail:3,uncertain:1},
+            });
+            expect((await overview.getPilotOverview(selected,companyId))?.completionDates).toBeUndefined();
+            await db.userCompany.update({where:{userId_companyId:{userId,companyId:other}},data:{isActive:false}});
+            expect(await overview.getPilotOverview(selected,companyId)).toBeNull();
+        } finally {
+            vi.stubEnv('MRNODE_OVERVIEW_DETAIL_NOTICE_ENABLED','0');
+            await db.userCompany.update({where:{userId_companyId:{userId,companyId}},data:{role:prior.role}});
+            await db.declaration.deleteMany({where:{id:{in:ids}}});
+            await db.userCompany.deleteMany({where:{userId,companyId:other}});
+        }
+    });
     it('rejects malformed selection or a stale active company rather than broadening scope',async()=>{
         for (const input of [[],[companyId,companyId],[''],['unknown'],[123],{id:companyId}]) {
             expect(await overview.getPilotOverview(input,companyId)).toBeNull();

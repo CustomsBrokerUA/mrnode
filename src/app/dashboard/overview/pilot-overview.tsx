@@ -29,6 +29,24 @@ const compact=(n:number)=>moneyShort.format(n)+' грн';
 
 const selectionKey = (ids: string[]) => JSON.stringify([...ids].sort());
 
+function CompletionNotice({ counts, completionDates, activeOnly }: {
+    counts: NonNullable<ScopedOverviewSnapshot['completionNotice']>; completionDates: boolean; activeOnly: boolean;
+}) {
+    if (!counts.missingDetail && !counts.storedDetail && !counts.uncertain) return null;
+    return <aside className={css.notice} role="status" aria-label="Перевірка даних оформлення">
+        <strong>Дата завершення не підтверджена для частини оформлених МД</strong>
+        <p>Це кількість за всю історію вибраних компаній, а не за вибраний період.</p>
+        {counts.missingDetail > 0 && <>
+            <p>Немає завантажених деталей: {fmt.format(counts.missingDetail)}.</p>
+            <p>Відкрий потрібну компанію як активну та перевір розділ «Синхронізація». Якщо доступний блок «Декларації без деталей», вибери лише потрібну МД і натисни «Завантажити деталі». Якщо синхронізація автоматична, перевір «Стан синхронізації» і показник «Декларацій у черзі на деталі». Кнопки для ручного завантаження там немає.</p>
+            {activeOnly && <Link className={css.outline} href="/dashboard/sync">Синхронізація активної компанії</Link>}
+        </>}
+        {counts.storedDetail > 0 && <p>Деталі збережено, але дата оформлення для звіту не підтверджена: {fmt.format(counts.storedDetail)}. Ручне завантаження відсутніх деталей цього не вирішує.</p>}
+        {counts.uncertain > 0 && <p>Не вдалося однозначно визначити, чи є деталі: {fmt.format(counts.uncertain)}.</p>}
+        <p>{completionDates ? 'Ці МД не включено до підсумків за датою оформлення.' : 'Це попередження не змінює дати й суми поточного огляду.'}</p>
+    </aside>;
+}
+
 export default function PilotOverview({snapshot}:{snapshot:ScopedOverviewSnapshot}) {
     const [current,setCurrent]=useState<ScopedOverviewSnapshot | null>(snapshot);
     const [loading,setLoading]=useState(false);
@@ -59,7 +77,7 @@ export default function PilotOverview({snapshot}:{snapshot:ScopedOverviewSnapsho
                 <p className={css.muted}>{(current ?? snapshot).completionDates
                     ? 'Дата в огляді — день завершення митного оформлення за даними митниці (за Києвом).'
                     : 'Дата в огляді — дата реєстрації МД. Якщо її немає, використовуємо збережену дату декларації.'}</p>
-                {current?.completionDates && undatedCompleted > 0 &&
+                {current?.completionDates && !current.completionNotice && undatedCompleted > 0 &&
                     <p role="status" className={css.muted}>МД зі статусом «Оформлена» без підтвердженої дати оформлення: {fmt.format(undatedCompleted)}. Не включено до підсумків за період.</p>}
                 {current && <p className={css.muted}>Компанії в огляді: {current.companies.map(company=>company.name).join(', ')}.</p>}
             </div>
@@ -69,6 +87,7 @@ export default function PilotOverview({snapshot}:{snapshot:ScopedOverviewSnapsho
                 <small className={css.muted}>Фільтр огляду не змінює активну компанію.</small>
             </div>}
         </header>
+        {current?.completionNotice && <CompletionNotice counts={current.completionNotice} completionDates={current.completionDates === true} activeOnly={current.companyIds.length === 1 && current.companyIds[0] === current.companyId} />}
         {loading ? <p role="status">Завантаження огляду для вибраних компаній…</p> :
             current ? <OverviewContent key={selectionKey(current.companyIds)} snapshot={current}/> :
                 <p role="alert">Не вдалося відкрити огляд вибраних компаній. Вибери компанії ще раз або онови сторінку.</p>}
