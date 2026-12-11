@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { Button, Input, Textarea } from '@/components/ui';
+import React, { useState, useEffect, useRef } from 'react';
+import { Button, Textarea } from '@/components/ui';
 import { MessageSquare, Send, Edit2, Trash2, X } from 'lucide-react';
 import { getCommentsByDeclarationId, createComment, updateComment, deleteComment } from '@/actions/comments';
 
@@ -14,29 +14,44 @@ type Comment = {
 
 export default function DeclarationComments({ declarationId }: { declarationId: string }) {
     const [comments, setComments] = useState<Comment[]>([]);
+    const [canWrite, setCanWrite] = useState(false);
+    const loadVersion = useRef(0);
+    const activeDeclaration = useRef<string | null>(null);
     const [loading, setLoading] = useState(true);
     const [newComment, setNewComment] = useState('');
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [editingId, setEditingId] = useState<string | null>(null);
     const [editText, setEditText] = useState('');
 
-    // Load comments
-    useEffect(() => {
-        loadComments();
-    }, [declarationId]);
-
     const loadComments = async () => {
+        if (activeDeclaration.current !== declarationId) return;
+        const version = ++loadVersion.current;
         setLoading(true);
-        const result = await getCommentsByDeclarationId(declarationId);
-        if (result.success && result.data) {
-            setComments(result.data);
+        setCanWrite(false);
+        try {
+            const result = await getCommentsByDeclarationId(declarationId);
+            if (version !== loadVersion.current) return;
+            setComments(result.success ? result.data : []);
+            setCanWrite(result.success && result.canWrite);
+        } catch {
+            if (version === loadVersion.current) setComments([]);
+        } finally {
+            if (version === loadVersion.current) setLoading(false);
         }
-        setLoading(false);
     };
+
+    useEffect(() => {
+        activeDeclaration.current = declarationId;
+        setComments([]);
+        setEditingId(null);
+        setNewComment('');
+        void loadComments();
+        return () => { activeDeclaration.current = null; loadVersion.current++; };
+    }, [declarationId]);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!newComment.trim() || isSubmitting) return;
+        if (!canWrite || !newComment.trim() || isSubmitting) return;
 
         setIsSubmitting(true);
         const result = await createComment(declarationId, newComment);
@@ -55,7 +70,7 @@ export default function DeclarationComments({ declarationId }: { declarationId: 
     };
 
     const handleUpdate = async (commentId: string) => {
-        if (!editText.trim()) return;
+        if (!canWrite || !editText.trim()) return;
 
         const result = await updateComment(commentId, editText);
         if (result.success) {
@@ -68,7 +83,7 @@ export default function DeclarationComments({ declarationId }: { declarationId: 
     };
 
     const handleDelete = async (commentId: string) => {
-        if (!confirm('Ви впевнені, що хочете видалити цей коментар?')) return;
+        if (!canWrite || !confirm('Ви впевнені, що хочете видалити цей коментар?')) return;
 
         const result = await deleteComment(commentId);
         if (result.success) {
@@ -99,7 +114,7 @@ export default function DeclarationComments({ declarationId }: { declarationId: 
             </div>
 
             {/* Add comment form */}
-            <div className="p-4 border-b border-slate-200">
+            {canWrite && <div className="p-4 border-b border-slate-200">
                 <form onSubmit={handleSubmit} className="space-y-3">
                     <Textarea
                         placeholder="Додати коментар..."
@@ -119,7 +134,7 @@ export default function DeclarationComments({ declarationId }: { declarationId: 
                         </Button>
                     </div>
                 </form>
-            </div>
+            </div>}
 
             {/* Comments list */}
             <div className="divide-y divide-slate-200">
@@ -136,7 +151,7 @@ export default function DeclarationComments({ declarationId }: { declarationId: 
                 ) : (
                     comments.map((comment) => (
                         <div key={comment.id} className="p-4 hover:bg-slate-50 transition-colors">
-                            {editingId === comment.id ? (
+                            {canWrite && editingId === comment.id ? (
                                 <div className="space-y-3">
                                     <Textarea
                                         value={editText}
@@ -178,10 +193,11 @@ export default function DeclarationComments({ declarationId }: { declarationId: 
                                                 )}
                                             </p>
                                         </div>
-                                        <div className="flex items-center gap-2">
+                                        {canWrite && <div className="flex items-center gap-2">
                                             <Button
                                                 variant="ghost"
                                                 size="sm"
+                                                aria-label="Редагувати коментар"
                                                 onClick={() => handleEdit(comment)}
                                                 className="h-8 w-8 p-0"
                                             >
@@ -190,12 +206,13 @@ export default function DeclarationComments({ declarationId }: { declarationId: 
                                             <Button
                                                 variant="ghost"
                                                 size="sm"
+                                                aria-label="Видалити коментар"
                                                 onClick={() => handleDelete(comment.id)}
                                                 className="h-8 w-8 p-0 text-red-600 hover:text-red-700 hover:bg-red-50"
                                             >
                                                 <Trash2 className="w-4 h-4" />
                                             </Button>
-                                        </div>
+                                        </div>}
                                     </div>
                                 </>
                             )}
