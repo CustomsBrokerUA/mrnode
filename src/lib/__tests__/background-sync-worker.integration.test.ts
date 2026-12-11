@@ -78,6 +78,13 @@ describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
                 status:'CLEARED',date:now,xmlData:id===c?'<ccd><ccd_status>R</ccd_status></ccd>':'{"data60_1":{}}'}});
             expect(await listMissingAutomaticDetails()).toMatchObject({companyId,items:[{id:a},{id:b}],needsToken:false});
             expect(await listMissingAutomaticDetails(b.toUpperCase())).toMatchObject({items:[{id:b}]});
+            const duplicateId='fixture-duplicate-guid';
+            await db.declaration.create({data:{id:duplicateId,companyId,customsId:a.toUpperCase(),mrn:'fixture-other-mrn',
+                status:'CLEARED',date:now,xmlData:'<ccd/>'}});
+            expect(await queueSingleAutomaticDetail(companyId,a)).toMatchObject({ok:false,message:expect.stringContaining('кілька записів')});
+            expect(await listMissingAutomaticDetails(a)).toMatchObject({companyId,items:[]});
+            await db.declaration.delete({where:{id:duplicateId}});
+
             expect(await queueSingleAutomaticDetail(otherCompanyId,a)).toMatchObject({ok:false});
             expect(await queueSingleAutomaticDetail(companyId,c)).toMatchObject({ok:false});
             await db.backgroundSyncDetail.create({data:{companyId,guid:b,priorityDay:'2026-12-06',retryAt:now}});
