@@ -216,6 +216,52 @@ describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
         expect(await worker.getBackgroundSyncStatus(companyId)).toEqual({ enabled: false });
     });
 
+    it.each(['worker-only', 'browser-return', 'dormant-until-browser'])('resumes a paused calendar window without repeating closed days (%s)', async (mode) => {
+        vi.setSystemTime(new Date('2026-12-09T12:00:00Z'));
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_PILOT_UNTIL', '2026-12-09T20:00:00Z');
+        gateway.list.mockResolvedValue({ ok: true, guids: [], counts: zeroCounts });
+        await worker.recordBackgroundSyncPresence(companyId, fakeToken);
+        await worker.runBackgroundSyncTick();
+        expect(gateway.list).toHaveBeenLastCalledWith(companyId, '2026-12-03', '2026-12-09');
+
+        const dates = ['2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12'];
+        const checkpoints = () => db.backgroundSyncDay.findMany({
+            where: { companyId, day: { in: dates } }, orderBy: { day: 'asc' },
+            select: { day: true, closed: true, verifiedAt: true },
+        });
+        const saved = await checkpoints();
+        expect(saved.map(({ day, closed }) => [day, closed])).toEqual([
+            ['2026-12-08', true], ['2026-12-09', false],
+        ]);
+
+        // The pilot is expired during the pause; an ordinary tick must do nothing.
+        vi.setSystemTime(new Date('2026-12-12T09:00:00Z'));
+        await worker.runBackgroundSyncTick();
+        expect(gateway.list).toHaveBeenCalledTimes(1);
+        expect(await checkpoints()).toEqual(saved);
+
+        // Re-enable the same company without resetting the saved checkpoint cursor.
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_PILOT_UNTIL', '2026-12-13T20:00:00Z');
+        if (mode === 'dormant-until-browser') {
+            // An already-idle company has no due job. Opening the app wakes it.
+            await db.backgroundSyncState.update({ where: { companyId }, data: { nextRunAt: null } });
+            await worker.runBackgroundSyncTick();
+            expect(gateway.list).toHaveBeenCalledTimes(1);
+            expect(await checkpoints()).toEqual(saved);
+        }
+        if (mode !== 'worker-only') await worker.recordBackgroundSyncPresence(companyId, fakeToken);
+        await worker.runBackgroundSyncTick();
+        expect(gateway.list).toHaveBeenCalledTimes(2);
+        expect(gateway.list).toHaveBeenLastCalledWith(companyId, '2026-12-09', '2026-12-12');
+        const restored = await checkpoints();
+        expect(restored[0]).toEqual(saved[0]);
+        expect(restored.slice(1)).toEqual(dates.slice(1).map((day) => ({
+            day, closed: day !== '2026-12-12', verifiedAt: new Date('2026-12-12T09:00:00Z'),
+        })));
+        await worker.runBackgroundSyncTick();
+        expect(gateway.list).toHaveBeenCalledTimes(2);
+    });
+
     it('skips a matching code if the company becomes inactive or deleted', async () => {
         vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_IDS', undefined);
         vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_CODES', allowedCode);
