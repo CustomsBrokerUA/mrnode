@@ -201,6 +201,8 @@ function classify(failure: Failure, attempt: number, now: Date) {
     return {
         blocked: false, retryAt, gateUntil: first.retry && first.reason === 'rate-limit' ? retryAt : null,
         diagnostic: first.retry ? first.reason : failure.code === 'INVALID_RESPONSE' ? 'invalid-response' as const
+            : failure.origin === 'http' && failure.status === 400 && failure.code === 'INITIATOR_NOT_REGISTERED'
+                ? 'initiator-not-registered' as const
             : failure.origin === 'http' && failure.code === 'REQUEST_FORMAT' ? 'request-format' as const
             : failure.origin === 'http' ? 'request-rejected' as const : 'unknown' as const,
     };
