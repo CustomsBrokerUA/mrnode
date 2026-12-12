@@ -4,7 +4,6 @@ import { createRequire } from 'node:module';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { closeDueHistoricalAliasPilot } from '@/lib/historical-alias-expiry';
 import { conflictsWithLocalAliasRestore, touchesLocalAliasGroup, localAliasMutationGuardEnabled } from '@/lib/local-alias-mutation-guard';
 
 vi.mock('server-only',()=>({}));
@@ -19,6 +18,7 @@ describe.runIf(localAliasMutationGuardEnabled())('owner-scoped activation with s
     const sampleDate=new Date('2026-11-10T12:00:00Z');
     const env={...process.env,MRNODE_HISTORICAL_ALIAS_COMPANY_CODE:'00912322',MRNODE_HISTORICAL_ALIAS_PILOT:'1',
         MRNODE_HISTORICAL_ALIAS_PILOT_UNTIL:new Date(Math.floor(Date.now()/1000)*1000+3_600_000).toISOString().replace('.000Z','Z')};
+    let closeDueHistoricalAliasPilot:typeof import('@/lib/historical-alias-expiry').closeDueHistoricalAliasPilot;
     let db:typeof import('@/lib/db').db;
     let inspect:typeof import('@/lib/customs-completion').inspectStoredCompletion;
     const execute=(mode:string,review?:unknown,override?:Partial<typeof scope>,withEnv=env)=>run(db,inspect,{...scope,...override},mode,{key,env:withEnv,review});
@@ -32,6 +32,7 @@ describe.runIf(localAliasMutationGuardEnabled())('owner-scoped activation with s
     };
     beforeAll(async()=>{
         ({db}=await import('@/lib/db'));
+        ({closeDueHistoricalAliasPilot}=await import('@/lib/historical-alias-expiry'));
         ({inspectStoredCompletion:inspect}=await import('@/lib/customs-completion'));
         const migrations=['20261212114000_historical_alias_pilot_empty','20261212190000_historical_alias_pilot_close'];
         for (const migration of migrations) {

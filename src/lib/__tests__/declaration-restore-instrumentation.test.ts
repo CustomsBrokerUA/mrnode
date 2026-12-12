@@ -1,10 +1,11 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ startRestore: vi.fn(), startMailProbe: vi.fn(), startBackground: vi.fn(), scope: vi.fn() }));
+const mocks = vi.hoisted(() => ({ startRestore: vi.fn(), startMailProbe: vi.fn(), startBackground: vi.fn(), startAliasExpiry: vi.fn(), scope: vi.fn() }));
 vi.mock('../invite-mail-probe-worker', () => ({ startInviteMailProbeWorker: mocks.startMailProbe }));
 vi.mock('../declaration-restore-worker', () => ({ startDeclarationRestoreWorker: mocks.startRestore }));
 vi.mock('../background-sync-worker', () => ({ startBackgroundSyncWorker: mocks.startBackground }));
+vi.mock('../historical-alias-expiry', () => ({ startHistoricalAliasExpiryWorker: mocks.startAliasExpiry }));
 vi.mock('../background-sync-config', () => ({ getBackgroundSyncCompanyWhere: mocks.scope }));
 
 import { register } from '@/instrumentation';
@@ -23,6 +24,7 @@ it('starts the explicit-request worker without a background Customs pilot allowl
     await register();
     expect(mocks.startRestore).toHaveBeenCalledTimes(1);
     expect(mocks.startBackground).not.toHaveBeenCalled();
+    expect(mocks.startAliasExpiry).toHaveBeenCalledTimes(1);
 });
 
 it('does not start the restore consumer under test, during build, or in the edge runtime', async () => {
@@ -36,6 +38,7 @@ it('does not start the restore consumer under test, during build, or in the edge
     vi.stubEnv('NEXT_RUNTIME', 'edge');
     await register();
     expect(mocks.startRestore).not.toHaveBeenCalled();
+    expect(mocks.startAliasExpiry).not.toHaveBeenCalled();
 });
 
 it('starts the mail probe only when opted in on a running Node server', async () => {
