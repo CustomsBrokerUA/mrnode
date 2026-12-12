@@ -4,6 +4,7 @@ import { archiveVisibleSql } from "@/lib/archive-visibility";
 import { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import { getOverviewScope } from '@/lib/overview-access';
+import { readLocalAliasHiddenIds } from '@/lib/local-alias-read-pilot';
 import { overviewCanonicalSelection } from '@/lib/multi-company-archive';
 import { currentOverviewDay, isOverviewRange, parseOverviewDay, type OverviewDay, type OverviewRange, type OverviewSnapshot } from '@/lib/pilot-overview-model';
 import { readOverviewPayments } from '@/lib/pilot-overview-payments';
@@ -39,9 +40,9 @@ function authorization(scope: Scope) {
 }
 const useCompletionDates = () => process.env.MRNODE_OVERVIEW_COMPLETION_DATES_ENABLED === "1";
 
-function overviewSelection(scope: Scope, completionDates: boolean) {
+function overviewSelection(scope: Scope, completionDates: boolean, fixtureExcluded?: string[]) {
     const guard = authorization(scope);
-    if (scope.companyIds.length > 1) return overviewCanonicalSelection(scope, guard, completionDates);
+    if (scope.companyIds.length > 1) return overviewCanonicalSelection({...scope,localAliasExcluded:fixtureExcluded}, guard, completionDates);
     return Prisma.sql`
         WITH selected AS (
             SELECT d."id", d."mrn", d."customsId", d."date", s."registeredDate",
@@ -49,6 +50,7 @@ function overviewSelection(scope: Scope, completionDates: boolean) {
                 ${completionDates ? Prisma.sql`, s."customsCompletedAt"` : Prisma.empty}
             FROM "Declaration" d LEFT JOIN "DeclarationSummary" s ON s."declarationId" = d."id"
             WHERE d."companyId" = ${scope.companyIds[0]} AND d."status" = 'CLEARED'
+                ${fixtureExcluded ? Prisma.sql`AND NOT (d.id = ANY(${fixtureExcluded}::text[]))` : Prisma.empty}
                 AND ${archiveVisibleSql(Prisma.sql`d."mrn"`, Prisma.sql`s."declarationType"`)}
                 AND (${scope.showEeDeclarations} OR right(trim(coalesce(s."declarationType", '')), 2) <> 'ЕЕ')
                 AND (${guard})
@@ -77,9 +79,9 @@ const listOnly = Prisma.sql`(d."xmlData" IS NULL OR d."xmlData" ~ '^[[:space:]]*
     OR (d."xmlData" ~ ${'^[[:space:]]*[{][[:space:]]*"data60_1"[[:space:]]*:[[:space:]]*[{]'}
         AND d."xmlData" !~ ${'"data61_1"[[:space:]]*:'}))`;
 
-async function readCompletionNotice(access: Scope) {
+async function readCompletionNotice(access: Scope, fixtureExcluded?: string[]) {
     const rows = await db.$queryRaw<[{ missingDetail: number; storedDetail: number; uncertain: number }]>(Prisma.sql`
-        ${overviewSelection(access, true)},
+        ${overviewSelection(access, true, fixtureExcluded)},
         ambiguous_guid AS MATERIALIZED (
             SELECT "companyId", lower("customsId") AS guid FROM "Declaration"
             WHERE "companyId" = ANY(${access.companyIds}::text[]) AND "customsId" IS NOT NULL
@@ -120,10 +122,11 @@ export async function getPilotOverview(selection?: unknown, expectedActive?: unk
     if (!access) return null;
     const today = currentOverviewDay();
     const completionDates = useCompletionDates();
+    const fixtureExcluded = await readLocalAliasHiddenIds(access.email,access.companyIds);
     const date = overviewDate(completionDates);
     const [groups, coverage, status, completionNotice] = await Promise.all([
         db.$queryRaw<Array<Omit<OverviewDay, 'day'> & { day: string | null }>>(Prisma.sql`
-            ${overviewSelection(access, completionDates)}
+            ${overviewSelection(access, completionDates, fixtureExcluded)}
             SELECT to_char(${date}::date, 'YYYY-MM-DD') AS day,
                 count(*)::int AS count,
                 count(*) FILTER (WHERE upper(left(trim("declarationType"),2)) IN ('ІМ','IM'))::int AS imports,
@@ -151,7 +154,7 @@ export async function getPilotOverview(selection?: unknown, expectedActive?: unk
             WHERE "companyId" = ANY(${access.companyIds}::text[]) AND (${authorization(access)})
         `),
         process.env.MRNODE_OVERVIEW_DETAIL_NOTICE_ENABLED === '1'
-            ? readCompletionNotice(access).catch(() => null) : Promise.resolve(null),
+            ? readCompletionNotice(access, fixtureExcluded).catch(() => null) : Promise.resolve(null),
     ]);
     if (!status[0]?.allowed) return null;
     const data = groups.filter((row): row is OverviewDay => row.day !== null);
@@ -171,9 +174,10 @@ export async function getPilotOverviewDeclarations(range: unknown, page: unknown
     const access = await getOverviewScope(selection, companyId);
     if (!access) return null;
     const completionDates = useCompletionDates();
+    const fixtureExcluded = await readLocalAliasHiddenIds(access.email,access.companyIds);
     const date = overviewDate(completionDates);
     const result = await db.$queryRaw<{ rows: StoredRow[]; total: number; allowed: boolean }[]>(Prisma.sql`
-        ${overviewSelection(access, completionDates)},
+        ${overviewSelection(access, completionDates, fixtureExcluded)},
         matching AS (
             SELECT "id", coalesce("mrn","customsId") AS number, ${date} AS date,
                 to_char(${date}::date,'YYYY-MM-DD') AS day,
@@ -197,10 +201,11 @@ export async function getPilotOverviewPayments(range: unknown, companyId: unknow
     if (!access) return {ok:false,reason:'unavailable'};
     const since = Date.now();
     const completionDates = useCompletionDates();
+    const fixtureExcluded = await readLocalAliasHiddenIds(access.email,access.companyIds);
     const date = overviewDate(completionDates);
     // Resolve winners only once; hydrate raw details from their IDs in bounded batches.
     const result = await db.$queryRaw<{ allowed: boolean; ids: { id:string;day:string }[] }[]>(Prisma.sql`
-        ${overviewSelection(access, completionDates)},
+        ${overviewSelection(access, completionDates, fixtureExcluded)},
         matching AS (
             SELECT "id", to_char(${date}::date, 'YYYY-MM-DD') AS day
             FROM selected WHERE ${rangeBounds(range, date)} ORDER BY "id" LIMIT ${PAYMENT_LIMIT+1}

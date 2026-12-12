@@ -85,9 +85,9 @@ ambiguous pairs, and a separate declaration without details. All identifiers,
 dates, details, and amounts in the fixture are synthetic; no backup was
 downloaded or copied. The dry-run script is read-only. Separately, the test
 uses the real Archive, Overview, payment and XLSX paths on a disposable DB,
-comparing before/after projections by deleting only its synthetic short copies.
-This establishes the expected output of a future alias batch, not proof that
-batch activation has happened. The ready XLSX rows and payment amounts must
+comparing before/active/rollback views using a temporary batch of links, not
+deleting any physical declarations. This is a rehearsal, not production
+activation. The ready XLSX rows and payment amounts must
 not change. The test must be run only against a freshly created loopback
 `mrnode_duplicate_dry_run` database after Prisma schema push:
 
@@ -114,3 +114,23 @@ treat a genuinely different code as equivalent. The synthetic suite also
 includes a wrong regime and a malformed type. Qualification still requires
 fresh confirmation of the complete detail and unchanged evidence under the
 company lock, not merely the aggregate shape observed in this recheck.
+
+## Reversible one-company rehearsal
+
+The local integration suite signs an exact preview, including company scope,
+both versions' records, and hashes of stored details. A batch is limited to
+32 approved pairs. The application rejects a stale proof even when the
+number of candidates is unchanged. The test forces failure during the second
+insert and verifies that neither half of the batch survives. A rollback receipt
+binds the complete active mapping to the same scope; a wrong receipt has no
+effect. Live declaration and comment records are never deleted by the apply
+or rollback operation.
+
+The real Archive, dashboard, and XLSX routes are used with the adapter
+enabled only in the test runtime and exact disposable local database. The
+test covers selecting the pilot company alone and alongside a second company.
+The pilot view moves from 95 to 63 visible rows and back, with all 95 physical
+rows still present; all 124 workbook rows and historical payment totals stay
+unchanged. Before any working-site rollout, verify both original links,
+PDF and comments for current/revoked roles, add a reviewed durable activation
+and rollback path, and obtain company-owner authorization and release approval.

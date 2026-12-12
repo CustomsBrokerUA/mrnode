@@ -8,6 +8,7 @@ export interface MultiCompanyArchiveScope {
     activeCompanyId: string;
     email: string;
     showEeDeclarations: boolean;
+    localAliasExcluded?: string[];
 }
 
 export type MultiCompanyArchiveFilters = Partial<Record<
@@ -56,6 +57,7 @@ function selection(scope: MultiCompanyArchiveScope, filters: MultiCompanyArchive
             WHERE uc."companyId" = d."companyId" AND uc."isActive" AND u."email" = ${scope.email}
         )`,
     ];
+    if (scope.localAliasExcluded?.length) conditions.push(Prisma.sql`NOT (d.id=ANY(${scope.localAliasExcluded}::text[]))`);
     if (overviewGuard) conditions.push(overviewGuard, Prisma.sql`d."status" = 'CLEARED'`);
     if (!scope.showEeDeclarations && overviewGuard) {
         conditions.push(Prisma.sql`right(trim(coalesce(ds."declarationType", '')), 2) <> 'ЕЕ'`);

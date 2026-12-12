@@ -52,11 +52,9 @@ function matchesStoredDetail(raw,guid,mrn) {
 }
 const sameStamp = (a,b) => !!a && !!b && a.getTime() === b.getTime();
 
-async function dryRun(db, inspectStoredCompletion, {companyId, from, to, max}) {
-    return db.$transaction(async tx => {
-        await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-        await tx.$executeRaw`SET LOCAL statement_timeout = '10s'`;
-        await tx.$executeRaw`SET LOCAL lock_timeout = '1s'`;
+// Internal reader. Only the loopback-gated rehearsal may collect candidate IDs;
+// the normal dry-run never emits them. Its caller owns the transaction.
+async function inspectInTransaction(tx, inspectStoredCompletion, {companyId, from, to, max}, collect) {
         const company = await tx.company.findFirst({where:{
             id:companyId,isActive:true,deletedAt:null,userCompanies:{some:{isActive:true}},
         },select:{syncSettings:true}});
@@ -76,7 +74,8 @@ async function dryRun(db, inspectStoredCompletion, {companyId, from, to, max}) {
             ), mrn_counts AS (
                 SELECT mrn,count(*)::int AS size FROM norm WHERE mrn IN (SELECT mrn FROM candidates) GROUP BY mrn
             )
-            SELECT p.guid,p.mrn,p.size,g.size AS "guidSize",m.size AS "mrnSize", d.id,d.date,d.status,
+            SELECT p.guid,p.mrn,p.size,g.size AS "guidSize",m.size AS "mrnSize", d.id,d.date,d.status,d."updatedAt" AS "recordVersion", s."registeredDate" AS "registeredDate",
+                s."customsValue" AS "customsValue", s."invoiceValueUah" AS "invoiceValueUah",
                 CASE WHEN octet_length(d."xmlData")<=262144 THEN d."xmlData" END AS raw,
                 s."customsCompletedAt" AS "completion", s."declarationType" AS "type",
                 EXISTS(SELECT 1 FROM "DeclarationComment" c WHERE c."declarationId"=d.id) AS "hasComments",
@@ -120,6 +119,7 @@ async function dryRun(db, inspectStoredCompletion, {companyId, from, to, max}) {
             if (winner.date.toISOString().slice(0,10)!==loser.date.toISOString().slice(0,10)) counts.changedArchiveDay++;
             if (loser.hasComments || loser.hasHsCodes || loser.hasSummary) counts.withPreservedRelations++;
             excluded.push(loser.id);
+            if (collect) collect({short:loser,full:winner});
         }
         const range = col => from ? Prisma.sql`(${col})::date BETWEEN ${from}::date AND ${to}::date` : Prisma.sql`true`;
         const [metrics] = await tx.$queryRaw(Prisma.sql`
@@ -166,6 +166,13 @@ async function dryRun(db, inspectStoredCompletion, {companyId, from, to, max}) {
         return {mode:'dry-run', incomplete:false, counts, metrics:{
             archiveDateOrRegistration:empty,overviewRegistration:empty,overviewCompletion:empty,...metrics?.report,
         }, changedMonths:metrics?.changedMonths ?? []};
+}
+async function dryRun(db, inspectStoredCompletion, scope) {
+    return db.$transaction(async tx => {
+        await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+        await tx.$executeRaw`SET LOCAL statement_timeout = '10s'`;
+        await tx.$executeRaw`SET LOCAL lock_timeout = '1s'`;
+        return inspectInTransaction(tx,inspectStoredCompletion,scope);
     },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead,timeout:20_000});
 }
 
@@ -181,4 +188,4 @@ async function main() {
     } finally { await db.$disconnect(); }
 }
 if(require.main===module) main().catch(()=>{ console.error('Duplicate dry-run stopped safely. Use an isolated local company snapshot and valid bounds.'); process.exitCode=1; });
-module.exports={dryRun,options,listOnly};
+module.exports={dryRun,options,listOnly,inspectInTransaction};
