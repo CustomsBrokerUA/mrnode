@@ -37,7 +37,8 @@ describe.runIf(localAliasMutationGuardEnabled())('owner-scoped activation with s
         await db.$transaction(async tx=>{for(const stmt of ddl)await tx.$executeRawUnsafe(stmt);});
         await db.company.create({data:{id:companyId,name:'Synthetic company',edrpou:'00912322'}});
         await db.user.createMany({data:[
-            {id:operatorId,email:'pilot-admin@example.test',role:'ADMIN'},
+            {id:operatorId,email:'andrii@brokerua.com',role:'BROKER'},
+            {id:'pilot-other-admin',email:'pilot-other-admin@example.test',role:'ADMIN'},
             {id:ownerId,email:'pilot-owner@example.test'},
         ]});
         await db.userCompany.create({data:{userId:ownerId,companyId,role:'OWNER'}});
@@ -55,6 +56,7 @@ describe.runIf(localAliasMutationGuardEnabled())('owner-scoped activation with s
     });
     it('fails closed for the wrong company, non-admin, bad window or changed count',async()=>{
         expect(await execute('preview',undefined,{operatorId:ownerId})).toEqual({ok:false,reason:'scope-or-role-denied'});
+        expect(await execute('preview',undefined,{operatorId:'pilot-other-admin'})).toEqual({ok:false,reason:'scope-or-role-denied'});
         expect(await execute('preview',undefined,{expectedPairs:2})).toEqual({ok:false,reason:'candidate-count-changed'});
         expect(await execute('preview',undefined,undefined,{...env,MRNODE_HISTORICAL_ALIAS_COMPANY_CODE:'00912323'})).toEqual({ok:false,reason:'scope-or-role-denied'});
         expect(await execute('preview',undefined,undefined,{...env,MRNODE_HISTORICAL_ALIAS_PILOT_UNTIL:'2032-12-10T12:00:00Z'})).toEqual({ok:false,reason:'not-armed-or-invalid-window'});
@@ -74,6 +76,9 @@ describe.runIf(localAliasMutationGuardEnabled())('owner-scoped activation with s
         expect(preview).toMatchObject({ok:true,expiresMs:expect.any(Number),digest:expect.stringMatching(/^[a-f0-9]{64}$/)});
         expect(JSON.stringify(preview)).not.toMatch(/pilot-full|pilot-short|FIXTURE-GUARD-GUID|00UA0|pilot-guard-owner/);
         expect(await execute('activate',{...preview,expiresMs:Date.now()-1})).toEqual({ok:false,reason:'invalid-review'});
+        await db.user.update({where:{id:operatorId},data:{email:'pilot-former-admin@example.test',role:'ADMIN'}});
+        try {expect(await execute('activate',preview)).toEqual({ok:false,reason:'scope-or-role-denied'});}
+        finally{await db.user.update({where:{id:operatorId},data:{email:'andrii@brokerua.com',role:'BROKER'}});}
         await db.userCompany.updateMany({where:{companyId,userId:ownerId},data:{role:'MEMBER'}});
         try {expect(await execute('activate',preview)).toEqual({ok:false,reason:'scope-or-role-denied'});}
         finally{await db.userCompany.updateMany({where:{companyId,userId:ownerId},data:{role:'OWNER'}});}
