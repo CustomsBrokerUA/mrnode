@@ -2,7 +2,7 @@
 
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
-import { lockDeclarationChanges } from "@/lib/deleted-declarations";
+import { lockDeclarationChanges } from "@/lib/declaration-change-lock";
 import { revalidatePath } from "next/cache";
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';

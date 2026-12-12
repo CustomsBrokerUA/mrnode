@@ -3,8 +3,6 @@ import { getAccountDeletionImpact } from './user';
 
 const fixture = vi.hoisted(() => ({ auth: vi.fn(), findUnique: vi.fn(), count: vi.fn() }));
 vi.mock('@/auth', () => ({ auth: fixture.auth }));
-// The read-only preview does not acquire the destructive action's database lock.
-vi.mock('@/lib/deleted-declarations', () => ({ lockDeclarationChanges: vi.fn() }));
 vi.mock('@/lib/db', () => ({ db: { user: { findUnique: fixture.findUnique }, userCompany: { count: fixture.count } } }));
 
 beforeEach(() => {

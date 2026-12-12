@@ -2,6 +2,8 @@ import 'server-only';
 
 import type { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
+import { lockDeclarationChanges } from '@/lib/declaration-change-lock';
+export { lockDeclarationChanges } from '@/lib/declaration-change-lock';
 
 type Refs = { customsId?: string | null; mrn?: string | null };
 const GUID_FORMAT = /^[\w.:/\-]{1,128}$/;
@@ -18,12 +20,6 @@ export function getRestorationLookup(refs: Refs): { type: 'guid' | 'MRN'; value:
         return { type: 'guid', value: refs.customsId!.trim() };
     }
     return normalized.mrn && MRN_FORMAT.test(normalized.mrn) ? { type: 'MRN', value: normalized.mrn } : null;
-}
-
-export async function lockDeclarationChanges(tx: Pick<Prisma.TransactionClient, '$queryRaw'>, companyId: string) {
-    // All declaration mutations paired with this guard use READ COMMITTED, so
-    // reads after a wait see the deletion committed by the previous holder.
-    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'mrnode:declarations:' + companyId}, 0))::text`;
 }
 
 export async function findDeletedDeclaration(
