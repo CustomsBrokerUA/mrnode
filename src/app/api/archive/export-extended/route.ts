@@ -1,3 +1,4 @@
+import { readLocalAliasHiddenIds } from '@/lib/local-alias-read-pilot';
 import { archiveVisibleDeclaration } from "@/lib/archive-visibility";
 import type { Prisma } from "@prisma/client";
 import { multiCompanyHydrationFilter, readMultiCompanyExportIds } from "@/lib/multi-company-archive";
@@ -506,14 +507,17 @@ export async function GET(req: Request) {
 
   const where = buildWhere({ companyIds: targetCompanyIds, showEeDeclarations, filters, fixedCalendar });
 
-  const scope = { companyIds: targetCompanyIds, activeCompanyId: access.companyId, email: session.user.email, showEeDeclarations };
+  const fixtureExcluded = await readLocalAliasHiddenIds(session.user.email,targetCompanyIds);
+  if (fixtureExcluded) where.id = { notIn: fixtureExcluded };
+
+  const scope = { companyIds: targetCompanyIds, activeCompanyId: access.companyId, email: session.user.email, showEeDeclarations, localAliasExcluded:fixtureExcluded };
   const multi = new Set(targetCompanyIds).size > 1 ? scope : null;
   // Check membership inside the actual read as well as before it, including
   // when the preview or confirmed download applies to one other company.
   const singleBatchWhere = needsExpandedPreview ? { ...where, ...multiCompanyHydrationFilter(scope) } : where;
   const selectionHash = needsExpandedPreview ? createHash('sha256').update(JSON.stringify([
     session.user.email, access.companyId, [...targetCompanyIds].sort(), showEeDeclarations, fixedCalendar,
-    filters, activeKeys, columnOrder, debug,
+    filters, activeKeys, columnOrder, debug, ...(fixtureExcluded ? [fixtureExcluded] : []),
   ])) : null;
   // Keep the same winning IDs for the two workbook passes. Query only IDs
   // up front and hydrate each batch with current company access constraints.
@@ -530,7 +534,7 @@ export async function GET(req: Request) {
     const ids = snapshotIds.slice(offset, offset + limit);
     if (!ids.length) return [];
     const rows = await db.declaration.findMany({
-      where: { ...multiCompanyHydrationFilter(scope), id: { in: ids } },
+      where: { ...multiCompanyHydrationFilter(scope), id: { in: ids, ...(fixtureExcluded ? { notIn: fixtureExcluded } : {}) } },
       select: { ...select, id: true } as Select,
     });
     const byId = new Map(rows.map(row => [(row as { id: string }).id, row]));
@@ -597,6 +601,9 @@ export async function GET(req: Request) {
     return new Response('Forbidden', { status: 403, headers: { 'Cache-Control': 'no-store' } });
   }
   if (needsExpandedPreview && (await getActiveCompanyWithAccess()).companyId !== access.companyId) {
+    return previewChanged();
+  }
+  if (JSON.stringify(await readLocalAliasHiddenIds(session.user.email,targetCompanyIds)) !== JSON.stringify(fixtureExcluded)) {
     return previewChanged();
   }
   const selection = selectionHash?.digest('hex');

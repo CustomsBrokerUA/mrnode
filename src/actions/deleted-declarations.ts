@@ -3,6 +3,7 @@
 import { Prisma } from '@prisma/client';
 import { auth } from '@/auth';
 import { db } from '@/lib/db';
+import { localAliasRestoreFilter } from '@/lib/local-alias-mutation-guard';
 import { requireActiveCompanyAccess, requireActiveCompanyFullAccess } from '@/lib/company-access';
 import { lockDeclarationChanges } from '@/lib/deleted-declarations';
 import { getRestoreFilterDates, parseRestoreFilter, RESTORABLE_MRN, restoreAgeFloor, type RestoreFilter } from '@/lib/declaration-restore-policy';
@@ -135,7 +136,7 @@ export async function queueDeletedDeclarationRestores(selection: { ids: string[]
                 WITH candidates AS MATERIALIZED (
                     SELECT d."id", d."mrn" FROM "DeletedDeclaration" d
                     WHERE d."companyId" = ${companyId} AND d."archiveDate" >= ${utcTimestamp(ageFloor)}
-                        AND d."mrn" ~ '^[A-Z0-9]{18}$' ${scope}
+                        AND d."mrn" ~ '^[A-Z0-9]{18}$' ${scope} ${localAliasRestoreFilter(companyId)}
                 ), queued AS (
                     INSERT INTO "DeclarationRestoreJob" ("id","companyId","deletionId","requestedBy","mrn","status","notBefore","attempts","createdAt","updatedAt")
                     SELECT gen_random_uuid()::text, ${companyId}, c."id", ${userId}, c."mrn", 'queued', ${utcTimestamp(now)}, 0, ${utcTimestamp(now)}, ${utcTimestamp(now)} FROM candidates c

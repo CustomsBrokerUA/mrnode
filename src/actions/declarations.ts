@@ -1,6 +1,7 @@
 'use server';
 
 import { auth } from "@/auth";
+import { readLocalAliasHiddenIds } from "@/lib/local-alias-read-pilot";
 import { db } from "@/lib/db";
 import { isReportDatesFiltersPilot } from "@/lib/report-dates-filters-pilot";
 import { getArchiveDayBound } from "@/lib/report-periods";
@@ -70,9 +71,11 @@ export async function getDeclarations() {
             }
         };
 
+    const pilot = await readLocalAliasHiddenIds(session.user.email, [effectiveCompanyId]);
     const declarations = await db.declaration.findMany({
         where: {
             companyId: effectiveCompanyId,
+            ...(pilot ? { id: { notIn: pilot } } : {}),
             ...eeExcludeClause,
             ...archiveVisibleDeclaration,
         },
@@ -186,6 +189,7 @@ export async function getDeclarationsPaginated(
         targetCompanyIds = [effectiveCompanyId];
     }
 
+    const pilot = await readLocalAliasHiddenIds(session.user.email,targetCompanyIds);
     // Build where clause for filtering
     const where: any = {
         companyId: targetCompanyIds.length === 1
@@ -194,6 +198,7 @@ export async function getDeclarationsPaginated(
     };
 
     // Build AND array for complex filters
+    if (pilot) where.id = { notIn: pilot };
     const andConditions: any[] = [archiveVisibleDeclaration];
 
     if (!showEeDeclarations) {
@@ -408,7 +413,7 @@ export async function getDeclarationsPaginated(
         } : false,
     } satisfies Prisma.DeclarationSelect;
     const multi = new Set(targetCompanyIds).size > 1
-        ? { companyIds: targetCompanyIds, activeCompanyId: effectiveCompanyId, email: session.user.email, showEeDeclarations }
+        ? { companyIds: targetCompanyIds, activeCompanyId: effectiveCompanyId, email: session.user.email, showEeDeclarations, localAliasExcluded:pilot }
         : null;
     let total: number;
     let declarations;
@@ -510,6 +515,11 @@ export async function getArchiveStatistics(
             : { in: targetCompanyIds }
     };
 
+    const pilot = await readLocalAliasHiddenIds(session.user.email, targetCompanyIds);
+    if (pilot) {
+        where.id = { notIn: pilot };
+        baseDeclarationWhere.id = { notIn: pilot };
+    }
     const andConditions: any[] = [archiveVisibleDeclaration];
 
     if (!showEeDeclarations) {
@@ -530,7 +540,7 @@ export async function getArchiveStatistics(
         // Do not reuse the legacy statistics cache for delegated access.
         return readMultiCompanyArchiveStatistics({
             companyIds: targetCompanyIds, activeCompanyId: access.companyId,
-            email: session.user.email, showEeDeclarations,
+            email: session.user.email, showEeDeclarations, localAliasExcluded:pilot,
         }, filters, fixedCalendar);
     }
     if (filters.dateFrom || filters.dateTo) {
@@ -631,7 +641,7 @@ export async function getArchiveStatistics(
     // Try to get cached statistics first
     // Create unique cache key based on filters, tab and companyIds
     const { getCachedArchiveStatistics, setCachedArchiveStatistics } = await import("@/lib/statistics-cache");
-    const filtersKey = JSON.stringify({ filters, companyIds: targetCompanyIds, showEeDeclarations });
+    const filtersKey = JSON.stringify({ filters, companyIds: targetCompanyIds, showEeDeclarations, fixtureExcluded:pilot });
     const cacheHash = crypto.createHash('sha256').update(filtersKey).digest('hex');
     const cacheKey = `stats_archive_${activeTab}_${cacheHash}${fixedCalendar ? "_calendar_pilot" : ""}`;
     const cached = getCachedArchiveStatistics(cacheKey);
@@ -830,6 +840,7 @@ export async function getArchiveStatistics(
     });
 
     const companyIdArray = targetCompanyIds;
+    const fixtureSql = pilot ? Prisma.sql` AND NOT (d.id = ANY(${pilot}::text[]))` : Prisma.empty;
 
     const eeSql = showEeDeclarations
         ? Prisma.empty
@@ -904,7 +915,7 @@ export async function getArchiveStatistics(
                 COALESCE(SUM(ds."customsValue"), 0) as "totalValue"
             FROM "DeclarationSummary" ds
             JOIN "Declaration" d ON d."id" = ds."declarationId"
-            WHERE d."companyId" = ANY(${companyIdArray}::text[])
+            WHERE d."companyId" = ANY(${companyIdArray}::text[]) ${fixtureSql}
             AND ${archiveVisibleSql(Prisma.sql`d."mrn"`, Prisma.sql`ds."declarationType"`)}
             ${eeSql}
             ${dateSql}
@@ -930,7 +941,7 @@ export async function getArchiveStatistics(
                 COALESCE(SUM(ds."customsValue"), 0) as "totalValue"
             FROM "DeclarationSummary" ds
             JOIN "Declaration" d ON d."id" = ds."declarationId"
-            WHERE d."companyId" = ANY(${companyIdArray}::text[])
+            WHERE d."companyId" = ANY(${companyIdArray}::text[]) ${fixtureSql}
             AND ${archiveVisibleSql(Prisma.sql`d."mrn"`, Prisma.sql`ds."declarationType"`)}
             ${eeSql}
             ${dateSql}
@@ -956,7 +967,7 @@ export async function getArchiveStatistics(
                 COALESCE(SUM(ds."customsValue"), 0) as "totalValue"
             FROM "DeclarationSummary" ds
             JOIN "Declaration" d ON d."id" = ds."declarationId"
-            WHERE d."companyId" = ANY(${companyIdArray}::text[])
+            WHERE d."companyId" = ANY(${companyIdArray}::text[]) ${fixtureSql}
             AND ${archiveVisibleSql(Prisma.sql`d."mrn"`, Prisma.sql`ds."declarationType"`)}
             ${eeSql}
             ${dateSql}
@@ -987,7 +998,7 @@ export async function getArchiveStatistics(
         FROM "DeclarationHsCode" dh
         JOIN "Declaration" d ON d."id" = dh."declarationId"
         LEFT JOIN "DeclarationSummary" ds ON ds."declarationId" = d."id"
-        WHERE d."companyId" = ANY(${companyIdArray}::text[])
+        WHERE d."companyId" = ANY(${companyIdArray}::text[]) ${fixtureSql}
         AND ${archiveVisibleSql(Prisma.sql`d."mrn"`, Prisma.sql`ds."declarationType"`)}
             ${eeSql}
         ${dateSql}
@@ -1486,6 +1497,7 @@ export async function deleteDeclaration(id: string) {
 
         const { deleteDeclarationsAndRemember } = await import("@/lib/deleted-declarations");
         const result = await deleteDeclarationsAndRemember(access.companyId, userId, { id, ...archiveVisibleDeclaration }, 1);
+        if (result.aliasBlocked) return { error: (await import('@/lib/local-alias-mutation-guard')).aliasMutationBlocked };
         if (!result.found) {
             await finishOperationLog({
                 id: op.id,
@@ -1744,6 +1756,10 @@ export async function deleteDeclarationsByPeriod(dateFrom: Date, dateTo: Date) {
             ...archiveVisibleDeclaration,
             date: { gte: startOfDay, lte: endOfDay },
         });
+        if (result.aliasBlocked) {
+            await finishOperationLog({ id: op.id, status: 'blocked', details: 'Linked declaration group' });
+            return { error: (await import('@/lib/local-alias-mutation-guard')).aliasMutationBlocked };
+        }
         if (!result.found) return { error: "Недостатньо прав для видалення." };
 
         await finishOperationLog({
@@ -1876,6 +1892,10 @@ export async function deleteDeclarationsByIds(ids: string[]) {
             ...archiveVisibleDeclaration,
             id: { in: selectedIds },
         }, selectedIds.length);
+        if (result.aliasBlocked) {
+            await finishOperationLog({ id: op.id, status: 'blocked', details: 'Linked declaration group' });
+            return { error: (await import('@/lib/local-alias-mutation-guard')).aliasMutationBlocked };
+        }
         if (!result.found) {
             await finishOperationLog({
                 id: op.id,

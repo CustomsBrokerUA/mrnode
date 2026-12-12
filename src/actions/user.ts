@@ -1,5 +1,6 @@
 'use server';
 
+import { detachLocalAliasesForWholeCompany } from '@/lib/local-alias-mutation-guard';
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { lockDeclarationChanges } from "@/lib/declaration-change-lock";
@@ -261,6 +262,7 @@ export async function deleteAccount(formData: FormData): Promise<{ success: true
                     const owners = memberships.filter(({ role }) => role === 'OWNER');
                     if (owners.length !== 1 || owners[0].userId !== user.id) continue;
 
+                    await detachLocalAliasesForWholeCompany(tx, companyId);
                     await tx.declaration.deleteMany({ where: { companyId } });
                     await tx.company.delete({ where: { id: companyId } });
                 }

@@ -1,5 +1,6 @@
 'use server';
 
+import { detachLocalAliasesForWholeCompany } from '@/lib/local-alias-mutation-guard';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { revalidatePath } from 'next/cache';
@@ -118,6 +119,7 @@ export async function executeAdminDeletion(target: Target, request: {
             if (impact.blocked) return { error: impact.blocked };
             if (request.confirmation.trim() !== impact.confirmation) return { error: 'Підтвердження не збігається.' };
             if (target.kind === 'company') {
+                await detachLocalAliasesForWholeCompany(tx, target.id);
                 await tx.declaration.deleteMany({ where: { companyId: target.id } });
                 await tx.notification.deleteMany({ where: { data: { path: ['companyId'], equals: target.id } } });
                 await tx.company.delete({ where: { id: target.id } });

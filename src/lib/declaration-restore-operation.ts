@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { resolveDeclarationIdentity } from '@/lib/declaration-identity';
 import { db } from '@/lib/db';
+import { aliasMutationBlocked, conflictsWithLocalAliasRestore, aliasLedgerWriteGuardEnabled } from '@/lib/local-alias-mutation-guard';
 import { CustomsService, type CustomsFailure } from '@/lib/customs-api';
 import { decrypt } from '@/lib/crypto';
 import { lockDeclarationChanges, normalizeCustomsRefs } from '@/lib/deleted-declarations';
@@ -66,6 +67,10 @@ export async function executeQueuedDeclarationRestore(job: Job): Promise<Restore
         const company = membership?.company;
         if (!company?.customsToken || !/^\d{8,10}$/.test(company.edrpou)) return failed('Немає доступу або чинного токена компанії.');
         if (!marker?.mrn || !canRestoreByMrn(marker, now)) return failed('Декларація більше не відповідає умовам відновлення.');
+        if (aliasLedgerWriteGuardEnabled() && await db.$transaction(async tx => {
+            await lockDeclarationChanges(tx, job.companyId);
+            return conflictsWithLocalAliasRestore(tx, job.companyId, marker);
+        }, { isolationLevel: 'ReadCommitted' })) return failed(aliasMutationBlocked);
         const token = (await decrypt(company.customsToken)).trim();
         if (!token) return failed('Перевірте токен компанії.');
 
@@ -125,6 +130,8 @@ export async function executeQueuedDeclarationRestore(job: Job): Promise<Restore
             if (await tx.deletedDeclaration.count({ where: { companyId: job.companyId, id: { not: marker.id }, OR: [
                 { mrn: marker.mrn }, ...(detail.guid ? [{ customsId: detail.guid }] : []),
             ] } })) return null;
+            if (await conflictsWithLocalAliasRestore(tx, job.companyId, current) ||
+                (detail.guid !== current.customsId && await conflictsWithLocalAliasRestore(tx, job.companyId, { mrn: current.mrn, customsId: detail.guid }))) return null;
             const identity = await resolveDeclarationIdentity(tx, job.companyId, { customsId: detail.guid, mrn: marker.mrn });
             if (identity.kind === 'conflict') return null;
             const present = identity.kind === 'existing' && await tx.declaration.findFirst({

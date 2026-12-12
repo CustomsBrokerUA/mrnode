@@ -1,5 +1,7 @@
 'use server';
 
+import { localAliasMutationGuardEnabled } from "@/lib/local-alias-mutation-guard";
+import { readLocalAliasTarget } from "@/lib/local-alias-read-pilot";
 import { db } from "@/lib/db";
 import { archiveVisibleDeclaration } from "@/lib/archive-visibility";
 import type { Prisma } from "@prisma/client";
@@ -34,20 +36,26 @@ export async function getDeclarationById(id: string) {
     const session = await auth();
     if (!session?.user?.email) return null;
 
+    const localAliasRead=localAliasMutationGuardEnabled();
+    if (localAliasRead && !session.user.id) return null;
+    const target=await readLocalAliasTarget(id,{id:session.user.id,email:session.user.email});
     const declaration = await db.declaration.findFirst({
         where: {
-            id,
+            id: target?.id ?? id,
+            ...(target ? {companyId:target.companyId} : {}),
             ...archiveVisibleDeclaration,
             company: {
                 userCompanies: {
                     some: {
+                        ...((localAliasRead||target) ? {userId:session.user.id} : {}),
                         isActive: true,
                         user: {
                             email: session.user.email
                         }
                     }
                 },
-                deletedAt: null
+                deletedAt: null,
+                ...((localAliasRead||target) ? {isActive:true} : {}),
             }
         }
     });
