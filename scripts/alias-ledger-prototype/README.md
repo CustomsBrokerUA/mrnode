@@ -1,0 +1,58 @@
+# Historical declaration aliases: inert PostgreSQL prototype
+
+No production migration or application code reads this ledger. Do not run the SQL against production. It is a proof that both declarations can stay intact while a short copy points to one canonical declaration in the same company. Constraints disallow self-links, chains, cross-company links and mutation/removal of a linked declaration. Nine rejection cases plus an explicit rollback were exercised on a disposable PostgreSQL cluster: six declarations and four original ledger rows remain after rolling back the transaction.
+
+Before adding a real migration or inserting links:
+1. Decide and test behavior for deletion by period and owner account/sole-company deletion. In a single company-scoped transaction, either keep the group intact and show a clear refusal, or apply a separately approved group-aware action. Never report success after deleting only part of a linked group.
+2. Add a reversible, default-off read path. Apply aliases before filtering and aggregation consistently in Archive, Overview, payments, and Excel. Old links, PDF, and comments must re-check present access to both records and never follow a link across companies. Re-check queue and removal markers before using a proposed pair.
+3. Reconcile an authorized backup in a disposable database: two calendar lenses, mixed companies, pagination, old links, exports, payments, PDF, comments, deletions and queue. Use only aggregate evidence in the report. Review changed values and the exact scope before activating. Initial candidate policy excludes ambiguous data, pending work, and conflicting markers. Account-wide archival conservation and the action authorization are separate from proof of pair identity.
+
+## Concrete mismatch found before release
+
+- `deleteDeclarationsAndRemember` already uses a company lock and a single transaction. It needs an early alias-group check after selection/count validation, before creating any restore markers, dropping queue records or deleting a row. If a group intersects a chosen date range only partly, do not silently widen the selection.
+- `deleteAccount` currently loops over sole-owned companies outside a single transaction. A restrictive alias in a later company could otherwise fail after an earlier company is already deleted. Before enabling aliases, verify all affected companies and groups in an atomic transaction under ordered company locks; add a test with two sole-owned companies that fails on the second and proves the first and the account are intact. A normal account-only deletion and co-owned-company preservation must remain unchanged.
+
+## Required behavior for a linked pair
+
+| Action | Required outcome |
+| --- | --- |
+| Archive search, stats, dashboard, payments, Excel | Apply the approved same-company map before date and other filters. Use the canonical version's data. Do not collapse coincidentally identical codes across companies. |
+| Old detail, PDF or comment reference | Resolve only within the original company and after current access is checked. Never add or remove comments just by resolving a link. |
+| Delete by date, single selection, or limited batch | If a selection intersects but does not wholly include an alias group, refuse before writing trash, queue, or declaration records; never widen the period implicitly. |
+| Delete an entire company or an account with archive deletion | Preview counts for the actual targets. For an explicitly approved whole-company deletion, unlink only that company's groups and delete the archive in the same transaction or leave it all intact. An account-only deletion never unlinks or touches any declaration. |
+| Late details, restore markers, or queue updates | Recheck both rows, both identities and confounding markers under the same company guard. If evidence changed, keep both records visible pending review rather than guessing. |
+
+The old warning-only change is not proof of historical cleanup. Rollback of a
+visibility decision must reveal the original rows without requiring re-import.
+
+## Selection guard, retested on the #82 baseline
+
+`delete-guard.test.sql` runs the original FK fixtures and the new selection
+checks in a disposable database. Selection is checked by exact company-local IDs
+(set equality, not count), then the whole group is checked. A date range that
+selects only one representation must not silently expand. In the app, acquire
+the declaration transaction lock first, check current access and derive the
+actual selection under that lock, validate before any trash/queue writes, and
+hold the lock until commit. All alias changes must take the same lock. A refusal
+returns no IDs and changes no records.
+
+`selection_matches` by itself never authorizes deleting a linked group. The
+existing restrictive foreign keys deliberately prohibit deleting either record
+until a separate, explicit group operation is implemented. The first rollout
+must not expose groups to legacy delete paths until both company and account
+archive deletion are reconciled. #82 now supplies the atomic account boundary;
+it does not implement group handling. No SQL in this directory is a migration.
+
+For a fresh disposable PostgreSQL 16 database:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -d mrnode_duplicate_guard_test \
+  -f scripts/alias-ledger-prototype/delete-guard.test.sql
+```
+
+Verified on PostgreSQL 16: 21 explicit rejection/selection assertions, plus
+rollback and unchanged declarations, aliases, trash, and queue. Separately,
+on the #82 code with the local-only read prototype, 11 integration tests passed
+covering the Archive, monthly Overview and payments, actual Excel workbooks,
+same-company resolution, old links, revoked access, and missing details.
+The read prototype is not part of these SQL files and is not deployed.
