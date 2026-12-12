@@ -6,6 +6,7 @@ const labels: Record<CompanyCustomsStatus['state'], string> = {
     configured: 'Токен збережено. Поточний доступ не підтверджено',
     confirmed: 'Доступ до митниці підтверджено',
     denied: 'Митниця відхилила доступ',
+    'initiator-not-registered': 'Митниця не знайшла ініціатора запиту в обліковій картці підприємства',
     attention: 'Фонове завантаження призупинено. Не вдалося перевірити доступ',
     inactive: 'Компанія неактивна',
     unavailable: 'Стан тимчасово недоступний',
@@ -24,7 +25,7 @@ export function CompanyCustomsConnection({
     role: 'OWNER' | 'MEMBER' | 'VIEWER';
     showAction?: boolean;
 }) {
-    const actionable = status.state === 'not-configured' || (status.state === 'attention' || status.state === 'denied');
+    const actionable = status.state === 'not-configured' || (status.state === 'attention' || status.state === 'denied' || status.state === 'initiator-not-registered');
     const roleCanEdit = role === 'OWNER';
     return (
         <div className={`min-w-0 rounded-lg border p-3 text-sm ${actionable
@@ -39,6 +40,9 @@ export function CompanyCustomsConnection({
             ) : status.state === 'configured' ? (
                 <p className="mt-1 text-xs">Успішних перевірок списку МД ще не зафіксовано.</p>
             ) : null}
+            {showAction && roleCanEdit && status.state === 'initiator-not-registered' && (
+                <p className="mt-1 text-xs">У «Моїй акредитації» звірте особу, яка створила токен, із карткою підприємства.</p>
+            )}
             {showAction && actionable && (roleCanEdit && active ? (
                 <Link href="/dashboard/settings?section=company#customs-token"
                     className="mt-1 inline-flex min-h-11 items-center font-semibold underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-brand-teal">

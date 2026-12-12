@@ -1,5 +1,5 @@
 export const backgroundSyncAttemptKinds = ['list', 'detail'] as const;
-export const backgroundSyncAttemptResults = ['ok', 'rate-limit', 'transient', 'auth-denied', 'credential', 'invalid-response', 'request-rejected', 'request-format', 'unknown'] as const;
+export const backgroundSyncAttemptResults = ['ok', 'rate-limit', 'transient', 'auth-denied', 'credential', 'invalid-response', 'request-rejected', 'request-format', 'request-messagebody-format', 'request-type-unsupported', 'rate-limit-provider-400', 'initiator-not-registered', 'unknown'] as const;
 
 export type BackgroundSyncAttemptKind = typeof backgroundSyncAttemptKinds[number];
 export type BackgroundSyncAttemptResult = typeof backgroundSyncAttemptResults[number];
@@ -49,7 +49,28 @@ export const syncAttemptCopy: Record<BackgroundSyncAttemptResult, string> = {
     'auth-denied': 'Митниця відхилила доступ',
     credential: 'MRNode не зміг використати збережений токен',
     'invalid-response': 'Не вдалося прочитати відповідь митниці',
+    'initiator-not-registered': 'Митниця не знайшла ініціатора запиту в обліковій картці підприємства',
     'request-format': 'Митниця не прийняла формат запиту',
+    'request-messagebody-format': 'Митниця не прийняла формат тіла запиту',
+    'request-type-unsupported': 'Митниця не підтримує цей тип запиту',
+    'rate-limit-provider-400': 'Пауза через обмеження частоти запитів',
     'request-rejected': 'Запит до митниці відхилено. Причину відмови не підтверджено',
     unknown: 'Не вдалося завершити перевірку. Причину не визначено',
 };
+
+/** Vetted provider wording, not stored response text. Never use for old ambiguous categories. */
+export const customsProviderWording = {
+    'initiator-not-registered': 'Указаний ініціатор запиту відсутній в обліковій картці указаного учасника ЗЕД',
+    'request-messagebody-format': 'Unknown MessageBody format',
+    'request-type-unsupported': 'Тип запиту =UA.SFS.REQ.60.1 не підтримується',
+    'rate-limit-provider-400': 'TOO_MANY_REQUESTS',
+} as const;
+
+export function customsProviderWordingForAttempt(
+    result: BackgroundSyncAttemptResult | null,
+    evidence: { origin: BackgroundSyncOrigin | null; httpStatus: number | null },
+): string | null {
+    if (evidence.origin !== 'http' || evidence.httpStatus !== 400 || !result
+        || !Object.hasOwn(customsProviderWording, result)) return null;
+    return customsProviderWording[result as keyof typeof customsProviderWording];
+}

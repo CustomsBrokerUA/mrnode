@@ -89,3 +89,18 @@ it('distinguishes a current HTTP denial, replaced token, local error and confirm
     ]);
     expect(JSON.stringify([...rows])).not.toContain(credentialVersion);
 });
+
+it('attributes the Customs initiator denial only to the current credential', async () => {
+    const credentialVersion = createHash('sha256').update('fixture-ciphertext').digest('hex');
+    const details = { lastAttemptOrigin: 'http', lastAttemptHttpStatus: 400,
+        lastAttemptResult: 'initiator-not-registered', credentialVersion };
+    findMany.mockResolvedValue([
+        fixture('current', { backgroundSync: details }),
+        fixture('replaced', { backgroundSync: { ...details, credentialVersion: 'previous' } }),
+        fixture('not-http', { backgroundSync: { ...details, lastAttemptOrigin: 'processing' } }),
+    ]);
+    expect([...(await readCompanyCustomsStatuses('fixture-user', ['current', 'replaced', 'not-http']))]
+        .map(([id, value]) => [id, value.state])).toEqual([
+        ['current', 'initiator-not-registered'], ['replaced', 'configured'], ['not-http', 'configured'],
+    ]);
+});
