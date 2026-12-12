@@ -31,6 +31,13 @@ const listOnly = (raw,guid,mrn) => {
 };
 const normalizeGuid=value=>typeof value==='string'?value.trim().toLowerCase():null;
 const normalizeMrn=value=>typeof value==='string'?value.trim().toUpperCase():null;
+// 60.1 summaries use spaces; full detail may use slashes. Require all three
+// valid components, and do not transliterate or merge any different code.
+const normalizeDeclarationType=value=>{
+    if(typeof value!=='string') return null;
+    const m=value.trim().toUpperCase().match(/^([A-ZА-ЯІЇЄҐ]{2})(?:\s*\/\s*|\s+)([0-9]{2})(?:\s*\/\s*|\s+)([A-ZА-ЯІЇЄҐ]{2})$/u);
+    return m ? m.slice(1).join('/') : null;
+};
 const xmlParser = new XMLParser({parseTagValue:false,removeNSPrefix:true,processEntities:false});
 function matchesStoredDetail(raw,guid,mrn) {
     if(typeof raw!=='string') return false;
@@ -101,7 +108,8 @@ async function dryRun(db, inspectStoredCompletion, {companyId, from, to, max}) {
             const head = pair[0];
             if (pair.length!==2 || head.size!==2 || head.guidSize!==2 || head.mrnSize!==2) {counts.identityConflict++; continue;}
             if (pair.some(r=>r.busy)) {counts.blockedByWorkOrMarker++; continue;}
-            if (pair.some(r=>r.status!=='CLEARED' || !r.type?.trim()) || pair[0].type.trim()!==pair[1].type.trim()) {
+            const [typeA,typeB] = pair.map(row=>normalizeDeclarationType(row.type));
+            if (pair.some(r=>r.status!=='CLEARED') || typeA===null || typeB===null || typeA!==typeB) {
                 counts.statusOrTypeUncertain++; continue;
             }
             const winners=pair.filter(r=>r.completion && matchesStoredDetail(r.raw,r.guid,r.mrn) && sameStamp(r.completion,inspectStoredCompletion(r.raw).completedAt));

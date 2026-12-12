@@ -29,16 +29,19 @@ describe.runIf(optedIn)('aggregate-based synthetic historical duplicate reconcil
         await db.company.create({data:{id:company,name:'Synthetic fixture',edrpou:'00881223'}});
         await db.user.create({data:{id:user,email,passwordHash:'synthetic',activeCompanyId:company,
             companies:{create:{companyId:company,role:'MEMBER'}}}});
-        const add=(id:string,mrn:string,guid:string,day:string,xml:string,complete:boolean,amount:number)=>db.declaration.create({data:{
+        const add=(id:string,mrn:string,guid:string,day:string,xml:string,complete:boolean,amount:number,declarationType='ІМ 40 ДЕ')=>db.declaration.create({data:{
             id,companyId:company,customsId:guid,mrn,date:fresh(day),status:'CLEARED',xmlData:xml,
-            summary:{create:{declarationType:'ІМ 40 ДЕ',registeredDate:fresh(day),customsValue:amount,
+            summary:{create:{declarationType,registeredDate:fresh(day),customsValue:amount,
                 invoiceValueUah:amount*2,customsCompletedAt:complete?new Date('2026-11-10T12:00:00Z'):null}},
         }});
         for(let i=0;i<pairs;i++){
             const mrn=toMrn(i),guid='synthetic-guid-'+i;
-            await add('scale-winner-'+i,mrn,guid,near,detail(mrn),true,100);
+            const spaced=i<23?'ІМ 40 ДЕ':'ЕК 10 АА';
+            const slashed=i<23?'ІМ / 40 / ДЕ':'ЕК / 10 / АА';
+            await add('scale-winner-'+i,mrn,guid,near,detail(mrn),true,100,slashed);
             await add('scale-copy-'+i,mrn,' '+guid.toUpperCase()+' ',i<safe?far:near,
-                i<safe?list(mrn,guid):detail(mrn),i>=safe,i<safe?15:100);
+                i<safe?list(mrn,guid):detail(mrn),i>=safe,i<safe?15:100,
+                i===safe?'ЕК 11 АА':i===safe+1?'ЕК // 10 / АА':spaced);
         }
         // One non-duplicate without details must remain in all applicable counts.
         await add('scale-standalone','SYNTH-STANDALONE','standalone',far,list('SYNTH-STANDALONE','standalone'),false,5);
@@ -47,7 +50,7 @@ describe.runIf(optedIn)('aggregate-based synthetic historical duplicate reconcil
         const cli=execFileSync('bash',['scripts/dry-run-declaration-aliases.sh','--company-id',company,'--from','2026-10-01','--to','2026-11-30'],
             {encoding:'utf8',timeout:45_000});
         const result=JSON.parse(cli);
-        expect(result).toMatchObject({mode:'dry-run',incomplete:false,counts:{candidates:47,eligible:32,evidenceUncertain:15,changedArchiveDay:32}});
+        expect(result).toMatchObject({mode:'dry-run',incomplete:false,counts:{candidates:47,eligible:32,evidenceUncertain:13,statusOrTypeUncertain:2,changedArchiveDay:32}});
         expect(result.metrics.archiveDateOrRegistration).toMatchObject({beforeRows:95,afterRows:63,beforeCustoms:'6685',afterCustoms:'6205'});
         expect(await db.declaration.count({where:{companyId:company}})).toBe(beforeRows);
 

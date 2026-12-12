@@ -95,3 +95,22 @@ not change. The test must be run only against a freshly created loopback
 MRNODE_DUPLICATE_DRY_RUN_TEST_DB=1 AUTH_SECRET=fixture-only-alias-test-long-secret \
   npx vitest run src/lib/__tests__/declaration-alias-scale.integration.test.ts
 ```
+
+## Read-only production recheck, 12 December
+
+The snapshot found 47 exact same-company pairs, all in one company. In 32
+pairs, one row has a stored completion date and XML and the other has a
+matching list-only envelope. The two recorded summary type strings differ
+only by formatting in these 32: 23 `ІМ 40 ДЕ` / `ІМ / 40 / ДЕ` and 9
+`ЕК 10 АА` / `ЕК / 10 / АА`. No company-local key collisions or conflicts
+with a detail queue, pending restore, or deletion marker were returned in
+that snapshot. The 15 remaining pairs are outside the first pilot; counts
+do not authorize any merges. No database changes, raw declaration exports,
+or Customs requests were performed.
+
+The dry run checks exactly three type components, accepting only whitespace
+or a single slash as separators. It does not infer missing components or
+treat a genuinely different code as equivalent. The synthetic suite also
+includes a wrong regime and a malformed type. Qualification still requires
+fresh confirmation of the complete detail and unchanged evidence under the
+company lock, not merely the aggregate shape observed in this recheck.
