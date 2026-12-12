@@ -26,7 +26,7 @@ describe.runIf(localAliasMutationGuardEnabled())('reversible local alias links, 
     let page:typeof import('@/app/dashboard/archive/[id]/page').default;
     const use=(actor:Actor)=>mocks.auth.mockResolvedValue({user:{id:ids[actor],email:`${actor}@alias-fixture.test`}});
     async function fetchPdf(id:string){return pdf(new Request('http://localhost/api/archive/pdf/'+id),{params:Promise.resolve({id})});}
-    const ddl=()=>readFileSync('scripts/alias-ledger-prototype/schema.sql','utf8')
+    const ddl=()=>readFileSync('prisma/migrations/20261212114000_historical_alias_pilot_empty/migration.sql','utf8')
         .replace(/^--.*$/gm,'').split(';').map(s=>s.trim()).filter(s=>s && s!=='BEGIN' && s!=='COMMIT');
     beforeAll(async()=>{
         vi.stubEnv('MRNODE_ARCHIVE_FORM_ROLLOUT_ENABLED','1');
@@ -63,6 +63,7 @@ describe.runIf(localAliasMutationGuardEnabled())('reversible local alias links, 
     afterAll(async()=>{
         vi.unstubAllEnvs();
         if(db){
+            await db.$executeRaw`DROP TABLE IF EXISTS "HistoricalAliasPilotControl"`;
             await db.$executeRaw`DROP TABLE IF EXISTS "DeclarationAliasLedger"`;
             await db.$executeRaw`DROP INDEX IF EXISTS "Declaration_companyId_id_alias_scope_key"`;
             await db.$disconnect();
@@ -119,6 +120,51 @@ describe.runIf(localAliasMutationGuardEnabled())('reversible local alias links, 
             expect(await comments.deleteComment('only-on-copy')).toMatchObject({success:false});
         } finally {
             await db.userCompany.updateMany({where:{userId:ids.member,companyId:co},data:{isActive:true}});
+        }
+    });
+    it('requires both release gates and current owner approval; stops reads without unprotecting linked records',async()=>{
+        const env={
+            MRNODE_LOCAL_ALIAS_MUTATION_GUARD:'0',
+            MRNODE_HISTORICAL_ALIAS_LEDGER_READY:'1',
+            MRNODE_HISTORICAL_ALIAS_PILOT:'1',
+            MRNODE_HISTORICAL_ALIAS_COMPANY_CODE:'01912301',
+            MRNODE_HISTORICAL_ALIAS_PILOT_UNTIL:new Date(Math.floor(Date.now()/1000)*1000+3_600_000).toISOString().replace('.000Z','Z'),
+        };
+        for(const [key,value] of Object.entries(env))vi.stubEnv(key,value);
+        use('owner');
+        try {
+            expect(await details(alias)).toMatchObject({id:alias});
+            await db.$executeRaw`INSERT INTO "HistoricalAliasPilotControl"
+                ("companyId","ownerUserId","expiresAt","pairCount") VALUES (${co},${ids.owner},${env.MRNODE_HISTORICAL_ALIAS_PILOT_UNTIL}::timestamptz,1)`;
+            expect(await details(alias)).toMatchObject({id:canonical});
+            expect((await fetchPdf(alias)).status).toBe(200);
+            expect(await comments.getCommentsByDeclarationId(alias)).toMatchObject({success:true,data:expect.arrayContaining([expect.objectContaining({id:'only-on-full'})])});
+            use('member');
+            expect(await details(alias)).toMatchObject({id:alias});
+            expect((await fetchPdf(alias)).status).toBe(422);
+            const separate=await comments.getCommentsByDeclarationId(alias);
+            if(!separate.success)throw Error('authorized legacy comment read failed');
+            expect(separate.data.map(x=>x.id)).toEqual(['only-on-copy']);
+            use('owner');
+            vi.stubEnv('MRNODE_HISTORICAL_ALIAS_COMPANY_CODE','01912302');
+            expect(await details(alias)).toMatchObject({id:alias});
+            vi.stubEnv('MRNODE_HISTORICAL_ALIAS_COMPANY_CODE',env.MRNODE_HISTORICAL_ALIAS_COMPANY_CODE);
+            vi.stubEnv('MRNODE_HISTORICAL_ALIAS_PILOT_UNTIL','2025-01-01T00:00:00Z');
+            expect(await details(alias)).toMatchObject({id:alias});
+            vi.stubEnv('MRNODE_HISTORICAL_ALIAS_PILOT_UNTIL',env.MRNODE_HISTORICAL_ALIAS_PILOT_UNTIL);
+            await db.$executeRaw`UPDATE "HistoricalAliasPilotControl" SET "pairCount"=2 WHERE id='current'`;
+            expect(await details(alias)).toMatchObject({id:alias});
+            await db.$executeRaw`UPDATE "HistoricalAliasPilotControl" SET "pairCount"=1,"stoppedAt"=CURRENT_TIMESTAMP WHERE id='current'`;
+            expect(await details(alias)).toMatchObject({id:alias});
+            const {deleteDeclarationsAndRemember}=await import('@/lib/deleted-declarations');
+            expect(await deleteDeclarationsAndRemember(co,ids.owner,{id:alias},1)).toMatchObject({found:false,aliasBlocked:true});
+            expect(await db.declaration.count({where:{companyId:co}})).toBe(2);
+        } finally {
+            vi.stubEnv('MRNODE_LOCAL_ALIAS_MUTATION_GUARD','1');
+            vi.stubEnv('MRNODE_HISTORICAL_ALIAS_LEDGER_READY',undefined);
+            vi.stubEnv('MRNODE_HISTORICAL_ALIAS_PILOT',undefined);
+            vi.stubEnv('MRNODE_HISTORICAL_ALIAS_COMPANY_CODE',undefined);
+            vi.stubEnv('MRNODE_HISTORICAL_ALIAS_PILOT_UNTIL',undefined);
         }
     });
     it('rollback restores original links and original comment placement',async()=>{

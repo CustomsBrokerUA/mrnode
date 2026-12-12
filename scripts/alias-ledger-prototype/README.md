@@ -143,3 +143,30 @@ moving history. Existing comment IDs and write permissions stay unchanged.
 Owner, member, viewer, unrelated company, revoked access, and rollback are
 covered by `local-alias-links.integration.test.ts`. This adapter is not
 enabled on a deployed site.
+
+## Two separate production approvals
+
+1. **Empty schema release**, only after green checks and a fresh ready backup.
+   The migration creates the link and one-slot control tables and an index.
+   It does not write declaration records, links, or approvals. Keep the pilot
+   off. Verify both tables are empty and normal Archive/Overview/Excel reads
+   work. This schema uses database checks and generated columns; use
+   `prisma migrate deploy` on production, not a schema push.
+2. **Activation**, only with the named current company owner's explicit
+   agreement and separate approval for the exact reviewed batch. Limit to
+   the confirmed owner in the one company, at most 32 pairs and no longer
+   than 48 hours. Before activation verify the maintenance guard is deployed
+   and enabled. Under the same company advisory lock, recheck the exact
+   snapshot (IDs, XML hashes, evidence and affected counts), ensure there is
+   no other active batch, then register the links and approval together.
+   If either proof or authorization changed, stop without writing anything.
+   The production activation action is not provided by the local rehearsal
+   command; do not run that test command in a production console.
+
+Display requires the exact company and UTC end time in deployment settings
+and a matching, non-stopped approval row with the same current owner and
+pair count. Copied links do not extend access. Stopping the approval or
+reaching the deadline restores the old display without restoring a backup.
+The maintenance guard stays enabled while any links remain. After
+separately verified undo of that exact batch, confirm link counts and
+declared records, comments, PDFs, payments and Excel remain intact.

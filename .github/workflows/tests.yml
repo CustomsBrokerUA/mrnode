@@ -90,7 +90,7 @@ jobs:
             env DATABASE_URL="$url" npx --no-install prisma db push --skip-generate
             local result
             result="$(mktemp)"
-            env DATABASE_URL="$url" "$flag=1" AUTH_SECRET=ci-fixtures-only \
+            env DATABASE_URL="$url" "$flag=1" AUTH_SECRET="${AUTH_SECRET:-ci-fixtures-only}" \
               npx --no-install vitest run --no-file-parallelism --reporter=default \
               --reporter=json --outputFile.json="$result" "$@"
             local count
@@ -111,6 +111,11 @@ jobs:
           run_suite audit mrnode_bg_test MRNODE_BACKGROUND_SYNC_TEST_DB src/lib/__tests__/background-sync-worker.integration.test.ts src/lib/__tests__/deleted-declarations.integration.test.ts
           run_suite audit mrnode_restore_worker_test MRNODE_RESTORE_WORKER_TEST_DB src/lib/__tests__/declaration-restore-worker.integration.test.ts
           run_suite audit mrnode_comment_test MRNODE_COMMENT_ACCESS_TEST_DB src/actions/__tests__/comments-access.integration.test.ts
+          MRNODE_DUPLICATE_DRY_RUN_TEST_DB=1 AUTH_SECRET=fixture-only-alias-secret-at-least-32 \
+            run_suite audit mrnode_duplicate_dry_run MRNODE_LOCAL_ALIAS_MUTATION_GUARD \
+              src/lib/__tests__/declaration-alias-scale.integration.test.ts \
+              src/lib/__tests__/local-alias-mutation.integration.test.ts \
+              src/lib/__tests__/local-alias-links.integration.test.ts
           run_suite audit mrnode_moderation_test MRNODE_MODERATION_TEST_DB src/actions/__tests__/admin-moderation.integration.test.ts
           run_suite audit mrnode_account_atomic_test MRNODE_ATOMIC_ACCOUNT_TEST_DB src/actions/__tests__/delete-account.integration.test.ts
           run_suite audit mrnode_google_test MRNODE_GOOGLE_TEST_DB src/lib/__tests__/google-auth.integration.test.ts

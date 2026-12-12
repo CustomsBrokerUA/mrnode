@@ -58,7 +58,12 @@ describe.runIf(localAliasMutationGuardEnabled())('linked historical declarations
         await db.backgroundSyncState.create({data:{companyId:company,credentialVersion:'fixture',lastSeenAt:near}});
         await db.backgroundSyncDetail.create({data:{companyId:company,guid:'pair-guid',priorityDay:'2026-11-15',retryAt:near}});
     });
-    afterAll(async()=>{await db?.$disconnect();});
+    afterAll(async()=>{
+        if(!db)return;
+        await db.$executeRaw`DROP TABLE IF EXISTS "DeclarationAliasLedger"`;
+        await db.$executeRaw`DROP INDEX IF EXISTS "Declaration_companyId_id_alias_scope_key"`;
+        await db.$disconnect();
+    });
 
     it('refuses single and period selections without changing nearby unlinked rows, queue or trash',async()=>{
         expect(await remove(company,user,{id:'short'},1)).toEqual({count:0,found:false,aliasBlocked:true});

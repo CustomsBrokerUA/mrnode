@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { resolveDeclarationIdentity } from '@/lib/declaration-identity';
 import { db } from '@/lib/db';
-import { aliasMutationBlocked, conflictsWithLocalAliasRestore, localAliasMutationGuardEnabled } from '@/lib/local-alias-mutation-guard';
+import { aliasMutationBlocked, conflictsWithLocalAliasRestore, aliasLedgerWriteGuardEnabled } from '@/lib/local-alias-mutation-guard';
 import { CustomsService, type CustomsFailure } from '@/lib/customs-api';
 import { decrypt } from '@/lib/crypto';
 import { lockDeclarationChanges, normalizeCustomsRefs } from '@/lib/deleted-declarations';
@@ -67,7 +67,7 @@ export async function executeQueuedDeclarationRestore(job: Job): Promise<Restore
         const company = membership?.company;
         if (!company?.customsToken || !/^\d{8,10}$/.test(company.edrpou)) return failed('Немає доступу або чинного токена компанії.');
         if (!marker?.mrn || !canRestoreByMrn(marker, now)) return failed('Декларація більше не відповідає умовам відновлення.');
-        if (localAliasMutationGuardEnabled() && await db.$transaction(async tx => {
+        if (aliasLedgerWriteGuardEnabled() && await db.$transaction(async tx => {
             await lockDeclarationChanges(tx, job.companyId);
             return conflictsWithLocalAliasRestore(tx, job.companyId, marker);
         }, { isolationLevel: 'ReadCommitted' })) return failed(aliasMutationBlocked);

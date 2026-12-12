@@ -47,7 +47,7 @@ export async function getDeclarationById(id: string) {
             company: {
                 userCompanies: {
                     some: {
-                        ...(localAliasRead ? {userId:session.user.id} : {}),
+                        ...((localAliasRead||target) ? {userId:session.user.id} : {}),
                         isActive: true,
                         user: {
                             email: session.user.email
@@ -55,7 +55,7 @@ export async function getDeclarationById(id: string) {
                     }
                 },
                 deletedAt: null,
-                ...(localAliasRead ? {isActive:true} : {}),
+                ...((localAliasRead||target) ? {isActive:true} : {}),
             }
         }
     });

@@ -3,6 +3,7 @@
 import { Prisma } from '@prisma/client';
 import { auth } from '@/auth';
 import { localAliasMutationGuardEnabled } from '@/lib/local-alias-mutation-guard';
+import { getHistoricalAliasReadPilot,historicalAliasApprovedSql } from '@/lib/historical-alias-pilot-policy';
 import { archiveVisibleSql } from '@/lib/archive-visibility';
 import { db } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
@@ -29,8 +30,10 @@ export async function getCommentsByDeclarationId(declarationId: string) {
         if (!user) return unavailable;
         // Include both physical records without moving old comments. Scope,
         // role and same-company links are checked in the same query.
-        const linkedIds = localAliasMutationGuardEnabled() ? Prisma.sql`
-            OR c."declarationId" IN (
+        const local=localAliasMutationGuardEnabled(), pilot=getHistoricalAliasReadPilot();
+        const linkVisible=local||!pilot?Prisma.sql`true`:historicalAliasApprovedSql(pilot,true);
+        const linkedIds = local||pilot ? Prisma.sql`
+            OR (${linkVisible} AND c."declarationId" IN (
                 SELECT linked."declarationId"
                 FROM "DeclarationAliasLedger" source JOIN "DeclarationAliasLedger" linked
                   ON linked."companyId"=source."companyId"
@@ -40,7 +43,7 @@ export async function getCommentsByDeclarationId(declarationId: string) {
                 LEFT JOIN "DeclarationSummary" ls ON ls."declarationId"=lx.id
                 WHERE source."declarationId"=d.id AND source."companyId"=d."companyId"
                   AND ${archiveVisibleSql(Prisma.sql`lx."mrn"`,Prisma.sql`ls."declarationType"`)}
-            )` : Prisma.empty;
+            ))` : Prisma.empty;
         // Use a single SQL statement for reading comments together with access
         // and role, rather than authorizing one query and reading another.
         const rows = await db.$queryRaw<Array<{

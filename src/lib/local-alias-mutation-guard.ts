@@ -13,10 +13,11 @@ export function localAliasMutationGuardEnabled() {
             db.pathname === '/mrnode_duplicate_dry_run' && !db.search && !db.hash;
     } catch { return false; }
 }
+export const aliasLedgerWriteGuardEnabled=()=>localAliasMutationGuardEnabled() || process.env.MRNODE_HISTORICAL_ALIAS_LEDGER_READY==='1';
 export const aliasMutationBlocked = 'Ця декларація пов’язана з іншим записом. Архів не змінено.';
 
 export async function touchesLocalAliasGroup(tx: Query, companyId: string, ids: string[]) {
-    if (!localAliasMutationGuardEnabled() || !ids.length) return false;
+    if (!aliasLedgerWriteGuardEnabled() || !ids.length) return false;
     return Boolean((await tx.$queryRaw<{ present: boolean }[]>`
         SELECT EXISTS (
             SELECT 1 FROM "DeclarationAliasLedger" a
@@ -38,12 +39,12 @@ function linkedArchiveRefs(companyId: string, mrn: PrismaTypes.Sql, guid: Prisma
 
 // Scoped SQL fragment for the existing restore queue INSERT/SELECT (alias d).
 export function localAliasRestoreFilter(companyId: string) {
-    if (!localAliasMutationGuardEnabled()) return Prisma.empty;
+    if (!aliasLedgerWriteGuardEnabled()) return Prisma.empty;
     return Prisma.sql` AND NOT EXISTS (${linkedArchiveRefs(companyId,Prisma.sql`d."mrn"`,Prisma.sql`d."customsId"`)})`;
 }
 
 export async function conflictsWithLocalAliasRestore(tx: Query, companyId: string, refs: { mrn: string | null; customsId: string | null }) {
-    if (!localAliasMutationGuardEnabled()) return false;
+    if (!aliasLedgerWriteGuardEnabled()) return false;
     return Boolean((await tx.$queryRaw<{ present: boolean }[]>`
         SELECT EXISTS (${linkedArchiveRefs(companyId,Prisma.sql`${refs.mrn}`,Prisma.sql`${refs.customsId}`)}) AS present
     `)[0]?.present);
@@ -54,7 +55,7 @@ export async function conflictsWithLocalAliasRestore(tx: Query, companyId: strin
 export async function detachLocalAliasesForWholeCompany(
     tx: Pick<PrismaTypes.TransactionClient, '$executeRaw'>, companyId: string,
 ) {
-    if (!localAliasMutationGuardEnabled()) return;
+    if (!aliasLedgerWriteGuardEnabled()) return;
     await tx.$executeRaw`DELETE FROM "DeclarationAliasLedger" WHERE "companyId" = ${companyId} AND "isAlias"`;
     await tx.$executeRaw`DELETE FROM "DeclarationAliasLedger" WHERE "companyId" = ${companyId} AND NOT "isAlias"`;
 }
