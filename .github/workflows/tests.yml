@@ -115,7 +115,8 @@ jobs:
             run_suite audit mrnode_duplicate_dry_run MRNODE_LOCAL_ALIAS_MUTATION_GUARD \
               src/lib/__tests__/declaration-alias-scale.integration.test.ts \
               src/lib/__tests__/local-alias-mutation.integration.test.ts \
-              src/lib/__tests__/local-alias-links.integration.test.ts
+              src/lib/__tests__/local-alias-links.integration.test.ts \
+              src/lib/__tests__/guarded-historical-alias-activation.integration.test.ts
           run_suite audit mrnode_moderation_test MRNODE_MODERATION_TEST_DB src/actions/__tests__/admin-moderation.integration.test.ts
           run_suite audit mrnode_account_atomic_test MRNODE_ATOMIC_ACCOUNT_TEST_DB src/actions/__tests__/delete-account.integration.test.ts
           run_suite audit mrnode_google_test MRNODE_GOOGLE_TEST_DB src/lib/__tests__/google-auth.integration.test.ts

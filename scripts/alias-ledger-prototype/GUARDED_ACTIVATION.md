@@ -1,0 +1,48 @@
+# Follow-up to the empty-schema release
+
+This separate change supplies the guarded operator action; it does not launch
+anything by itself. Do not deploy or execute it until the empty schema,
+maintenance guard, exact company/window, current company's owner consent and
+separate launch approval are verified. Do not copy tokens or declaration XML
+to the console, logs, CI or support messages.
+
+The existing one-company production settings must be armed with the exact
+approved window. For the brief operator session only, production requires
+`NODE_ENV=production`, `MRNODE_HISTORICAL_ALIAS_OPERATOR=armed`, the deployed
+ledger guard, and an independent 32-byte hex secret supplied securely. This
+is not a user password or a Customs token. Never print the secret. The
+administrator, company and owner are identified explicitly; the command
+rechecks both administrator and current owner roles, with the owner/company
+rows protected while applying. A field naming an owner is not proof of
+their consent; record that separately before arming.
+
+Use `bash scripts/alias-ledger-prototype/guarded-activation.sh` with:
+- `--action=preview`, the exact `--company-id`, `--owner-id`, `--operator-id`,
+  and `--expected-pairs` from the fresh approved read-only audit. Preview is
+  database read-only and emits only counts, aggregate projections and a
+  15-minute review digest.
+- `--action=activate` with the same scope, `--review-expires-ms` from that
+  preview, and its digest supplied in `MRNODE_HISTORICAL_ALIAS_REVIEW_DIGEST`.
+  This action is reserved for an expressly approved launch. Under transaction
+  locks it checks the original proof against current records. Both sides of
+  the link, the approval row, and the audit record commit together or not at
+  all. No declarations, comments, payment data or Customs requests are changed.
+- `--action=stop` with the exact company and administrator. No review secret
+  is needed. Stop marks the approval closed and records an audit entry; the
+  existing guard continues protecting links. If the command or connection
+  fails, verify the control/audit state before retrying. Expiry also stops
+  display. Do not reopen or clean the link table via ad hoc SQL.
+
+Verification: fail closed on the wrong company or owner, stale consent window,
+changed candidate count or data, or already-existing activation. Integration
+tests use PostgreSQL 16 and synthetic declarations only. Release approval of
+the empty schema does not authorize this operator action.
+
+## Deployment sequence after #83
+
+The empty tables from #83 are already deployed. Deploy #84 while the pilot and
+operator arming remain off. Constituent authorization is not implied by either
+merge: require the current company's owner to agree to their personal,
+time-limited view, then generate a new read-only preview on the exact scope.
+Do not activate from previous aggregate counts or a stale preview. If consent
+or the approved count changes, report the mismatch and leave the pilot off.
