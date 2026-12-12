@@ -62,7 +62,11 @@ describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
     it.each([
         [{ status: 429, code: 'RATE_LIMIT', retryAfter: 1800 }, 'rate-limit', 'waiting'],
         [{ code: 'TIMEOUT' }, 'transient', 'waiting'],
-        [{ status: 403, code: 'FORBIDDEN' }, 'auth-denied', 'blocked'],
+        [{ status: 403, code: 'FORBIDDEN', origin: 'http' }, 'auth-denied', 'blocked'],
+        [{ status: 401, code: 'AUTH', origin: 'http' }, 'auth-denied', 'blocked'],
+        [{ status: 400, code: 'INVALID_REQUEST', origin: 'http' }, 'request-rejected', 'waiting'],
+        [{ status: 400, code: 'REQUEST_FORMAT', origin: 'http' }, 'request-format', 'waiting'],
+        [{ code: 'TRANSIENT', origin: 'processing' }, 'transient', 'waiting'],
         [{ code: 'AUTH' }, 'credential', 'blocked'],
         [{ code: 'INVALID_RESPONSE' }, 'invalid-response', 'waiting'],
         [{ code: 'SYNTHETIC_PRIVATE_UPSTREAM_VALUE' }, 'unknown', 'waiting'],
@@ -78,11 +82,22 @@ describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
         });
         expect(JSON.stringify(snapshot)).not.toContain(failure.code);
         expect(JSON.stringify(snapshot)).not.toContain(fakeToken);
+        const evidence = await db.backgroundSyncState.findUniqueOrThrow({ where: { companyId },
+            select: { lastAttemptOrigin: true, lastAttemptHttpStatus: true },
+        });
+        const origin = 'origin' in failure ? failure.origin : null;
+        expect(evidence).toEqual({ lastAttemptOrigin: origin,
+            lastAttemptHttpStatus: origin === 'http' && 'status' in failure ? failure.status : null,
+        });
+
         expect(await worker.getBackgroundSyncStatus(otherCompanyId)).toEqual({ enabled: false });
         if (status === 'blocked') expect(snapshot).toMatchObject({ nextCheckNotBefore: null });
         if (result === 'rate-limit') expect(snapshot).toMatchObject({ nextCheckNotBefore: new Date(now.getTime() + 1800000) });
         await db.company.update({ where: { id: companyId }, data: { customsToken: 'new-synthetic-credential' } });
         await worker.recordBackgroundSyncPresence(companyId, 'new-synthetic-credential');
+        expect(await db.backgroundSyncState.findUniqueOrThrow({ where: { companyId },
+            select: { lastAttemptOrigin: true, lastAttemptHttpStatus: true },
+        })).toEqual({ lastAttemptOrigin: null, lastAttemptHttpStatus: null });
         expect(await worker.getBackgroundSyncStatus(companyId)).toMatchObject({ lastAttempt: null });
     });
 
