@@ -1,5 +1,5 @@
 import axios from 'axios';
-import type { BackgroundSyncOrigin } from './background-sync-diagnostics';
+import { customsProviderWording, type BackgroundSyncOrigin } from './background-sync-diagnostics';
 import https from 'https';
 import AdmZip from 'adm-zip';
 import iconv from 'iconv-lite';
@@ -26,7 +26,7 @@ function retryAfterHeader(error: any): string | number | undefined {
 
 // Provider evidence from the API, not a generic inference from HTTP 400.
 function isUnlistedInitiatorResponse(data: unknown): boolean {
-    const known = 'указаний ініціатор запиту відсутній в обліковій картці указаного учасника зед';
+    const known = customsProviderWording['initiator-not-registered'].toLowerCase();
     let value = data;
     if (typeof value === 'string') {
         if (value.length > 2048) return false;
@@ -49,14 +49,14 @@ function requestFailure(error: any, rateLimited: boolean): CustomsFailure {
     // Exact, previously observed messages only. Never persist provider text.
     const responseData = error?.response?.data;
     const message = typeof responseData === 'string' ? responseData.trim() : '';
-    const badFormat = status === 400 && (message === 'Unknown MessageBody format'
-        || message === 'Тип запиту =UA.SFS.REQ.60.1 не підтримується');
     const code = rateLimited ? 'RATE_LIMIT'
         : status === 401 ? 'AUTH'
         : status === 403 ? 'ACCESS_DENIED'
         : status === undefined || status === 408 || status >= 500 ? 'TRANSIENT'
         : status === 400 && isUnlistedInitiatorResponse(responseData) ? 'INITIATOR_NOT_REGISTERED'
-        : badFormat ? 'REQUEST_FORMAT' : 'INVALID_REQUEST';
+        : status === 400 && message === customsProviderWording['request-messagebody-format'] ? 'REQUEST_MESSAGEBODY_FORMAT'
+        : status === 400 && message === customsProviderWording['request-type-unsupported'] ? 'REQUEST_TYPE_UNSUPPORTED'
+        : 'INVALID_REQUEST';
     return { status, code, retryAfter: retryAfterHeader(error),
         origin: status !== undefined ? 'http' : error?.isAxiosError === true ? 'network' : 'processing' };
 }

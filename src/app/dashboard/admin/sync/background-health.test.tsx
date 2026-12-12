@@ -19,6 +19,7 @@ it('renders read-only evidence and never selects raw credential, errors or decla
     expect(screen.getByText('Код HTTP: 400')).toBeTruthy();
     expect(screen.getByText(/07:19/)).toBeTruthy();
     expect(screen.queryByText('SYNTHETIC-DO-NOT-SHOW')).toBeNull();
+    expect(screen.queryByText('Текст митниці:')).toBeNull();
     expect(JSON.stringify(read.mock.calls[0][0].select)).not.toMatch(/credential|Token|xmlData/i);
     expect(screen.queryByRole('button')).toBeNull();
 });
@@ -34,5 +35,6 @@ it('explains an unlisted initiator without calling the token revoked', async () 
     render(await BackgroundHealth({ page: 1, onlyFailures: true }));
     expect(screen.getByText(/не знайшла ініціатора запиту/)).toBeTruthy();
     expect(screen.getByText(/Моїй акредитації/)).toBeTruthy();
+    expect(screen.getByText(/Указаний ініціатор запиту відсутній/)).toBeTruthy();
     expect(screen.queryByText(/відкликано/)).toBeNull();
 });

@@ -1,7 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import {
-    isBackgroundSyncAttemptResult, safeBackgroundSyncEvidence, syncAttemptCopy, syncOriginCopy,
+    customsProviderWordingForAttempt, isBackgroundSyncAttemptResult, safeBackgroundSyncEvidence, syncAttemptCopy, syncOriginCopy,
 } from '@/lib/background-sync-diagnostics';
 
 const batchSize = 40;
@@ -40,7 +40,9 @@ export async function BackgroundHealth({ page, onlyFailures }: { page: number; o
         {!rows.length && <p>На цій сторінці немає записів.</p>}
         <ul className="grid gap-3">{rows.slice(0, batchSize).map(row => {
             const result = isBackgroundSyncAttemptResult(row.lastAttemptResult) ? row.lastAttemptResult : null;
-            const { origin, httpStatus } = safeBackgroundSyncEvidence({ origin: row.lastAttemptOrigin, status: row.lastAttemptHttpStatus });
+            const evidence = safeBackgroundSyncEvidence({ origin: row.lastAttemptOrigin, status: row.lastAttemptHttpStatus });
+            const { origin, httpStatus } = evidence;
+            const providerWording = customsProviderWordingForAttempt(result, evidence);
             const next = row.nextRunAt && row.lastAttemptKind === 'list' && row.nextListAt
                 ? new Date(Math.max(+row.nextRunAt, +row.nextListAt)) : row.nextRunAt;
             const action = row.blockedReason === 'TOKEN_OR_COMPANY'
@@ -49,10 +51,10 @@ export async function BackgroundHealth({ page, onlyFailures }: { page: number; o
                     ? 'Власнику: у «Моїй акредитації» звірте, чи є в картці підприємства особа, під чиїм КЕП створено токен. Якщо її немає, використайте токен уповноваженої особи або актуалізуйте картку.'
                 : result === 'auth-denied' ? 'Власнику варто перевірити доступ у кабінеті митниці.'
                 : result === 'credential' || origin === 'company-access' ? 'Перевірте налаштування доступу в MRNode.'
-                : (result === 'request-rejected' || result === 'request-format') ? 'Звірте технічний код із вимогами митниці.'
+                : (result === 'request-rejected' || result === 'request-format' || result === 'request-messagebody-format' || result === 'request-type-unsupported') ? 'Звірте технічний код із вимогами митниці.'
                 : origin === 'processing' || origin === 'validation' ? 'Перевірте обробку даних у MRNode.'
                 : result === 'invalid-response' ? 'Перевірте, чи не змінився формат відповіді.'
-                : result === 'rate-limit' || result === 'transient' ? 'Перевірте результат наступної планової спроби.' : null;
+                : result === 'rate-limit' || result === 'rate-limit-provider-400' || result === 'transient' ? 'Перевірте результат наступної планової спроби.' : null;
             return <li key={row.companyId} className="min-w-0 rounded-lg border p-3">
                 <strong className="break-words">{row.company.name}</strong>
                 <p>{row.blockedReason === 'TOKEN_OR_COMPANY' ? 'Підключення компанії потребує перевірки'
@@ -65,6 +67,7 @@ export async function BackgroundHealth({ page, onlyFailures }: { page: number; o
                     {row.lastAttemptKind === 'detail' && <p>Операція: деталі декларації (61.1)</p>}
                     {origin && <p>Етап: {syncOriginCopy[origin]}</p>}
                     {httpStatus !== null && <p>Код HTTP: {httpStatus}</p>}
+                    {providerWording && <p>Текст митниці: <q>{providerWording}</q></p>}
                     {!row.blockedReason && next && +next > Date.now() && <p>{row.lastAttemptKind === 'list' ? 'Перевірка списку не раніше (Київ):' : 'Плановий запуск не раніше (Київ):'} {time.format(next)}</p>}
                 </details>
             </li>;
