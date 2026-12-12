@@ -3,8 +3,10 @@ import type { CompanyCustomsStatus } from '@/lib/company-customs-status';
 
 const labels: Record<CompanyCustomsStatus['state'], string> = {
     'not-configured': 'Токен не додано',
-    configured: 'Токен збережено',
-    attention: 'Фонове завантаження зупинилося: митниця не підтвердила доступ',
+    configured: 'Токен збережено. Поточний доступ не підтверджено',
+    confirmed: 'Доступ до митниці підтверджено',
+    denied: 'Митниця відхилила доступ',
+    attention: 'Фонове завантаження призупинено. Не вдалося перевірити доступ',
     inactive: 'Компанія неактивна',
     unavailable: 'Стан тимчасово недоступний',
 };
@@ -22,8 +24,8 @@ export function CompanyCustomsConnection({
     role: 'OWNER' | 'MEMBER' | 'VIEWER';
     showAction?: boolean;
 }) {
-    const actionable = status.state === 'not-configured' || status.state === 'attention';
-    const roleCanEdit = role === 'OWNER' || role === 'MEMBER';
+    const actionable = status.state === 'not-configured' || (status.state === 'attention' || status.state === 'denied');
+    const roleCanEdit = role === 'OWNER';
     return (
         <div className={`min-w-0 rounded-lg border p-3 text-sm ${actionable
             ? 'border-amber-200 bg-amber-50 text-amber-950 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-100'
