@@ -66,6 +66,7 @@ describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
         [{ status: 401, code: 'AUTH', origin: 'http' }, 'auth-denied', 'blocked'],
         [{ status: 400, code: 'INVALID_REQUEST', origin: 'http' }, 'request-rejected', 'waiting'],
         [{ status: 400, code: 'REQUEST_FORMAT', origin: 'http' }, 'request-format', 'waiting'],
+        [{ status: 400, code: 'INITIATOR_NOT_REGISTERED', origin: 'http' }, 'initiator-not-registered', 'waiting'],
         [{ code: 'TRANSIENT', origin: 'processing' }, 'transient', 'waiting'],
         [{ code: 'AUTH' }, 'credential', 'blocked'],
         [{ code: 'INVALID_RESPONSE' }, 'invalid-response', 'waiting'],
