@@ -423,6 +423,9 @@ model BackgroundSyncState {
   lastListKind      String?
   lastCompletedAt   DateTime?
   lastManualDetailRequestAt DateTime?
+  lastAttemptAt     DateTime?
+  lastAttemptKind   String?
+  lastAttemptResult String?
   blockedReason     String?
   days              BackgroundSyncDay[]
   details           BackgroundSyncDetail[]

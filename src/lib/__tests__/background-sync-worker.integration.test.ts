@@ -59,6 +59,33 @@ describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
         await db.$disconnect();
     });
 
+    it.each([
+        [{ status: 429, code: 'RATE_LIMIT', retryAfter: 1800 }, 'rate-limit', 'waiting'],
+        [{ code: 'TIMEOUT' }, 'transient', 'waiting'],
+        [{ status: 403, code: 'FORBIDDEN' }, 'auth-denied', 'blocked'],
+        [{ code: 'AUTH' }, 'credential', 'blocked'],
+        [{ code: 'INVALID_RESPONSE' }, 'invalid-response', 'waiting'],
+        [{ code: 'SYNTHETIC_PRIVATE_UPSTREAM_VALUE' }, 'unknown', 'waiting'],
+    ] as const)('exposes only a safe attempt category and resets it on credential change (%j)', async (failure, result, status) => {
+        const now = new Date();
+        await worker.recordBackgroundSyncPresence(companyId, fakeToken);
+        expect(await worker.getBackgroundSyncStatus(companyId)).toMatchObject({ lastAttempt: null });
+        gateway.list.mockResolvedValueOnce({ ok: false, failure });
+        await worker.runBackgroundSyncTick();
+        const snapshot = await worker.getBackgroundSyncStatus(companyId);
+        expect(snapshot).toMatchObject({
+            status, lastSuccessfulCheckAt: null, lastAttempt: { at: now, kind: 'list', result },
+        });
+        expect(JSON.stringify(snapshot)).not.toContain(failure.code);
+        expect(JSON.stringify(snapshot)).not.toContain(fakeToken);
+        expect(await worker.getBackgroundSyncStatus(otherCompanyId)).toEqual({ enabled: false });
+        if (status === 'blocked') expect(snapshot).toMatchObject({ nextCheckNotBefore: null });
+        if (result === 'rate-limit') expect(snapshot).toMatchObject({ nextCheckNotBefore: new Date(now.getTime() + 1800000) });
+        await db.company.update({ where: { id: companyId }, data: { customsToken: 'new-synthetic-credential' } });
+        await worker.recordBackgroundSyncPresence(companyId, 'new-synthetic-credential');
+        expect(await worker.getBackgroundSyncStatus(companyId)).toMatchObject({ lastAttempt: null });
+    });
+
     it('lets a MEMBER request one missing entry, preserves automatic provenance, and safely handles revocation and provider wait', async () => {
         vi.stubEnv('MRNODE_MANUAL_DETAIL_REQUEST_ENABLED','1');
         const userId = 'fixture-manual-member';
@@ -279,6 +306,7 @@ describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
         expect(await db.backgroundSyncDay.count({ where: { companyId, verifiedAt: { not: null } } })).toBe(7);
         expect(await worker.getBackgroundSyncStatus(companyId)).toMatchObject({
             lastSuccessfulCheckAt: new Date('2026-12-06T12:20:01Z'),
+            lastAttempt: { at: new Date('2026-12-06T12:20:01Z'), kind: 'list', result: 'ok' },
             activity: [{ fromDay: '2026-11-30', toDay: '2026-12-06', checkedAt: new Date('2026-12-06T12:20:01Z'), ...zeroCounts }],
         });
     });

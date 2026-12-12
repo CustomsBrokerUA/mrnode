@@ -3,6 +3,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import { lockDeclarationChanges, normalizeCustomsRefs } from '@/lib/deleted-declarations';
+import {
+    isBackgroundSyncAttemptKind, isBackgroundSyncAttemptResult,
+    type BackgroundSyncAttemptKind, type BackgroundSyncAttemptResult,
+} from './background-sync-diagnostics';
 import { getBackgroundSyncCompanyWhere } from './background-sync-config';
 import { readManualDetailProof } from './manual-background-detail';
 import { countUnverifiedDays, getBackgroundSyncRecheckState, rememberBackgroundSyncListKind, selectBackgroundSyncList } from './background-sync-planner';
@@ -42,7 +46,10 @@ export async function recordBackgroundSyncPresence(companyId: string, token: str
     await db.backgroundSyncState.updateMany({ where: { companyId, lastSeenAt: { lt: now } }, data: { lastSeenAt: now } });
     const reset = await db.backgroundSyncState.updateMany({
         where: { companyId, credentialVersion: { not: version } },
-        data: { credentialVersion: version, blockedReason: null, nextRunAt: now },
+        data: {
+            credentialVersion: version, blockedReason: null, nextRunAt: now,
+            lastAttemptAt: null, lastAttemptKind: null, lastAttemptResult: null,
+        },
     });
     if (!reset.count) {
         await db.backgroundSyncState.updateMany({
@@ -61,6 +68,7 @@ export async function getBackgroundSyncStatus(companyId: string, now = new Date(
             where: { companyId },
             select: {
                 lastCompletedAt: true, lastRecentAt: true, lastSeenAt: true, nextRunAt: true, blockedReason: true,
+                lastAttemptAt: true, lastAttemptKind: true, lastAttemptResult: true,
                 days: { where: { day: { gte: floor, lte: today } }, select: { day: true, closed: true, verifiedAt: true, retryAt: true } },
             },
         }),
@@ -92,8 +100,17 @@ export async function getBackgroundSyncStatus(companyId: string, now = new Date(
         : active ? 'syncing'
         : hasWork ? (state.nextRunAt && state.nextRunAt <= now && (!gate?.nextRequestAt || gate.nextRequestAt <= now) ? 'syncing' : 'waiting')
         : 'up-to-date';
+    const lastAttempt = state.lastAttemptAt && isBackgroundSyncAttemptKind(state.lastAttemptKind)
+        && isBackgroundSyncAttemptResult(state.lastAttemptResult)
+        ? { at: state.lastAttemptAt, kind: state.lastAttemptKind, result: state.lastAttemptResult }
+        : null;
+    const scheduledAt = status === 'waiting' && state.nextRunAt && Math.max(
+        state.nextRunAt.getTime(), gate?.nextRequestAt?.getTime() ?? 0,
+    );
     return {
-        enabled: true, status, lastCompletedAt: state.lastCompletedAt, lastSuccessfulCheckAt,
+        enabled: true, status, lastAttempt,
+        nextCheckNotBefore: scheduledAt && scheduledAt > now.getTime() ? new Date(scheduledAt) : null,
+        lastCompletedAt: state.lastCompletedAt, lastSuccessfulCheckAt,
         pendingDays, pendingDetails: details, failedDetails, refreshRetryDays: recheck.retryingDays, activity,
     };
 }
@@ -170,7 +187,7 @@ async function enqueueListDetails(
 function classify(failure: Failure, attempt: number, now: Date) {
     const result = getBackgroundSyncRetryDecision({ failure, attempt, now });
     if (!result.retry && (result.reason === 'auth-denied' || ['TOKEN_MISSING', 'AUTH', 'ACCESS_DENIED'].includes(failure.code))) {
-        return { blocked: true, retryAt: null, gateUntil: null };
+        return { blocked: true, retryAt: null, gateUntil: null, diagnostic: (['TOKEN_MISSING', 'AUTH'].includes(failure.code) ? 'credential' : 'auth-denied') as 'credential' | 'auth-denied' };
     }
     // A finite retry burst followed by slow reconciliation, not a tight loop on bad/malformed responses.
     // Evaluate the first attempt as well, so Retry-After is honored even after the burst is exhausted.
@@ -178,7 +195,14 @@ function classify(failure: Failure, attempt: number, now: Date) {
     const retryAt = result.retry ? result.retryAt : new Date(Math.max(
         now.getTime() + COOLDOWN_MS, first.retry ? first.retryAt.getTime() : 0,
     ));
-    return { blocked: false, retryAt, gateUntil: first.retry && first.reason === 'rate-limit' ? retryAt : null };
+    return {
+        blocked: false, retryAt, gateUntil: first.retry && first.reason === 'rate-limit' ? retryAt : null,
+        diagnostic: first.retry ? first.reason : failure.code === 'INVALID_RESPONSE' ? 'invalid-response' as const : 'unknown' as const,
+    };
+}
+
+function attemptData(kind: BackgroundSyncAttemptKind, result: BackgroundSyncAttemptResult, at: Date) {
+    return { lastAttemptKind: kind, lastAttemptResult: result, lastAttemptAt: at };
 }
 
 export async function runBackgroundSyncTick() {
@@ -310,7 +334,7 @@ export async function runBackgroundSyncTick() {
                     await enqueueListDetails(tx, companyId, result.guids, dateTo, finished);
                     await appendListActivity(tx, companyId, dateFrom, dateTo, finished, result.counts);
                     await tx.backgroundSyncState.update({ where: { companyId }, data: {
-                        lastCompletedAt: finished, ...(dateTo === today ? { lastRecentAt: finished } : {}),
+                        ...attemptData('list', 'ok', finished), lastCompletedAt: finished, ...(dateTo === today ? { lastRecentAt: finished } : {}),
                     } });
                 }, requestGate(finished), result.guids.length > 0);
             } else {
@@ -323,7 +347,10 @@ export async function runBackgroundSyncTick() {
                             where: { companyId_day: { companyId, day } }, create: { companyId, day, ...saved }, update: saved,
                         });
                     }
-                    if (failure.blocked) await tx.backgroundSyncState.update({ where: { companyId }, data: { blockedReason: 'CUSTOMS_ACCESS', nextRunAt: null } });
+                    await tx.backgroundSyncState.update({ where: { companyId }, data: {
+                        ...attemptData('list', failure.diagnostic, finished),
+                        ...(failure.blocked ? { blockedReason: 'CUSTOMS_ACCESS', nextRunAt: null } : {}),
+                    } });
                 }, requestGate(finished, failure.gateUntil));
             }
             return;
@@ -345,7 +372,10 @@ export async function runBackgroundSyncTick() {
                 await checkpoint(async (tx) => {
                     await tx.backgroundSyncDetail.deleteMany({ where: { companyId, guid: nextDetail.guid } });
                     if (result.outcome === 'stored') {
-                        await tx.backgroundSyncState.update({ where: { companyId }, data: { lastCompletedAt: finished } });
+                        await tx.backgroundSyncState.update({ where: { companyId }, data: {
+                            lastCompletedAt: finished,
+                            ...attemptData('detail', 'ok', finished),
+                        } });
                     }
                 }, requestGate(finished));
             } else {
@@ -356,7 +386,10 @@ export async function runBackgroundSyncTick() {
                         where: { companyId_guid: { companyId, guid: nextDetail.guid } },
                         data: { attempts, ...(failure.retryAt ? { retryAt: failure.retryAt } : {}) },
                     });
-                    if (failure.blocked) await tx.backgroundSyncState.update({ where: { companyId }, data: { blockedReason: 'CUSTOMS_ACCESS', nextRunAt: null } });
+                    await tx.backgroundSyncState.update({ where: { companyId }, data: {
+                        ...attemptData('detail', failure.diagnostic, finished),
+                        ...(failure.blocked ? { blockedReason: 'CUSTOMS_ACCESS', nextRunAt: null } : {}),
+                    } });
                 }, requestGate(finished, failure.gateUntil));
             }
             return;
