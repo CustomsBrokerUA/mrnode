@@ -2,6 +2,8 @@
 
 import { Prisma } from '@prisma/client';
 import { auth } from '@/auth';
+import { localAliasMutationGuardEnabled } from '@/lib/local-alias-mutation-guard';
+import { archiveVisibleSql } from '@/lib/archive-visibility';
 import { db } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
 
@@ -25,6 +27,20 @@ export async function getCommentsByDeclarationId(declarationId: string) {
     try {
         const user = await actor();
         if (!user) return unavailable;
+        // Include both physical records without moving old comments. Scope,
+        // role and same-company links are checked in the same query.
+        const linkedIds = localAliasMutationGuardEnabled() ? Prisma.sql`
+            OR c."declarationId" IN (
+                SELECT linked."declarationId"
+                FROM "DeclarationAliasLedger" source JOIN "DeclarationAliasLedger" linked
+                  ON linked."companyId"=source."companyId"
+                  AND coalesce(linked."canonicalId",linked."declarationId")=
+                      coalesce(source."canonicalId",source."declarationId")
+                JOIN "Declaration" lx ON lx.id=linked."declarationId" AND lx."companyId"=linked."companyId"
+                LEFT JOIN "DeclarationSummary" ls ON ls."declarationId"=lx.id
+                WHERE source."declarationId"=d.id AND source."companyId"=d."companyId"
+                  AND ${archiveVisibleSql(Prisma.sql`lx."mrn"`,Prisma.sql`ls."declarationType"`)}
+            )` : Prisma.empty;
         // Use a single SQL statement for reading comments together with access
         // and role, rather than authorizing one query and reading another.
         const rows = await db.$queryRaw<Array<{
@@ -35,7 +51,7 @@ export async function getCommentsByDeclarationId(declarationId: string) {
             JOIN "Company" co ON co.id=d."companyId"
             JOIN "UserCompany" uc ON uc."companyId"=co.id
             JOIN "User" u ON u.id=uc."userId"
-            LEFT JOIN "DeclarationComment" c ON c."declarationId"=d.id
+            LEFT JOIN "DeclarationComment" c ON (c."declarationId"=d.id ${linkedIds})
             WHERE d.id=${declarationId} AND u.id=${user.id} AND u.email=${user.email}
                 AND co."isActive" AND co."deletedAt" IS NULL AND uc."isActive" AND uc.role IN ('OWNER','MEMBER','VIEWER')
             ORDER BY c."createdAt" DESC, c.id ASC

@@ -134,3 +134,12 @@ rows still present; all 124 workbook rows and historical payment totals stay
 unchanged. Before any working-site rollout, verify both original links,
 PDF and comments for current/revoked roles, add a reviewed durable activation
 and rollback path, and obtain company-owner authorization and release approval.
+
+The test-only old-link adapter resolves a short record to the full one only
+after verifying both rows and a current membership in the same active company.
+The details page redirects and the PDF endpoint rechecks its own eligibility
+before rendering. Reading comments collects both physical records without
+moving history. Existing comment IDs and write permissions stay unchanged.
+Owner, member, viewer, unrelated company, revoked access, and rollback are
+covered by `local-alias-links.integration.test.ts`. This adapter is not
+enabled on a deployed site.

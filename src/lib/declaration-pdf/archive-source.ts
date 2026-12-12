@@ -2,6 +2,7 @@ import 'server-only';
 import type { Prisma } from '@prisma/client';
 import { auth } from '@/auth';
 import { archiveVisibleDeclaration } from '@/lib/archive-visibility';
+import { readLocalAliasTarget } from '@/lib/local-alias-read-pilot';
 import { db } from '@/lib/db';
 
 export const PDF_DECLARATION_ID = /^[a-zA-Z0-9-]{1,96}$/;
@@ -27,8 +28,10 @@ async function declarationWhere(id: string): Promise<Prisma.DeclarationWhereInpu
   if (isDeclarationPdfRolloutEnabled()) {
     const user = (await auth())?.user;
     if (!user?.id || !user.email) return null;
+    const target=await readLocalAliasTarget(id,{id:user.id,email:user.email});
     return {
-      id,
+      id:target?.id ?? id,
+      ...(target?{companyId:target.companyId}:{}),
       ...archiveVisibleDeclaration,
       status: 'CLEARED',
       company: {
