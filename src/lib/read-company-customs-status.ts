@@ -16,8 +16,8 @@ export async function readCompanyCustomsStatuses(
             userCompanies: { some: { userId, isActive: true } },
         },
         select: {
-            id: true, isActive: true, customsToken: true,
-            backgroundSync: { select: { credentialVersion: true, blockedReason: true } },
+            id: true, isActive: true, customsToken: true, updatedAt: true,
+            backgroundSync: { select: { credentialVersion: true, blockedReason: true, lastAttemptResult: true, lastAttemptOrigin: true, lastAttemptHttpStatus: true } },
             backgroundSyncActivities: {
                 orderBy: [{ checkedAt: 'desc' }, { id: 'desc' }], take: 1, select: { checkedAt: true },
             },
@@ -27,13 +27,20 @@ export async function readCompanyCustomsStatuses(
         const token = company.customsToken;
         const background = company.backgroundSync;
         // An old access refusal must not be attached to a replaced credential.
-        const blocked = Boolean(token && background?.blockedReason === 'CUSTOMS_ACCESS'
+        const sameCredential = Boolean(token && background
             && createHash('sha256').update(token).digest('hex') === background.credentialVersion);
+        const blocked = sameCredential && background?.blockedReason === 'CUSTOMS_ACCESS';
+        const lastSuccess = company.backgroundSyncActivities[0]?.checkedAt;
+        const denied = blocked && background?.lastAttemptOrigin === 'http'
+            && (background.lastAttemptHttpStatus === 401 || background.lastAttemptHttpStatus === 403);
+        const confirmed = sameCredential && background?.lastAttemptResult === 'ok'
+            && lastSuccess && company.updatedAt && lastSuccess >= company.updatedAt;
         return [company.id, projectCompanyCustomsStatus({
             isActive: company.isActive,
             hasToken: Boolean(token),
             backgroundAccessBlocked: blocked,
-            backgroundCheckAt: company.backgroundSyncActivities[0]?.checkedAt,
+            backgroundCheckAt: lastSuccess,
+            evidence: denied ? 'denied' : confirmed ? 'confirmed' : undefined,
         })];
     }));
 }

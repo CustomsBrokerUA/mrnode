@@ -4,7 +4,8 @@ import type { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import { lockDeclarationChanges, normalizeCustomsRefs } from '@/lib/deleted-declarations';
 import {
-    isBackgroundSyncAttemptKind, isBackgroundSyncAttemptResult,
+    isBackgroundSyncAttemptKind, isBackgroundSyncAttemptResult, safeBackgroundSyncEvidence,
+    type BackgroundSyncOrigin,
     type BackgroundSyncAttemptKind, type BackgroundSyncAttemptResult,
 } from './background-sync-diagnostics';
 import { getBackgroundSyncCompanyWhere } from './background-sync-config';
@@ -22,7 +23,7 @@ const COOLDOWN_MS = 6 * 60 * 60_000;
 const MINUTE_MS = 60_000;
 const ACTIVITY_DISPLAY_LIMIT = 12;
 const ACTIVITY_RETENTION_LIMIT = 100;
-type Failure = { status?: number; code: string; retryAfter?: string | number };
+type Failure = { status?: number; code: string; retryAfter?: string | number; origin?: BackgroundSyncOrigin };
 
 function credentialVersion(token: string): string {
     return createHash('sha256').update(token).digest('hex');
@@ -49,6 +50,7 @@ export async function recordBackgroundSyncPresence(companyId: string, token: str
         data: {
             credentialVersion: version, blockedReason: null, nextRunAt: now,
             lastAttemptAt: null, lastAttemptKind: null, lastAttemptResult: null,
+            lastAttemptOrigin: null, lastAttemptHttpStatus: null,
         },
     });
     if (!reset.count) {
@@ -187,7 +189,8 @@ async function enqueueListDetails(
 function classify(failure: Failure, attempt: number, now: Date) {
     const result = getBackgroundSyncRetryDecision({ failure, attempt, now });
     if (!result.retry && (result.reason === 'auth-denied' || ['TOKEN_MISSING', 'AUTH', 'ACCESS_DENIED'].includes(failure.code))) {
-        return { blocked: true, retryAt: null, gateUntil: null, diagnostic: (['TOKEN_MISSING', 'AUTH'].includes(failure.code) ? 'credential' : 'auth-denied') as 'credential' | 'auth-denied' };
+        return { blocked: true, retryAt: null, gateUntil: null, diagnostic: (failure.status === 401 || failure.status === 403 ? 'auth-denied'
+            : ['TOKEN_MISSING', 'AUTH'].includes(failure.code) ? 'credential' : 'unknown') as BackgroundSyncAttemptResult };
     }
     // A finite retry burst followed by slow reconciliation, not a tight loop on bad/malformed responses.
     // Evaluate the first attempt as well, so Retry-After is honored even after the burst is exhausted.
@@ -197,12 +200,16 @@ function classify(failure: Failure, attempt: number, now: Date) {
     ));
     return {
         blocked: false, retryAt, gateUntil: first.retry && first.reason === 'rate-limit' ? retryAt : null,
-        diagnostic: first.retry ? first.reason : failure.code === 'INVALID_RESPONSE' ? 'invalid-response' as const : 'unknown' as const,
+        diagnostic: first.retry ? first.reason : failure.code === 'INVALID_RESPONSE' ? 'invalid-response' as const
+            : failure.origin === 'http' && failure.code === 'REQUEST_FORMAT' ? 'request-format' as const
+            : failure.origin === 'http' ? 'request-rejected' as const : 'unknown' as const,
     };
 }
 
-function attemptData(kind: BackgroundSyncAttemptKind, result: BackgroundSyncAttemptResult, at: Date) {
-    return { lastAttemptKind: kind, lastAttemptResult: result, lastAttemptAt: at };
+function attemptData(kind: BackgroundSyncAttemptKind, result: BackgroundSyncAttemptResult, at: Date, failure?: Failure) {
+    const { origin, httpStatus } = safeBackgroundSyncEvidence(failure);
+    return { lastAttemptKind: kind, lastAttemptResult: result, lastAttemptAt: at,
+        lastAttemptOrigin: origin, lastAttemptHttpStatus: httpStatus };
 }
 
 export async function runBackgroundSyncTick() {
@@ -348,7 +355,7 @@ export async function runBackgroundSyncTick() {
                         });
                     }
                     await tx.backgroundSyncState.update({ where: { companyId }, data: {
-                        ...attemptData('list', failure.diagnostic, finished),
+                        ...attemptData('list', failure.diagnostic, finished, result.failure),
                         ...(failure.blocked ? { blockedReason: 'CUSTOMS_ACCESS', nextRunAt: null } : {}),
                     } });
                 }, requestGate(finished, failure.gateUntil));
@@ -387,7 +394,7 @@ export async function runBackgroundSyncTick() {
                         data: { attempts, ...(failure.retryAt ? { retryAt: failure.retryAt } : {}) },
                     });
                     await tx.backgroundSyncState.update({ where: { companyId }, data: {
-                        ...attemptData('detail', failure.diagnostic, finished),
+                        ...attemptData('detail', failure.diagnostic, finished, result.failure),
                         ...(failure.blocked ? { blockedReason: 'CUSTOMS_ACCESS', nextRunAt: null } : {}),
                     } });
                 }, requestGate(finished, failure.gateUntil));

@@ -6,25 +6,15 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui';
 import { BACKGROUND_SYNC_UPDATED_EVENT } from '@/components/background-sync-indicator';
 
 import {
-    isBackgroundSyncAttemptKind, isBackgroundSyncAttemptResult,
+    isBackgroundSyncAttemptKind, isBackgroundSyncAttemptResult, syncAttemptCopy,
     type BackgroundSyncAttemptKind, type BackgroundSyncAttemptResult,
 } from '@/lib/background-sync-diagnostics';
-
-const attemptCopy: Record<BackgroundSyncAttemptResult, string> = {
-    ok: 'Успішно',
-    'rate-limit': 'Митниця тимчасово обмежила частоту запитів',
-    transient: 'Тимчасовий збій під час синхронізації',
-    'auth-denied': 'Доступ до митниці відхилено',
-    credential: 'Не вдалося використати налаштування доступу до митниці',
-    'invalid-response': 'Формат отриманих даних не вдалося розпізнати',
-    unknown: 'Не вдалося завершити перевірку. Причину не визначено',
-};
 
 const statusCopy = {
     idle: 'Перша фонова перевірка ще не завершилася.',
     syncing: 'Завантажуємо декларації у фоні.',
     waiting: 'Очікуємо наступної автоматичної перевірки.',
-    blocked: 'Не вдалося оновити дані. Перевірте доступ до митниці.',
+    blocked: 'Синхронізацію призупинено. Перевірте налаштування доступу до митниці.',
     'up-to-date': 'За останньою перевіркою дані актуальні.',
 } as const;
 
@@ -240,7 +230,7 @@ export function AutomaticSyncDashboard({ snapshot, stale }: { snapshot: Snapshot
                                     {syncTime.format(new Date(snapshot.lastAttempt.at))}
                                 </time>
                                 <span className="block">{snapshot.lastAttempt.kind === 'list' ? 'Перевірка списку МД' : 'Завантаження деталей'}</span>
-                                <span className="block">{attemptCopy[snapshot.lastAttempt.result]}</span>
+                                <span className="block">{syncAttemptCopy[snapshot.lastAttempt.result]}</span>
                             </> : 'Ще не зафіксовано'}</dd>
                         </div>
                         {!stale && snapshot.nextCheckNotBefore && <div>

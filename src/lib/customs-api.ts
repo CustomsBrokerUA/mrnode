@@ -1,4 +1,5 @@
 import axios from 'axios';
+import type { BackgroundSyncOrigin } from './background-sync-diagnostics';
 import https from 'https';
 import AdmZip from 'adm-zip';
 import iconv from 'iconv-lite';
@@ -12,7 +13,7 @@ const httpsAgent = new https.Agent({
 
 const API_ENDPOINT = 'https://sw4.customs.gov.ua/AskCustomsR2';
 
-export type CustomsFailure = { status?: number; code: string; retryAfter?: string | number };
+export type CustomsFailure = { status?: number; code: string; retryAfter?: string | number; origin?: BackgroundSyncOrigin };
 
 type CustomsServiceOptions = { background?: boolean; detailTimeoutMs?: number };
 type CustomsCivilRange = { fromDay: string; toDay: string };
@@ -25,12 +26,18 @@ function retryAfterHeader(error: any): string | number | undefined {
 
 function requestFailure(error: any, rateLimited: boolean): CustomsFailure {
     const status = typeof error?.response?.status === 'number' ? error.response.status : undefined;
+    // Exact, previously observed messages only. Never persist provider text.
+    const responseData = error?.response?.data;
+    const message = typeof responseData === 'string' ? responseData.trim() : '';
+    const badFormat = status === 400 && (message === 'Unknown MessageBody format'
+        || message === 'Тип запиту =UA.SFS.REQ.60.1 не підтримується');
     const code = rateLimited ? 'RATE_LIMIT'
         : status === 401 ? 'AUTH'
         : status === 403 ? 'ACCESS_DENIED'
         : status === undefined || status === 408 || status >= 500 ? 'TRANSIENT'
-        : 'INVALID_REQUEST';
-    return { status, code, retryAfter: retryAfterHeader(error) };
+        : badFormat ? 'REQUEST_FORMAT' : 'INVALID_REQUEST';
+    return { status, code, retryAfter: retryAfterHeader(error),
+        origin: status !== undefined ? 'http' : error?.isAxiosError === true ? 'network' : 'processing' };
 }
 
 const silentLogger = { log() {}, warn() {}, error() {} };
@@ -475,7 +482,7 @@ export class CustomsService {
                 if (now < CustomsService.nextAllowedAtMs) {
                     const waitMs = CustomsService.nextAllowedAtMs - now;
                     if (this.options.background) {
-                        return { success: false, failure: { code: 'RATE_LIMIT', status: 429, retryAfter: Math.ceil(waitMs / 1000) } };
+                        return { success: false, failure: { code: 'RATE_LIMIT', status: 429, origin: 'scheduled-limit', retryAfter: Math.ceil(waitMs / 1000) } };
                     }
                     await sleep(waitMs);
                 }
@@ -579,14 +586,14 @@ export class CustomsService {
 
                     // Parse XML to extract declarations
                     if (this.options.background && XMLValidator.validate(xmlContent) !== true) {
-                        return { success: false, failure: { code: 'INVALID_RESPONSE' } };
+                        return { success: false, failure: { code: 'INVALID_RESPONSE', origin: 'response-format' } };
                     }
 
                     const parsedData = this.parseXmlDeclarations(xmlContent);
                     // Only an explicit empty list response can mark a range as covered.
                     if (this.options.background && parsedData.length === 0 &&
                         !/<(?:UA\.SFS\.RSP\.60\.1|response)(?:\s[^<>]*)?\s*(?:\/>|>\s*(?:<md\s*\/>\s*)?<\/(?:UA\.SFS\.RSP\.60\.1|response)\s*>)/i.test(xmlContent)) {
-                        return { success: false, failure: { code: 'INVALID_RESPONSE' } };
+                        return { success: false, failure: { code: 'INVALID_RESPONSE', origin: 'response-format' } };
                     }
 
                     return {
@@ -721,7 +728,7 @@ export class CustomsService {
                 if (now < CustomsService.nextAllowedAtMs) {
                     const waitMs = CustomsService.nextAllowedAtMs - now;
                     if (this.options.background) {
-                        return { success: false, failure: { code: 'RATE_LIMIT', status: 429, retryAfter: Math.ceil(waitMs / 1000) } };
+                        return { success: false, failure: { code: 'RATE_LIMIT', status: 429, origin: 'scheduled-limit', retryAfter: Math.ceil(waitMs / 1000) } };
                     }
                     await sleep(waitMs);
                 }

@@ -140,7 +140,7 @@ it.each([
   });
   companyMocks.fetch.mockResolvedValue({ success: true, companies: rows.filter(company => !company.deletedAt) });
   render(<CompaniesPageClient {...props} />);
-  expect(await screen.findByText(/митниця не підтвердила доступ/)).toBeVisible();
+  expect(await screen.findByText(/Не вдалося перевірити доступ/)).toBeVisible();
   expect(screen.getByText(/06:37 за Києвом/)).toHaveAttribute('datetime', '2026-12-10T04:37:00.000Z');
   fireEvent.click(screen.getByRole('button', { name: 'Відкрити компанію' }));
   const sheet = screen.getByRole('dialog', { name: 'Дані компанії' });
@@ -182,7 +182,7 @@ it.each([
   }];
   companyMocks.fetch.mockResolvedValue({ success: true, companies: rows });
   render(<CompaniesPageClient mobileCabinetRollout={rollout} />);
-  expect(await screen.findByText(/митниця не підтвердила доступ/)).toBeVisible();
+  expect(await screen.findByText(/Не вдалося перевірити доступ/)).toBeVisible();
   expect(screen.getByText(/06:37 за Києвом/)).toHaveAttribute('datetime', '2026-12-10T04:37:00.000Z');
   expect(screen.getByRole('link', { name: 'Перевірити налаштування токена' }))
     .toHaveAttribute('href', '/dashboard/settings?section=company#customs-token');

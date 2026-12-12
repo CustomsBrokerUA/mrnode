@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
+import type { BackgroundSyncOrigin } from '@/lib/background-sync-diagnostics';
 import { CustomsService, type CustomsFailure } from '@/lib/customs-api';
 import { decrypt } from '@/lib/crypto';
 import { db } from '@/lib/db';
@@ -26,8 +27,8 @@ type Envelope = {
     backgroundArchiveDateFromSubmission?: true;
 };
 
-function fail(code: string): Failure {
-    return { ok: false, failure: { code } };
+function fail(code: string, origin: BackgroundSyncOrigin): Failure {
+    return { ok: false, failure: { code, origin } };
 }
 
 function text(value: unknown): string | undefined {
@@ -80,14 +81,14 @@ async function getService(companyId: string, manual?: ManualDetailProof): Promis
         select: { customsToken: true, edrpou: true, isActive: true, deletedAt: true, updatedAt: !!manual },
     });
     if (!company?.isActive || company.deletedAt ||
-        (manual && !matchesManualDetailProof(company.customsToken, company.updatedAt, manual))) return fail('ACCESS_DENIED');
-    if (!company.customsToken || !/^\d{1,12}$/.test(company.edrpou)) return fail('TOKEN_MISSING');
+        (manual && !matchesManualDetailProof(company.customsToken, company.updatedAt, manual))) return fail('ACCESS_DENIED', 'company-access');
+    if (!company.customsToken || !/^\d{1,12}$/.test(company.edrpou)) return fail('TOKEN_MISSING', 'credentials');
     try {
         const token = await decrypt(company.customsToken);
-        if (!token.trim()) return fail('TOKEN_MISSING');
+        if (!token.trim()) return fail('TOKEN_MISSING', 'credentials');
         return { ok: true, service: new CustomsService(token, company.edrpou, { background: true }) };
     } catch {
-        return fail('AUTH');
+        return fail('AUTH', 'credentials');
     }
 }
 
@@ -96,14 +97,14 @@ export async function loadBackgroundSyncList(companyId: string, fromDay: string,
     const dateFrom = dayDate(fromDay);
     const dateTo = dayDate(toDay);
     if (!dateFrom || !dateTo || fromDay > toDay || dateTo.getTime() - dateFrom.getTime() >= 45 * 86_400_000) {
-        return fail('INVALID_REQUEST');
+        return fail('INVALID_REQUEST', 'validation');
     }
     try {
         const credentials = await getService(companyId);
         if (!credentials.ok) return credentials;
         const response = await credentials.service.getDeclarationsList(dateFrom, dateTo, { fromDay, toDay });
-        if (!response.success) return { ok: false, failure: response.failure ?? { code: 'INVALID_RESPONSE' } };
-        if (!Array.isArray(response.data?.md)) return fail('INVALID_RESPONSE');
+        if (!response.success) return { ok: false, failure: response.failure ?? { code: 'INVALID_RESPONSE', origin: 'response-format' } };
+        if (!Array.isArray(response.data?.md)) return fail('INVALID_RESPONSE', 'response-format');
 
         const counts = { received: response.data.md.length, added: 0, updated: 0, skippedDeleted: 0 };
         let skippedIdentityConflicts = 0;
@@ -124,7 +125,7 @@ export async function loadBackgroundSyncList(companyId: string, fromDay: string,
             registeredDate?: Date;
         }> = [];
         for (const raw of response.data.md) {
-            if (!raw || typeof raw !== 'object') return fail('INVALID_RESPONSE');
+            if (!raw || typeof raw !== 'object') return fail('INVALID_RESPONSE', 'response-format');
             const source = raw as CustomsListItem;
             const guid = text(source.guid);
             // 60.1 date_type=1 filters the submission day, not the optional
@@ -133,7 +134,7 @@ export async function loadBackgroundSyncList(companyId: string, fromDay: string,
             const registeredDate = recordDate(source.ccd_registered);
             if (!guid || !/^[\w.:/\-]{1,128}$/.test(guid) ||
                 !submittedDate || submittedDate < dateFrom || submittedDate > dateTo ||
-                (text(source.ccd_registered) && !registeredDate)) return fail('INVALID_RESPONSE');
+                (text(source.ccd_registered) && !registeredDate)) return fail('INVALID_RESPONSE', 'response-format');
             const mrn = text(source.MRN);
             if (mrn) {
                 addIdentity(guidsByMrn, mrn.toUpperCase(), guid.toLowerCase());
@@ -228,7 +229,7 @@ export async function loadBackgroundSyncList(companyId: string, fromDay: string,
         // A successful, empty list is positive evidence that the period has been checked.
         return { ok: true, guids: [...pending], counts };
     } catch {
-        return fail('TRANSIENT');
+        return fail('TRANSIENT', 'processing');
     }
 }
 
@@ -259,7 +260,7 @@ async function projectStoredDetail(
 }
 
 export async function loadBackgroundSyncDetail(companyId: string, guid: string, manual?: ManualDetailProof): Promise<DetailResult> {
-    if (!/^[\w.:/\-]{1,128}$/.test(guid)) return fail('INVALID_REQUEST');
+    if (!/^[\w.:/\-]{1,128}$/.test(guid)) return fail('INVALID_REQUEST', 'validation');
     try {
         const declaration = await db.declaration.findFirst({
             where: { companyId, customsId: guid },
@@ -279,11 +280,11 @@ export async function loadBackgroundSyncDetail(companyId: string, guid: string, 
                     data: { xmlData, date: registeredDate },
                 }));
                 if (!saved.applied) return { ok: true, outcome: 'not-found' };
-                if (!saved.value.count) return fail('TRANSIENT');
+                if (!saved.value.count) return fail('TRANSIENT', 'processing');
             }
             if ((!declaration.summary || envelope.backgroundSummaryPending) && xmlData &&
                 !await projectStoredDetail(declaration.id, companyId, guid, declaration.mrn, xmlData, envelope)) {
-                return fail('TRANSIENT');
+                return fail('TRANSIENT', 'processing');
             }
             return { ok: true, outcome: 'already-present' };
         }
@@ -293,18 +294,18 @@ export async function loadBackgroundSyncDetail(companyId: string, guid: string, 
         if (!credentials.ok && manual && credentials.failure.code === 'ACCESS_DENIED') return { ok:true, outcome:'not-found' };
         if (!credentials.ok) return credentials;
         const response = await credentials.service.getDeclarationDetails(guid);
-        if (!response.success) return { ok: false, failure: response.failure ?? { code: 'INVALID_RESPONSE' } };
+        if (!response.success) return { ok: false, failure: response.failure ?? { code: 'INVALID_RESPONSE', origin: 'response-format' } };
         const xml = response.data?.xml;
         if (typeof xml !== 'string' || XMLValidator.validate(xml) !== true || !/<(?:[\w.-]+:)?ccd(?:\s|>)/i.test(xml) ||
             !mapXmlToDeclaration(xml)) {
-            return fail('INVALID_RESPONSE');
+            return fail('INVALID_RESPONSE', 'response-format');
         }
         if (manual) {
             const ccd = registrationParser.parse(xml)?.ccd;
             const observedMrn = text(ccd?.MRN ?? ccd?.mrn)?.toUpperCase();
             const observedGuid = text(ccd?.guid ?? ccd?.GUID)?.toLowerCase();
             if (text(ccd?.ccd_status) !== 'R' || !observedMrn || observedMrn !== declaration.mrn?.trim().toUpperCase() ||
-                (observedGuid && observedGuid !== guid.trim().toLowerCase())) return fail('INVALID_RESPONSE');
+                (observedGuid && observedGuid !== guid.trim().toLowerCase())) return fail('INVALID_RESPONSE', 'response-format');
         }
         const savedEnvelope: Envelope = { ...envelope, data61_1: xml, backgroundSummaryPending: true };
         const registeredDate = promoteProvisionalArchiveDate(savedEnvelope);
@@ -318,12 +319,12 @@ export async function loadBackgroundSyncDetail(companyId: string, guid: string, 
             data: { xmlData, ...(registeredDate ? { date: registeredDate } : {}) },
         }));
         if (!saved.applied) return { ok: true, outcome: 'not-found' };
-        if (!saved.value.count) return fail('TRANSIENT');
+        if (!saved.value.count) return fail('TRANSIENT', 'processing');
         if (!await projectStoredDetail(declaration.id, companyId, guid, declaration.mrn, xmlData, savedEnvelope)) {
-            return fail('TRANSIENT');
+            return fail('TRANSIENT', 'processing');
         }
         return { ok: true, outcome: 'stored' };
     } catch {
-        return fail('TRANSIENT');
+        return fail('TRANSIENT', 'processing');
     }
 }

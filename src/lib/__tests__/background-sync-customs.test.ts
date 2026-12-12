@@ -57,7 +57,7 @@ describe('Customs adapter (fake gateway and database)', () => {
             MessageBody: expect.stringContaining('<date_begin>20260102T000000</date_begin><date_end>20260107T235959</date_end>'),
         });
         post.mockResolvedValueOnce(gatewayXml('<response><error>synthetic error</error></response>'));
-        expect(await loadBackgroundSyncList(companyId, fromDay, toDay)).toEqual({ ok: false, failure: { code: 'INVALID_RESPONSE' } });
+        expect(await loadBackgroundSyncList(companyId, fromDay, toDay)).toEqual({ ok: false, failure: { code: 'INVALID_RESPONSE', origin: 'response-format' } });
         expect(mocks.create).not.toHaveBeenCalled();
     });
 
@@ -111,7 +111,7 @@ describe('Customs adapter (fake gateway and database)', () => {
             '<ccd><MRN>SYNTH-1</MRN><guid>another-guid</guid><ccd_status>R</ccd_status></ccd>',
         ]) {
             post.mockResolvedValueOnce(gatewayXml(xml));
-            expect(await loadBackgroundSyncDetail(companyId,'synthetic-guid',proof)).toEqual({ok:false,failure:{code:'INVALID_RESPONSE'}});
+            expect(await loadBackgroundSyncDetail(companyId,'synthetic-guid',proof)).toEqual({ok:false,failure:{code:'INVALID_RESPONSE',origin:'response-format'}});
         }
         expect(mocks.updateMany).not.toHaveBeenCalled();
         mocks.findDeclaration.mockResolvedValueOnce({...missing,xmlData:'<ccd><MRN>SYNTH-1</MRN></ccd>'});
@@ -132,7 +132,7 @@ describe('Customs adapter (fake gateway and database)', () => {
         const xml61 = '<ccd><ccd_registered>20260102T120000</ccd_registered></ccd>';
         mocks.findDeclaration.mockResolvedValue({ id: 'row-1', xmlData: original });
         post.mockResolvedValueOnce(gatewayXml('<response><error>synthetic</error></response>'));
-        expect(await loadBackgroundSyncDetail(companyId, 'synthetic-guid')).toEqual({ ok: false, failure: { code: 'INVALID_RESPONSE' } });
+        expect(await loadBackgroundSyncDetail(companyId, 'synthetic-guid')).toEqual({ ok: false, failure: { code: 'INVALID_RESPONSE', origin: 'response-format' } });
         expect(mocks.updateMany).not.toHaveBeenCalled();
         post.mockResolvedValueOnce(gatewayXml(xml61));
         expect(await loadBackgroundSyncDetail(companyId, 'synthetic-guid')).toEqual({ ok: true, outcome: 'stored' });
@@ -172,7 +172,7 @@ describe('Customs adapter (fake gateway and database)', () => {
             '<md><guid>synthetic-guid</guid>' + submitted +
             '<ccd_registered>20260103T000000</ccd_registered></md></response>',
         ));
-        expect(await loadBackgroundSyncList(companyId, fromDay, toDay)).toEqual({ ok: false, failure: { code: 'INVALID_RESPONSE' } });
+        expect(await loadBackgroundSyncList(companyId, fromDay, toDay)).toEqual({ ok: false, failure: { code: 'INVALID_RESPONSE', origin: 'response-format' } });
         expect(mocks.create).not.toHaveBeenCalled();
         expect(mocks.update).not.toHaveBeenCalled();
     });
@@ -235,7 +235,7 @@ describe('Customs adapter (fake gateway and database)', () => {
         mocks.findDeclaration.mockResolvedValueOnce({ id: 'row-1', xmlData: original });
         post.mockResolvedValueOnce(gatewayXml(xml61));
         mocks.findSummary.mockReset().mockResolvedValueOnce(null).mockResolvedValueOnce(null);
-        expect(await loadBackgroundSyncDetail(companyId, 'synthetic-guid')).toEqual({ ok: false, failure: { code: 'TRANSIENT' } });
+        expect(await loadBackgroundSyncDetail(companyId, 'synthetic-guid')).toEqual({ ok: false, failure: { code: 'TRANSIENT', origin: 'processing' } });
         expect(mocks.updateMany).toHaveBeenCalledTimes(1);
         const pending = mocks.updateMany.mock.calls[0][0].data.xmlData;
         mocks.findDeclaration.mockResolvedValueOnce({ id: 'row-1', xmlData: pending });

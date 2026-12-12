@@ -1,0 +1,75 @@
+import type { Prisma } from '@prisma/client';
+import { db } from '@/lib/db';
+import {
+    isBackgroundSyncAttemptResult, safeBackgroundSyncEvidence, syncAttemptCopy, syncOriginCopy,
+} from '@/lib/background-sync-diagnostics';
+
+const batchSize = 40;
+const time = new Intl.DateTimeFormat('uk-UA', {
+    dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Kyiv',
+});
+
+export async function BackgroundHealth({ page, onlyFailures }: { page: number; onlyFailures: boolean }) {
+    const where: Prisma.BackgroundSyncStateWhereInput = {
+        company: { isActive: true, deletedAt: null },
+        ...(onlyFailures ? { OR: [
+            { blockedReason: { not: null } },
+            { lastAttemptResult: { notIn: ['ok'] } },
+        ] } : {}),
+    };
+    const rows = await db.backgroundSyncState.findMany({
+        where,
+        orderBy: [{ lastAttemptAt: { sort: 'desc', nulls: 'last' } }, { companyId: 'asc' }],
+        skip: (page - 1) * batchSize,
+        take: page === 250 ? batchSize : batchSize + 1,
+        select: {
+            companyId: true, lastAttemptAt: true, lastAttemptKind: true,
+            lastAttemptResult: true, lastAttemptOrigin: true, lastAttemptHttpStatus: true,
+            lastCompletedAt: true, nextRunAt: true, nextListAt: true, blockedReason: true,
+            company: { select: { name: true } },
+        },
+    });
+    const url = (n: number, problems = onlyFailures) => `?backgroundPage=${n}${problems ? '&background=failures' : ''}#background-health`;
+    return <section id="background-health" aria-label="Автосинхронізація" className="mb-6 grid gap-4 rounded-xl border p-4">
+        <div><h1 className="text-lg font-semibold">Автосинхронізація</h1>
+            <p className="text-sm text-muted-foreground">Остання планова спроба по компаніях. Цей екран не запускає запитів до митниці.</p></div>
+        <nav aria-label="Фільтр автосинхронізації" className="flex flex-wrap gap-4 text-sm">
+            <a aria-current={!onlyFailures ? 'page' : undefined} className="underline" href={url(1, false)}>Усі зі станом синхронізації</a>
+            <a aria-current={onlyFailures ? 'page' : undefined} className="underline" href={url(1, true)}>Лише зі збоями</a>
+        </nav>
+        {!rows.length && <p>На цій сторінці немає записів.</p>}
+        <ul className="grid gap-3">{rows.slice(0, batchSize).map(row => {
+            const result = isBackgroundSyncAttemptResult(row.lastAttemptResult) ? row.lastAttemptResult : null;
+            const { origin, httpStatus } = safeBackgroundSyncEvidence({ origin: row.lastAttemptOrigin, status: row.lastAttemptHttpStatus });
+            const next = row.nextRunAt && row.lastAttemptKind === 'list' && row.nextListAt
+                ? new Date(Math.max(+row.nextRunAt, +row.nextListAt)) : row.nextRunAt;
+            const action = row.blockedReason === 'TOKEN_OR_COMPANY'
+                ? 'Звірте підключення компанії та збережений токен.'
+                : result === 'auth-denied' ? 'Власнику варто перевірити доступ у кабінеті митниці.'
+                : result === 'credential' || origin === 'company-access' ? 'Перевірте налаштування доступу в MRNode.'
+                : (result === 'request-rejected' || result === 'request-format') ? 'Звірте технічний код із вимогами митниці.'
+                : origin === 'processing' || origin === 'validation' ? 'Перевірте обробку даних у MRNode.'
+                : result === 'invalid-response' ? 'Перевірте, чи не змінився формат відповіді.'
+                : result === 'rate-limit' || result === 'transient' ? 'Перевірте результат наступної планової спроби.' : null;
+            return <li key={row.companyId} className="min-w-0 rounded-lg border p-3">
+                <strong className="break-words">{row.company.name}</strong>
+                <p>{row.blockedReason === 'TOKEN_OR_COMPANY' ? 'Підключення компанії потребує перевірки'
+                    : result ? syncAttemptCopy[result] : 'Результат ще не зафіксовано'}</p>
+                <p className="text-sm text-muted-foreground">Остання успішна синхронізація (Київ): {row.lastCompletedAt ? time.format(row.lastCompletedAt) : 'ще немає'}</p>
+                {action && <p className="text-sm">{action}</p>}
+                <details className="mt-1 text-sm"><summary className="cursor-pointer">Технічні деталі</summary>
+                    {row.lastAttemptAt && <p>Остання спроба (Київ): {time.format(row.lastAttemptAt)}</p>}
+                    {row.lastAttemptKind === 'list' && <p>Операція: список декларацій (60.1)</p>}
+                    {row.lastAttemptKind === 'detail' && <p>Операція: деталі декларації (61.1)</p>}
+                    {origin && <p>Етап: {syncOriginCopy[origin]}</p>}
+                    {httpStatus !== null && <p>Код HTTP: {httpStatus}</p>}
+                    {!row.blockedReason && next && +next > Date.now() && <p>{row.lastAttemptKind === 'list' ? 'Перевірка списку не раніше (Київ):' : 'Плановий запуск не раніше (Київ):'} {time.format(next)}</p>}
+                </details>
+            </li>;
+        })}</ul>
+        <nav aria-label="Сторінки автосинхронізації" className="flex gap-4 text-sm">
+            {page > 1 && <a className="underline" href={url(page - 1)}>Попередня</a>}
+            {rows.length > batchSize && <a className="underline" href={url(page + 1)}>Наступна</a>}
+        </nav>
+    </section>;
+}
