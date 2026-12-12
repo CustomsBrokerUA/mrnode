@@ -30,10 +30,17 @@ Use `bash scripts/alias-ledger-prototype/guarded-activation.sh` with:
   the link, the approval row, and the audit record commit together or not at
   all. No declarations, comments, payment data or Customs requests are changed.
 - `--action=stop` with the exact company and administrator. No review secret
-  is needed. Stop marks the approval closed and records an audit entry; the
-  existing guard continues protecting links. If the command or connection
-  fails, verify the control/audit state before retrying. Expiry also stops
-  display. Do not reopen or clean the link table via ad hoc SQL.
+  is needed. Stop atomically detaches only the approved pilot links and records
+  the outcome. Both declarations and any comments remain. If Stop fails, do not
+  report closure: check the receipt and repeat the approved command if needed.
+- The application checks for expiry or lost owner access at startup and every
+  minute independently of Customs synchronization and pilot switches. This
+  requires the close migration and the application's migration-owner database
+  role (the SQL function is not executable by PUBLIC). Expiry ends visibility
+  at the configured time; regular archive mutations resume after cleanup.
+  Verify a reason and time in the control row and zero remaining pilot links.
+  Repeated errors log only a generic warning and leave protections in force.
+  Do not reopen the pilot or clean the ledger with ad hoc SQL.
 
 Verification: fail closed on the wrong company or owner, stale consent window,
 changed candidate count or data, or already-existing activation. Integration

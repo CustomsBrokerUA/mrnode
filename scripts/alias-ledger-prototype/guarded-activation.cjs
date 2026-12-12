@@ -108,10 +108,11 @@ async function run(db,inspect,scope,command,{key,env=process.env,review}={}) {
         if(!operator) return deny('scope-or-role-denied');
         const existing=await currentState(tx);
         if(stop) {
-            if(existing?.companyId!==scope.companyId || existing.stoppedAt) return deny('not-active');
-            await tx.$executeRaw`UPDATE "HistoricalAliasPilotControl" SET "stoppedAt"=CURRENT_TIMESTAMP WHERE id='current'`;
-            await record(tx,scope,'HISTORICAL_ALIAS_PILOT_STOP',existing.pairCount);
-            return {ok:true,stopped:true,pairs:existing.pairCount};
+            if(existing?.companyId!==scope.companyId) return deny('not-active');
+            const [{pairs}]=await tx.$queryRaw`SELECT mrnode_close_historical_alias_pilot(${scope.companyId},true) AS pairs`;
+            if(pairs===null) return deny('not-active');
+            await record(tx,scope,'HISTORICAL_ALIAS_PILOT_STOP',pairs);
+            return {ok:true,stopped:true,pairs};
         }
         if(existing) return deny('control-exists');
         const [{used}]=await tx.$queryRaw`SELECT EXISTS(SELECT 1 FROM "DeclarationAliasLedger") AS used`;

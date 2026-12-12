@@ -4,7 +4,8 @@ import { createRequire } from 'node:module';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { localAliasMutationGuardEnabled } from '@/lib/local-alias-mutation-guard';
+import { closeDueHistoricalAliasPilot } from '@/lib/historical-alias-expiry';
+import { conflictsWithLocalAliasRestore, touchesLocalAliasGroup, localAliasMutationGuardEnabled } from '@/lib/local-alias-mutation-guard';
 
 vi.mock('server-only',()=>({}));
 const {run}=createRequire(import.meta.url)('../../../scripts/alias-ledger-prototype/guarded-activation.cjs');
@@ -32,9 +33,14 @@ describe.runIf(localAliasMutationGuardEnabled())('owner-scoped activation with s
     beforeAll(async()=>{
         ({db}=await import('@/lib/db'));
         ({inspectStoredCompletion:inspect}=await import('@/lib/customs-completion'));
-        const ddl=readFileSync('prisma/migrations/20261212114000_historical_alias_pilot_empty/migration.sql','utf8')
-            .replace(/^--.*$/gm,'').split(';').map(s=>s.trim()).filter(s=>s&&s!=='BEGIN'&&s!=='COMMIT');
-        await db.$transaction(async tx=>{for(const stmt of ddl)await tx.$executeRawUnsafe(stmt);});
+        const migrations=['20261212114000_historical_alias_pilot_empty','20261212190000_historical_alias_pilot_close'];
+        for (const migration of migrations) {
+            const ddl=readFileSync(`prisma/migrations/${migration}/migration.sql`,'utf8').replace(/^--.*$/gm,'');
+            const statements=ddl.split(/(CREATE FUNCTION[\s\S]+?\$close\$;)/)
+                .flatMap(s=>s.startsWith('CREATE FUNCTION')?[s]:s.split(';'))
+                .map(s=>s.trim()).filter(s=>s&&s!=='BEGIN'&&s!=='COMMIT');
+            await db.$transaction(async tx=>{for(const stmt of statements)await tx.$executeRawUnsafe(stmt);});
+        }
         await db.company.create({data:{id:companyId,name:'Synthetic company',edrpou:'00912322'}});
         await db.user.createMany({data:[
             {id:operatorId,email:'andrii@brokerua.com',role:'BROKER'},
@@ -49,6 +55,7 @@ describe.runIf(localAliasMutationGuardEnabled())('owner-scoped activation with s
     });
     afterAll(async()=>{
         if(!db)return;
+        await db.$executeRaw`DROP FUNCTION IF EXISTS mrnode_close_historical_alias_pilot(text, boolean)`;
         await db.$executeRaw`DROP TABLE IF EXISTS "HistoricalAliasPilotControl"`;
         await db.$executeRaw`DROP TABLE IF EXISTS "DeclarationAliasLedger"`;
         await db.$executeRaw`DROP INDEX IF EXISTS "Declaration_companyId_id_alias_scope_key"`;
@@ -86,7 +93,7 @@ describe.runIf(localAliasMutationGuardEnabled())('owner-scoped activation with s
         expect(await execute('activate',preview)).toEqual({ok:false,reason:'preview-drift'});
         expect(await counts()).toEqual({links:0,control:0,events:0});
     });
-    it('rolls back on audit failure; can stop without removing links or altering the two declarations',async()=>{
+    it('rolls back atomically on audit failure; stop detaches links without modifying the archive',async()=>{
         const preview=await execute('preview');
         await db.$executeRaw`ALTER TABLE "OperationLog" ADD CONSTRAINT "guard_synth_refuse_start" CHECK ("operation" <> 'HISTORICAL_ALIAS_PILOT_START')`;
         try{
@@ -96,9 +103,75 @@ describe.runIf(localAliasMutationGuardEnabled())('owner-scoped activation with s
         expect(await execute('activate',preview)).toEqual({ok:true,activated:true,pairs:1});
         expect(await counts()).toEqual({links:2,control:1,events:1});
         expect(await execute('activate',preview)).toEqual({ok:false,reason:'control-exists'});
+        expect(await closeDueHistoricalAliasPilot()).toBeNull();
+        expect(await execute('stop',undefined,{operatorId:ownerId})).toEqual({ok:false,reason:'scope-or-role-denied'});
+        expect(await touchesLocalAliasGroup(db,companyId,['pilot-short'])).toBe(true);
+        expect(await conflictsWithLocalAliasRestore(db,companyId,{mrn,customsId:guid})).toBe(true);
+
+        await db.$executeRaw`ALTER TABLE "OperationLog" ADD CONSTRAINT "guard_synth_refuse_stop" CHECK ("operation" <> 'HISTORICAL_ALIAS_PILOT_STOP')`;
+        try {
+            await expect(execute('stop')).rejects.toThrow();
+            expect(await counts()).toEqual({links:2,control:1,events:1});
+        } finally { await db.$executeRaw`ALTER TABLE "OperationLog" DROP CONSTRAINT "guard_synth_refuse_stop"`; }
+
+        const before=await db.declaration.findMany({where:{companyId},orderBy:{id:'asc'},include:{summary:true}});
+        await db.declarationComment.create({data:{id:'pilot-comment',declarationId:'pilot-short',text:'Synthetic comment'}});
         expect(await execute('stop',undefined,undefined,{...env,MRNODE_HISTORICAL_ALIAS_PILOT:'0'})).toEqual({ok:true,stopped:true,pairs:1});
-        expect(await counts()).toEqual({links:2,control:1,events:2});
-        expect(await db.declaration.count({where:{companyId}})).toBe(2);
+        expect(await counts()).toEqual({links:0,control:1,events:2});
+        expect(await db.declaration.findMany({where:{companyId},orderBy:{id:'asc'},include:{summary:true}})).toEqual(before);
+        expect(await db.declarationComment.count({where:{id:'pilot-comment'}})).toBe(1);
+        expect(await touchesLocalAliasGroup(db,companyId,['pilot-short'])).toBe(false);
+        expect(await conflictsWithLocalAliasRestore(db,companyId,{mrn,customsId:guid})).toBe(false);
         expect(await execute('stop')).toEqual({ok:false,reason:'not-active'});
+        expect(await execute('preview')).toEqual({ok:false,reason:'control-exists'});
+    });
+    const resetAndStart=async()=>{
+        await db.$executeRaw`DELETE FROM "HistoricalAliasPilotControl" WHERE id='current' AND "endReason" IS NOT NULL`;
+        await db.declarationComment.deleteMany({where:{id:'pilot-comment'}});
+        const preview=await execute('preview');
+        expect(await execute('activate',preview)).toEqual({ok:true,activated:true,pairs:1});
+    };
+    const receipt=async()=>(await db.$queryRaw<{endReason:string;pairCount:number}[]>`
+        SELECT "endReason","pairCount" FROM "HistoricalAliasPilotControl" WHERE id='current'
+    `)[0];
+    it('automatically closes after expiry, with one receipt across concurrent workers',async()=>{
+        await resetAndStart();
+        await db.$executeRaw`UPDATE "HistoricalAliasPilotControl"
+            SET "approvedAt"=CURRENT_TIMESTAMP-interval '2 hours',
+                "expiresAt"=CURRENT_TIMESTAMP-interval '1 hour' WHERE id='current'`;
+        expect(await Promise.all([closeDueHistoricalAliasPilot(),closeDueHistoricalAliasPilot()])).toEqual(expect.arrayContaining([1,null]));
+        expect(await receipt()).toEqual({endReason:'expired',pairCount:1});
+        expect(await closeDueHistoricalAliasPilot()).toBeNull();
+        expect(await db.declaration.count({where:{companyId}})).toBe(2);
+        expect(await conflictsWithLocalAliasRestore(db,companyId,{mrn,customsId:guid})).toBe(false);
+    });
+    it('refuses unexpected foreign links in the ledger, then retries without changing declarations',async()=>{
+        await resetAndStart();
+        const foreign='pilot-unrelated-company';
+        await db.company.create({data:{id:foreign,name:'Unrelated synthetic company',edrpou:'00912323'}});
+        await db.declaration.create({data:{id:'pilot-unrelated-record',companyId:foreign,mrn,date:sampleDate,status:'CLEARED'}});
+        await db.$executeRaw`INSERT INTO "DeclarationAliasLedger" ("companyId","declarationId","isAlias")
+            VALUES (${foreign},'pilot-unrelated-record',false)`;
+        await db.userCompany.updateMany({where:{companyId,userId:ownerId},data:{isActive:false}});
+        try {
+            await expect(closeDueHistoricalAliasPilot()).rejects.toThrow();
+            expect(await receipt()).toEqual({endReason:null,pairCount:1});
+            expect((await counts()).links).toBe(3);
+        } finally {
+            await db.$executeRaw`DELETE FROM "DeclarationAliasLedger" WHERE "companyId"=${foreign}`;
+        }
+        expect(await closeDueHistoricalAliasPilot()).toBe(1);
+        expect(await receipt()).toEqual({endReason:'owner-access-ended',pairCount:1});
+        expect(await db.declaration.count({where:{companyId:foreign}})).toBe(1);
+        await db.userCompany.updateMany({where:{companyId,userId:ownerId},data:{isActive:true}});
+    });
+    it('retains control and removes only service links after owner account deletion',async()=>{
+        await resetAndStart();
+        await db.user.delete({where:{id:ownerId}});
+        expect(await counts()).toMatchObject({links:2,control:1});
+        expect(await closeDueHistoricalAliasPilot()).toBe(1);
+        expect(await receipt()).toEqual({endReason:'owner-access-ended',pairCount:1});
+        expect(await counts()).toMatchObject({links:0,control:1});
+        expect(await db.declaration.count({where:{companyId}})).toBe(2);
     });
 });
