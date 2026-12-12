@@ -61,7 +61,7 @@ describe('Sync page', () => {
             nextCheckNotBefore: '2026-12-06T10:40:00Z',
         }));
         render(<SyncPage />);
-        expect(await screen.findByText('Митниця тимчасово обмежила частоту запитів')).toBeVisible();
+        expect(await screen.findByText('Пауза через обмеження частоти запитів')).toBeVisible();
         expect(screen.getByText(/12:00/)).toBeVisible();
         expect(screen.getByText(/12:10/)).toBeVisible();
         expect(screen.getByText(/12:40/)).toBeVisible();
