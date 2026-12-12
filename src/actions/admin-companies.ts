@@ -90,9 +90,6 @@ export async function listCompanyAnomalies(params?: {
   }
 
   const whereOr: any[] = [];
-  if (!onlyNoUsers && !onlyNoOwner && !onlyMultiOwner) {
-    whereOr.push({});
-  }
 
   if (onlyNoUsers) {
     whereOr.push({ userCompanies: { none: { isActive: true } } });
@@ -107,8 +104,7 @@ export async function listCompanyAnomalies(params?: {
   }
 
   const where: any = {
-    ...companyBaseWhere,
-    ...(whereOr.length ? { OR: whereOr } : {}),
+    AND: [companyBaseWhere, ...(whereOr.length ? [{ OR: whereOr }] : [])],
   };
 
   const [total, companies] = await Promise.all([

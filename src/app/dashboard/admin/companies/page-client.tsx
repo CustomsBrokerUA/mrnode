@@ -1,5 +1,6 @@
 'use client';
 
+import { AdminDeleteDialog } from '../_components/admin-delete-dialog';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Button,
@@ -61,9 +62,9 @@ type CompaniesResponse =
 export default function AdminCompaniesPageClient() {
   const [query, setQuery] = useState('');
   const [includeDeleted, setIncludeDeleted] = useState(false);
-  const [onlyNoUsers, setOnlyNoUsers] = useState(true);
-  const [onlyNoOwner, setOnlyNoOwner] = useState(true);
-  const [onlyMultiOwner, setOnlyMultiOwner] = useState(true);
+  const [onlyNoUsers, setOnlyNoUsers] = useState(false);
+  const [onlyNoOwner, setOnlyNoOwner] = useState(false);
+  const [onlyMultiOwner, setOnlyMultiOwner] = useState(false);
 
   const [page, setPage] = useState(1);
   const [pageSize] = useState(50);
@@ -175,7 +176,7 @@ export default function AdminCompaniesPageClient() {
 
   const handleDelete = useCallback(
     async (companyId: string) => {
-      if (!confirm('Soft-delete компанію?')) return;
+      if (!confirm('Перемістити компанію у видалені? Доступ і синхронізація зупиняться, але архів залишиться в базі.')) return;
       try {
         const resp = await adminSoftDeleteCompany({ companyId });
         if ((resp as any).error) {
@@ -237,7 +238,7 @@ export default function AdminCompaniesPageClient() {
                     checked={includeDeleted}
                     onChange={(e) => handleFilterChange(() => setIncludeDeleted(e.target.checked))}
                   />
-                  include deleted
+                  Показати видалені
                 </label>
               </div>
             </div>
@@ -325,7 +326,7 @@ export default function AdminCompaniesPageClient() {
                         </div>
                       </TableCell>
                       <TableCell className="text-xs text-slate-600">
-                        <div className={c.deletedAt ? 'text-slate-400' : 'text-slate-700'}>{c.deletedAt ? 'deleted' : 'active'}</div>
+                        <div className={c.deletedAt ? 'text-slate-400' : 'text-slate-700'}>{c.deletedAt ? 'У видалених' : 'Активна'}</div>
                         <div className="text-[11px] text-slate-400">created: {new Date(c.createdAt).toLocaleString('uk-UA')}</div>
                       </TableCell>
                       <TableCell className="text-right">
@@ -339,8 +340,9 @@ export default function AdminCompaniesPageClient() {
                             onClick={() => handleDelete(c.id)}
                             disabled={Boolean(c.deletedAt)}
                           >
-                            Delete
+                            У видалені
                           </Button>
+                          {c.deletedAt && <AdminDeleteDialog kind="company" id={c.id} onDeleted={loadCompanies} />}
                         </div>
                       </TableCell>
                     </TableRow>
