@@ -45,6 +45,8 @@ export async function BackgroundHealth({ page, onlyFailures }: { page: number; o
                 ? new Date(Math.max(+row.nextRunAt, +row.nextListAt)) : row.nextRunAt;
             const action = row.blockedReason === 'TOKEN_OR_COMPANY'
                 ? 'Звірте підключення компанії та збережений токен.'
+                : result === 'initiator-not-registered'
+                    ? 'Власнику: у «Моїй акредитації» звірте, чи є в картці підприємства особа, під чиїм КЕП створено токен. Якщо її немає, використайте токен уповноваженої особи або актуалізуйте картку.'
                 : result === 'auth-denied' ? 'Власнику варто перевірити доступ у кабінеті митниці.'
                 : result === 'credential' || origin === 'company-access' ? 'Перевірте налаштування доступу в MRNode.'
                 : (result === 'request-rejected' || result === 'request-format') ? 'Звірте технічний код із вимогами митниці.'
