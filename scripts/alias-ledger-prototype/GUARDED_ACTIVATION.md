@@ -37,3 +37,12 @@ Verification: fail closed on the wrong company or owner, stale consent window,
 changed candidate count or data, or already-existing activation. Integration
 tests use PostgreSQL 16 and synthetic declarations only. Release approval of
 the empty schema does not authorize this operator action.
+
+## Deployment sequence after #83
+
+The empty tables from #83 are already deployed. Deploy #84 while the pilot and
+operator arming remain off. Constituent authorization is not implied by either
+merge: require the current company's owner to agree to their personal,
+time-limited view, then generate a new read-only preview on the exact scope.
+Do not activate from previous aggregate counts or a stale preview. If consent
+or the approved count changes, report the mismatch and leave the pilot off.
