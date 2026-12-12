@@ -76,3 +76,22 @@ is untouched by self-service account deletion. An admin audit failure rolls
 back the ledger and declarations too. A later rollout still needs a
 durable reviewed alias mapping, preview binding, read-side reconciliation and
 a separately approved migration and activation.
+
+## Reconciliation at the previously audited group count
+
+`declaration-alias-scale.integration.test.ts` reconstructs 47 pairs from
+aggregate audit counts alone: 32 full-plus-short cases, 15 deliberately
+ambiguous pairs, and a separate declaration without details. All identifiers,
+dates, details, and amounts in the fixture are synthetic; no backup was
+downloaded or copied. The dry-run script is read-only. Separately, the test
+uses the real Archive, Overview, payment and XLSX paths on a disposable DB,
+comparing before/after projections by deleting only its synthetic short copies.
+This establishes the expected output of a future alias batch, not proof that
+batch activation has happened. The ready XLSX rows and payment amounts must
+not change. The test must be run only against a freshly created loopback
+`mrnode_duplicate_dry_run` database after Prisma schema push:
+
+```sh
+MRNODE_DUPLICATE_DRY_RUN_TEST_DB=1 AUTH_SECRET=fixture-only-alias-test-long-secret \
+  npx vitest run src/lib/__tests__/declaration-alias-scale.integration.test.ts
+```
