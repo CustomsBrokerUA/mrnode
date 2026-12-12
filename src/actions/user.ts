@@ -2,6 +2,7 @@
 
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
+import { lockDeclarationChanges } from "@/lib/declaration-change-lock";
 import { revalidatePath } from "next/cache";
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
@@ -198,7 +199,7 @@ export async function getAccountDeletionImpact() {
 /**
  * Delete user account
  */
-export async function deleteAccount(formData: FormData) {
+export async function deleteAccount(formData: FormData): Promise<{ success: true; error?: never } | { error: string; success?: never }> {
     const session = await auth();
 
     if (!session || !session.user || !session.user.email) {
@@ -226,45 +227,48 @@ export async function deleteAccount(formData: FormData) {
             return { error: "Невірний пароль" };
         }
 
-        // 2. Handle data deletion if requested
-        if (deleteData) {
-            // Find all companies where this user is the ONLY owner
-            const userCompanies = await db.userCompany.findMany({
-                where: { userId: user.id, role: 'OWNER' },
-                select: { companyId: true }
-            });
+        return await db.$transaction(async (tx) => {
+            // Verify against the row being deleted without holding locks during bcrypt.
+            const [current] = await tx.$queryRaw<Array<{ passwordHash: string | null }>>`
+                SELECT "passwordHash" FROM "User" WHERE "id" = ${user.id} FOR UPDATE
+            `;
+            if (current?.passwordHash !== user.passwordHash) {
+                return { error: "Не вдалося підтвердити пароль. Спробуйте ще раз." };
+            }
 
-            for (const uc of userCompanies) {
-                const otherOwnersCount = await db.userCompany.count({
-                    where: {
-                        companyId: uc.companyId,
-                        role: 'OWNER',
-                        userId: { not: user.id }
-                    }
+            if (deleteData) {
+                const owned = await tx.userCompany.findMany({
+                    where: { userId: user.id, role: 'OWNER' },
+                    select: { companyId: true },
                 });
+                const companyIds = owned.map(({ companyId }) => companyId).sort();
 
-                // If user is the only owner, delete the company and its declarations
-                if (otherOwnersCount === 0) {
-                    // Manual delete declarations (since schema doesn't have cascade on this relation)
-                    await db.declaration.deleteMany({
-                        where: { companyId: uc.companyId }
-                    });
+                // Sync, restoration and archive deletion use this same guard. Wait for
+                // every company in a stable order before taking company/membership locks.
+                for (const companyId of companyIds) await lockDeclarationChanges(tx, companyId);
 
-                    // Delete the company (cascades to summary, syncHistory, syncJobs, userCompany)
-                    await db.company.delete({
-                        where: { id: uc.companyId }
-                    });
+                for (const companyId of companyIds) {
+                    // Company lock blocks new membership FK checks; row locks cover
+                    // concurrent role changes on existing memberships.
+                    const rows = await tx.$queryRaw<Array<{ id: string }>>`
+                        SELECT "id" FROM "Company" WHERE "id" = ${companyId} FOR UPDATE
+                    `;
+                    if (rows.length === 0) continue;
+                    const memberships = await tx.$queryRaw<Array<{ userId: string; role: string }>>`
+                        SELECT "userId", "role" FROM "UserCompany"
+                        WHERE "companyId" = ${companyId} ORDER BY "id" FOR UPDATE
+                    `;
+                    const owners = memberships.filter(({ role }) => role === 'OWNER');
+                    if (owners.length !== 1 || owners[0].userId !== user.id) continue;
+
+                    await tx.declaration.deleteMany({ where: { companyId } });
+                    await tx.company.delete({ where: { id: companyId } });
                 }
             }
-        }
 
-        // 3. Delete the user
-        // Cascades to userCompany relations and notifications
-        await db.user.delete({
-            where: { id: user.id }
-        });
-
-        return { success: true };
+            await tx.user.delete({ where: { id: user.id } });
+            return { success: true };
+        }, { isolationLevel: 'ReadCommitted', timeout: 15_000 });
 
     } catch (error: any) {
         console.error("Error deleting account:", error);
