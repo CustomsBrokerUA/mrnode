@@ -1486,6 +1486,7 @@ export async function deleteDeclaration(id: string) {
 
         const { deleteDeclarationsAndRemember } = await import("@/lib/deleted-declarations");
         const result = await deleteDeclarationsAndRemember(access.companyId, userId, { id, ...archiveVisibleDeclaration }, 1);
+        if (result.aliasBlocked) return { error: (await import('@/lib/local-alias-mutation-guard')).aliasMutationBlocked };
         if (!result.found) {
             await finishOperationLog({
                 id: op.id,
@@ -1744,6 +1745,10 @@ export async function deleteDeclarationsByPeriod(dateFrom: Date, dateTo: Date) {
             ...archiveVisibleDeclaration,
             date: { gte: startOfDay, lte: endOfDay },
         });
+        if (result.aliasBlocked) {
+            await finishOperationLog({ id: op.id, status: 'blocked', details: 'Linked declaration group' });
+            return { error: (await import('@/lib/local-alias-mutation-guard')).aliasMutationBlocked };
+        }
         if (!result.found) return { error: "Недостатньо прав для видалення." };
 
         await finishOperationLog({
@@ -1876,6 +1881,10 @@ export async function deleteDeclarationsByIds(ids: string[]) {
             ...archiveVisibleDeclaration,
             id: { in: selectedIds },
         }, selectedIds.length);
+        if (result.aliasBlocked) {
+            await finishOperationLog({ id: op.id, status: 'blocked', details: 'Linked declaration group' });
+            return { error: (await import('@/lib/local-alias-mutation-guard')).aliasMutationBlocked };
+        }
         if (!result.found) {
             await finishOperationLog({
                 id: op.id,

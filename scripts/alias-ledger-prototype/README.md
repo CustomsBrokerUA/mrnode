@@ -56,3 +56,23 @@ on the #82 code with the local-only read prototype, 11 integration tests passed
 covering the Archive, monthly Overview and payments, actual Excel workbooks,
 same-company resolution, old links, revoked access, and missing details.
 The read prototype is not part of these SQL files and is not deployed.
+
+## Local integration with actual mutations
+
+For a new empty, disposable `mrnode_duplicate_dry_run` database on IPv4
+loopback, run Prisma schema push, then run
+`MRNODE_LOCAL_ALIAS_MUTATION_GUARD=1 AUTH_SECRET=fixture-secret-at-least-32-characters npx vitest run src/lib/__tests__/local-alias-mutation.integration.test.ts`
+with the same loopback DATABASE_URL. The test installs its own empty ledger.
+The write guard is enabled only under the test runtime and that exact local
+database. It is not a migration or deployable rollout setting.
+
+Legacy archive deletion refuses any linked group rather than implicitly
+expanding a date range or removing the canonical declaration. Restore ignores
+conflicting markers at enqueue and rechecks a previously queued request before
+calling Customs and again before writing the response. Already confirmed
+whole-company deletion removes aliases before canonical ledger records in
+the same transaction as the company and its declarations. A co-owned archive
+is untouched by self-service account deletion. An admin audit failure rolls
+back the ledger and declarations too. A later rollout still needs a
+durable reviewed alias mapping, preview binding, read-side reconciliation and
+a separately approved migration and activation.

@@ -2,6 +2,7 @@ import 'server-only';
 
 import type { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
+import { touchesLocalAliasGroup } from '@/lib/local-alias-mutation-guard';
 import { lockDeclarationChanges } from '@/lib/declaration-change-lock';
 export { lockDeclarationChanges } from '@/lib/declaration-change-lock';
 
@@ -35,7 +36,7 @@ export async function findDeletedDeclaration(
 
 export async function deleteDeclarationsAndRemember(
     companyId: string, userId: string, selector: Prisma.DeclarationWhereInput, expectedCount?: number,
-): Promise<{ count: number; found: boolean }> {
+): Promise<{ count: number; found: boolean; aliasBlocked?: true }> {
     return db.$transaction(async tx => {
         await lockDeclarationChanges(tx, companyId);
         const allowed = await tx.userCompany.count({
@@ -48,6 +49,11 @@ export async function deleteDeclarationsAndRemember(
         });
         if (expectedCount !== undefined && declarations.length !== expectedCount) {
             return { count: 0, found: false };
+        }
+
+        // A legacy operation never deletes linked records, even when it selected an entire group.
+        if (await touchesLocalAliasGroup(tx, companyId, declarations.map(row => row.id))) {
+            return { count: 0, found: false, aliasBlocked: true };
         }
 
         const deletedAt = new Date();
