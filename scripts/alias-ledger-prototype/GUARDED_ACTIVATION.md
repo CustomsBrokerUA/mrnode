@@ -12,8 +12,10 @@ approved window. For the brief operator session only, production requires
 ledger guard, and an independent 32-byte hex secret supplied securely. This
 is not a user password or a Customs token. Never print the secret. The
 administrator, company and owner are identified explicitly; the command
-rechecks both administrator and current owner roles, with the owner/company
-rows protected while applying. A field naming an owner is not proof of
+rechecks the administrator by the same exact account email as admin moderation
+and rechecks the current owner role, with the owner/company
+rows protected while applying. The generic User.role field does not grant
+operator access. A field naming an owner is not proof of
 their consent; record that separately before arming.
 
 Use `bash scripts/alias-ledger-prototype/guarded-activation.sh` with:

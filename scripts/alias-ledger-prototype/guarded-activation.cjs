@@ -3,6 +3,8 @@ const { createHash, createHmac, timingSafeEqual } = require('node:crypto');
 const { Prisma } = require('@prisma/client');
 const { inspectInTransaction } = require('../dry-run-declaration-aliases.cjs');
 
+// Match the exact account authorized by src/actions/admin-moderation.ts.
+const ADMIN_EMAIL='andrii@brokerua.com';
 const safeId=/^[\w-]{1,128}$/;
 const utc=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 const shortTime=15*60*1000, twoDays=48*60*60*1000;
@@ -41,7 +43,7 @@ function idsValid(scope, stop) {
 }
 
 async function authorize(tx, scope, cfg, stop) {
-    const operator=await tx.user.findFirst({where:{id:scope.operatorId,role:'ADMIN'},select:{id:true,sessionVersion:true}});
+    const operator=await tx.user.findFirst({where:{id:scope.operatorId,email:ADMIN_EMAIL},select:{id:true,sessionVersion:true}});
     if (!operator) return null;
     const company=await tx.company.findFirst({where:{id:scope.companyId,edrpou:cfg.companyCode,
         ...(stop?{}:{isActive:true,deletedAt:null,userCompanies:{some:{userId:scope.ownerId,role:'OWNER',isActive:true}}})},
