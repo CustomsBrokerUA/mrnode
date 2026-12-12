@@ -71,3 +71,21 @@ it('does not treat an unrelated temporary worker block as a rejected token', asy
         active: { state: 'configured', lastSuccessfulAt: latestBackground.toISOString() },
     });
 });
+
+it('distinguishes a current HTTP denial, replaced token, local error and confirmed access', async () => {
+    const credentialVersion = createHash('sha256').update('fixture-ciphertext').digest('hex');
+    const denied = { blockedReason: 'CUSTOMS_ACCESS', lastAttemptOrigin: 'http', lastAttemptHttpStatus: 401, credentialVersion };
+    findMany.mockResolvedValue([
+        fixture('denied', { backgroundSync: denied }),
+        fixture('replaced', { backgroundSync: { ...denied, credentialVersion: 'old' } }),
+        fixture('local', { backgroundSync: { ...denied, lastAttemptOrigin: 'credentials', lastAttemptHttpStatus: null } }),
+        fixture('confirmed', { backgroundSync: { credentialVersion, lastAttemptResult: 'ok' }, updatedAt: new Date(+latestBackground - 1000) }),
+        fixture('older', { backgroundSync: { credentialVersion, lastAttemptResult: 'ok' }, updatedAt: new Date(+latestBackground + 1000) }),
+    ]);
+    const rows = await readCompanyCustomsStatuses('fixture-user', ['denied', 'replaced', 'local', 'confirmed', 'older']);
+    expect([...rows].map(([id, value]) => [id, value.state])).toEqual([
+        ['denied', 'denied'], ['replaced', 'configured'], ['local', 'attention'],
+        ['confirmed', 'confirmed'], ['older', 'configured'],
+    ]);
+    expect(JSON.stringify([...rows])).not.toContain(credentialVersion);
+});
