@@ -1,5 +1,5 @@
 export const backgroundSyncAttemptKinds = ['list', 'detail'] as const;
-export const backgroundSyncAttemptResults = ['ok', 'rate-limit', 'transient', 'auth-denied', 'credential', 'invalid-response', 'request-rejected', 'request-format', 'unknown'] as const;
+export const backgroundSyncAttemptResults = ['ok', 'rate-limit', 'transient', 'auth-denied', 'credential', 'invalid-response', 'request-rejected', 'request-format', 'initiator-not-registered', 'unknown'] as const;
 
 export type BackgroundSyncAttemptKind = typeof backgroundSyncAttemptKinds[number];
 export type BackgroundSyncAttemptResult = typeof backgroundSyncAttemptResults[number];
@@ -49,6 +49,7 @@ export const syncAttemptCopy: Record<BackgroundSyncAttemptResult, string> = {
     'auth-denied': 'Митниця відхилила доступ',
     credential: 'MRNode не зміг використати збережений токен',
     'invalid-response': 'Не вдалося прочитати відповідь митниці',
+    'initiator-not-registered': 'Митниця не знайшла ініціатора запиту в обліковій картці підприємства',
     'request-format': 'Митниця не прийняла формат запиту',
     'request-rejected': 'Запит до митниці відхилено. Причину відмови не підтверджено',
     unknown: 'Не вдалося завершити перевірку. Причину не визначено',
