@@ -33,6 +33,8 @@ export async function readCompanyCustomsStatuses(
         const lastSuccess = company.backgroundSyncActivities[0]?.checkedAt;
         const denied = blocked && background?.lastAttemptOrigin === 'http'
             && (background.lastAttemptHttpStatus === 401 || background.lastAttemptHttpStatus === 403);
+        const initiatorUnlisted = sameCredential && background?.lastAttemptResult === 'initiator-not-registered'
+            && background.lastAttemptOrigin === 'http' && background.lastAttemptHttpStatus === 400;
         const confirmed = sameCredential && background?.lastAttemptResult === 'ok'
             && lastSuccess && company.updatedAt && lastSuccess >= company.updatedAt;
         return [company.id, projectCompanyCustomsStatus({
@@ -40,7 +42,7 @@ export async function readCompanyCustomsStatuses(
             hasToken: Boolean(token),
             backgroundAccessBlocked: blocked,
             backgroundCheckAt: lastSuccess,
-            evidence: denied ? 'denied' : confirmed ? 'confirmed' : undefined,
+            evidence: denied ? 'denied' : initiatorUnlisted ? 'initiator-not-registered' : confirmed ? 'confirmed' : undefined,
         })];
     }));
 }
