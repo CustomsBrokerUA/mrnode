@@ -111,6 +111,7 @@ jobs:
           run_suite audit mrnode_bg_test MRNODE_BACKGROUND_SYNC_TEST_DB src/lib/__tests__/background-sync-worker.integration.test.ts src/lib/__tests__/deleted-declarations.integration.test.ts
           run_suite audit mrnode_restore_worker_test MRNODE_RESTORE_WORKER_TEST_DB src/lib/__tests__/declaration-restore-worker.integration.test.ts
           run_suite audit mrnode_comment_test MRNODE_COMMENT_ACCESS_TEST_DB src/actions/__tests__/comments-access.integration.test.ts
+          run_suite audit mrnode_moderation_test MRNODE_MODERATION_TEST_DB src/actions/__tests__/admin-moderation.integration.test.ts
           run_suite audit mrnode_google_test MRNODE_GOOGLE_TEST_DB src/lib/__tests__/google-auth.integration.test.ts
           run_suite mrnode_test mrnode_multi_archive_test MRNODE_MULTI_ARCHIVE_TEST_DB src/lib/__tests__/multi-company-archive.integration.test.ts
           run_suite mrnode_test mrnode_excel_preview_test MRNODE_MULTI_EXCEL_PREVIEW_TEST_DB src/app/api/archive/export-extended/__tests__/multi-company-preview.integration.test.ts
