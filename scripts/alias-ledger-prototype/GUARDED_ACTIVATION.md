@@ -55,3 +55,15 @@ merge: require the current company's owner to agree to their personal,
 time-limited view, then generate a new read-only preview on the exact scope.
 Do not activate from previous aggregate counts or a stale preview. If consent
 or the approved count changes, report the mismatch and leave the pilot off.
+
+## Owner preview without archive side effects
+
+Use `/dashboard/archive/duplicate-preview` instead of enabling the operator
+pilot when coworkers must retain the normal delete/restore behavior. Configure
+`MRNODE_DUPLICATE_PREVIEW_OWNER_ID`, `MRNODE_DUPLICATE_PREVIEW_COMPANY_CODE`,
+and `MRNODE_DUPLICATE_PREVIEW_UNTIL` (exact UTC, maximum 48 hours) only after
+approval. The page is disabled by default, matches the signed-in owner ID
+and rechecks current company membership. It calculates aggregate before/after
+counts in a bounded read-only transaction. It neither inserts ledger or
+control rows nor shows source XML or declaration identifiers. Expiry closes
+access automatically; no cleanup of archive data is needed.

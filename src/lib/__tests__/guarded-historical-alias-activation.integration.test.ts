@@ -7,6 +7,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { conflictsWithLocalAliasRestore, touchesLocalAliasGroup, localAliasMutationGuardEnabled } from '@/lib/local-alias-mutation-guard';
 
 vi.mock('server-only',()=>({}));
+const previewAuth = vi.hoisted(() => vi.fn());
+vi.mock('@/auth', () => ({ auth: previewAuth }));
 const {run}=createRequire(import.meta.url)('../../../scripts/alias-ledger-prototype/guarded-activation.cjs');
 
 describe.runIf(localAliasMutationGuardEnabled())('owner-scoped activation with separate review and stop',()=>{
@@ -79,6 +81,33 @@ describe.runIf(localAliasMutationGuardEnabled())('owner-scoped activation with s
         expect(output).not.toContain(key.toString('hex'));
         expect(output).not.toMatch(/pilot-full|pilot-short|00UA00|pilot-guard-owner/);
     },30_000);
+    it('models duplicates only for the exact live owner, without writing or blocking archive actions',async()=>{
+        const {getOwnerDuplicatePreview}=await import('@/lib/owner-duplicate-preview');
+        vi.stubEnv('MRNODE_DUPLICATE_PREVIEW_COMPANY_CODE','00912322');
+        vi.stubEnv('MRNODE_DUPLICATE_PREVIEW_OWNER_ID',ownerId);
+        vi.stubEnv('MRNODE_DUPLICATE_PREVIEW_UNTIL',env.MRNODE_HISTORICAL_ALIAS_PILOT_UNTIL);
+        try {
+            previewAuth.mockResolvedValue({user:{id:operatorId}});
+            expect(await getOwnerDuplicatePreview()).toEqual({kind:'hidden'});
+            previewAuth.mockResolvedValue({user:{id:ownerId}});
+            expect(await getOwnerDuplicatePreview()).toMatchObject({kind:'ready',candidates:1,eligible:1,archiveBefore:2,archiveAfter:1,customsSame:true,invoiceSame:true});
+            expect(await counts()).toEqual({links:0,control:0,events:0});
+            expect(await touchesLocalAliasGroup(db,companyId,['pilot-short'])).toBe(false);
+            expect(await conflictsWithLocalAliasRestore(db,companyId,{mrn,customsId:guid})).toBe(false);
+            await db.userCompany.updateMany({where:{companyId,userId:ownerId},data:{role:'MEMBER'}});
+            try {expect(await getOwnerDuplicatePreview()).toEqual({kind:'hidden'});}
+            finally {await db.userCompany.updateMany({where:{companyId,userId:ownerId},data:{role:'OWNER'}});}
+            vi.stubEnv('MRNODE_DUPLICATE_PREVIEW_COMPANY_CODE','00912323');
+            expect(await getOwnerDuplicatePreview()).toEqual({kind:'hidden'});
+            vi.stubEnv('MRNODE_DUPLICATE_PREVIEW_COMPANY_CODE','00912322');
+            vi.stubEnv('MRNODE_DUPLICATE_PREVIEW_UNTIL','2020-01-01T00:00:00Z');
+            expect(await getOwnerDuplicatePreview()).toEqual({kind:'hidden'});
+            expect(await counts()).toEqual({links:0,control:0,events:0});
+        } finally {
+            vi.unstubAllEnvs();
+            previewAuth.mockReset();
+        }
+    });
     it('binds approval to exact evidence and freshly rechecks owner permission',async()=>{
         const preview=await execute('preview');
         expect(preview).toMatchObject({ok:true,expiresMs:expect.any(Number),digest:expect.stringMatching(/^[a-f0-9]{64}$/)});
