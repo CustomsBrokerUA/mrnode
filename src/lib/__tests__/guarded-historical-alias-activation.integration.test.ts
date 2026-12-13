@@ -230,6 +230,25 @@ describe.runIf(localAliasMutationGuardEnabled())('owner-scoped activation with s
         const {inspectInTransaction}=load('../../../scripts/dry-run-declaration-aliases.cjs');
         const {planRelations}=load('../../../scripts/alias-ledger-prototype/consolidation-relations.cjs');
         const {resolveDeclarationIdentity}=await import('@/lib/declaration-identity');
+        const options={companyId,max:2,countRelations:true};
+        const summarize=()=>db.$transaction(async tx=>{
+            await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+            return inspectInTransaction(tx,inspect,options);
+        });
+        const report=await summarize();
+        expect(report.relations).toMatchObject({checked:1,ready:1,archiveDateOnly:0,shortWithComments:0});
+        expect(JSON.stringify(report)).not.toMatch(/pilot-full|pilot-short|00UA00|fixture-guard-guid/);
+        await db.declaration.update({where:{id:'pilot-short'},data:{date:new Date('2026-11-09T12:00:00Z')}});
+        try {
+            expect((await summarize()).relations).toMatchObject({checked:1,ready:0,archiveDateOnly:1});
+            await db.declarationComment.create({data:{id:'cleanup-test-comment',declarationId:'pilot-short',text:'Keep this comment'}});
+            const blocked=await summarize();
+            expect(blocked.relations).toMatchObject({checked:1,ready:0,archiveDateOnly:0,shortWithComments:1});
+            expect(JSON.stringify(blocked)).not.toContain('Keep this comment');
+        } finally {
+            await db.declarationComment.deleteMany({where:{id:'cleanup-test-comment'}});
+            await db.declaration.update({where:{id:'pilot-short'},data:{date:sampleDate}});
+        }
         const rollback=new Error('roll back rehearsal');
         await expect(db.$transaction(async tx=>{
             const detected:string[]=[];

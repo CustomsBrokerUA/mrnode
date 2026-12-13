@@ -40,3 +40,9 @@ The isolated test deletes the short row within a deliberately rolled-back
 transaction and asserts that the full payload, relations and ID are intact,
 that no removal marker is created, and that normalized re-import resolves to
 the survivor. This is not a production script or live data check.
+
+For an authorized isolated snapshot, the existing dry-run accepts
+`--count-relations` and reports only counts of verified pairs, date-only
+differences, names, summary conflicts, missing goods codes, and copies with
+comments. Counts may overlap. It does not output identities or comment bodies.
+Do not treat a date-only difference as approval to change date-range results.

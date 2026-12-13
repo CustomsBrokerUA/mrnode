@@ -1,6 +1,7 @@
 const { parseArgs } = require('node:util');
 const { XMLParser, XMLValidator } = require('fast-xml-parser');
 const { Prisma, PrismaClient } = require('@prisma/client');
+const { planRelations } = require('./alias-ledger-prototype/consolidation-relations.cjs');
 
 function options(values) {
     const dsn = new URL(process.env.DATABASE_URL ?? 'postgresql://127.0.0.1:1/disabled');
@@ -15,7 +16,8 @@ function options(values) {
     }
     const max = Number(values['max-pairs']);
     if (!Number.isInteger(max) || max < 1 || max > 80) throw new Error('Invalid candidate bound.');
-    return { companyId: values['company-id'], from: values.from, to: values.to, max };
+    return { companyId: values['company-id'], from: values.from, to: values.to, max,
+        countRelations: values['count-relations'] === true };
 }
 
 const boundarySpace = Prisma.raw(String.raw`U&'\0009\000a\000b\000c\000d\0020\00a0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200a\2028\2029\202f\205f\3000\feff'`);
@@ -54,7 +56,7 @@ const sameStamp = (a,b) => !!a && !!b && a.getTime() === b.getTime();
 
 // Internal reader. Only the loopback-gated rehearsal may collect candidate IDs;
 // the normal dry-run never emits them. Its caller owns the transaction.
-async function inspectInTransaction(tx, inspectStoredCompletion, {companyId, from, to, max}, collect) {
+async function inspectInTransaction(tx, inspectStoredCompletion, {companyId, from, to, max, countRelations}, collect) {
         const company = await tx.company.findFirst({where:{
             id:companyId,isActive:true,deletedAt:null,userCompanies:{some:{isActive:true}},
         },select:{syncSettings:true}});
@@ -103,6 +105,7 @@ async function inspectInTransaction(tx, inspectStoredCompletion, {companyId, fro
         const counts = { candidates:grouped.size, eligible:0, identityConflict:0, blockedByWorkOrMarker:0,
             statusOrTypeUncertain:0, evidenceUncertain:0, changedArchiveDay:0, withPreservedRelations:0 };
         const excluded = [];
+        const relationPairs = [];
         for(const pair of grouped.values()) {
             const head = pair[0];
             if (pair.length!==2 || head.size!==2 || head.guidSize!==2 || head.mrnSize!==2) {counts.identityConflict++; continue;}
@@ -119,7 +122,34 @@ async function inspectInTransaction(tx, inspectStoredCompletion, {companyId, fro
             if (winner.date.toISOString().slice(0,10)!==loser.date.toISOString().slice(0,10)) counts.changedArchiveDay++;
             if (loser.hasComments || loser.hasHsCodes || loser.hasSummary) counts.withPreservedRelations++;
             excluded.push(loser.id);
+            if (countRelations) relationPairs.push([loser.id,winner.id]);
             if (collect) collect({short:loser,full:winner});
+        }
+        let relations;
+        if (countRelations) {
+            const comparisons = await tx.declaration.findMany({
+                where:{companyId,id:{in:relationPairs.flat()}},
+                select:{id:true,companyId:true,date:true,declarantName:true,senderName:true,recipientName:true,
+                    summary:true,hsCodes:{select:{hsCode:true}},_count:{select:{comments:true}}},
+            });
+            const records = new Map(comparisons.map(x=>[x.id,x]));
+            relations = { checked:0, ready:0, archiveDateOnly:0, archiveNameDifferent:0,
+                summaryDifferent:0, goodsCodesMissing:0, shortWithComments:0 };
+            for (const [shortId,fullId] of relationPairs) {
+                const short = records.get(shortId), full = records.get(fullId);
+                if (!short || !full) throw new Error('Scoped comparison unavailable.');
+                const result = planRelations(short,full);
+                if (result.reason) throw new Error('Scoped comparison unavailable.');
+                relations.checked++;
+                const hasComments = short._count.comments > 0;
+                if (result.eligible && !hasComments) relations.ready++;
+                if (result.archiveFields.some(x=>x !== 'date')) relations.archiveNameDifferent++;
+                if (result.summaryFields.length) relations.summaryDifferent++;
+                if (result.codesNotOnFull) relations.goodsCodesMissing++;
+                if (hasComments) relations.shortWithComments++;
+                if (result.archiveFields.length === 1 && result.archiveFields[0] === 'date' &&
+                    !result.summaryFields.length && !result.codesNotOnFull && !hasComments) relations.archiveDateOnly++;
+            }
         }
         const range = col => from ? Prisma.sql`(${col})::date BETWEEN ${from}::date AND ${to}::date` : Prisma.sql`true`;
         const [metrics] = await tx.$queryRaw(Prisma.sql`
@@ -163,7 +193,7 @@ async function inspectInTransaction(tx, inspectStoredCompletion, {companyId, fro
                 COALESCE((SELECT jsonb_agg(to_jsonb(monthly) ORDER BY key,month) FROM monthly),'[]'::jsonb) AS "changedMonths"
         `);
         const empty={beforeRows:0,afterRows:0,beforeCustoms:'0',afterCustoms:'0',beforeInvoice:'0',afterInvoice:'0'};
-        return {mode:'dry-run', incomplete:false, counts, metrics:{
+        return {mode:'dry-run', incomplete:false, counts, ...(relations ? {relations} : {}), metrics:{
             archiveDateOrRegistration:empty,overviewRegistration:empty,overviewCompletion:empty,...metrics?.report,
         }, changedMonths:metrics?.changedMonths ?? []};
 }
@@ -178,7 +208,7 @@ async function dryRun(db, inspectStoredCompletion, scope) {
 
 async function main() {
     const {values}=parseArgs({options:{
-        'company-id':{type:'string'},from:{type:'string'},to:{type:'string'},'max-pairs':{type:'string',default:'64'},
+        'company-id':{type:'string'},'count-relations':{type:'boolean'},from:{type:'string'},to:{type:'string'},'max-pairs':{type:'string',default:'64'},
     }});
     const config=options(values);
     const db=new PrismaClient();
