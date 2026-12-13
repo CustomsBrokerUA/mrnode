@@ -261,8 +261,8 @@ export default function AdminCompaniesPageClient() {
                 <TableRow>
                   <TableHead>Компанія</TableHead>
                   <TableHead>Аномалії</TableHead>
-                  <TableHead className="text-right">Users</TableHead>
-                  <TableHead>Owners</TableHead>
+                  <TableHead className="text-right">Користувачі</TableHead>
+                  <TableHead>Власники</TableHead>
                   <TableHead>Статус</TableHead>
                   <TableHead className="text-right">Дії</TableHead>
                 </TableRow>
@@ -270,13 +270,13 @@ export default function AdminCompaniesPageClient() {
               <TableBody>
                 {loading && (
                   <TableRow>
-                    <TableCell colSpan={5}>Завантаження…</TableCell>
+                    <TableCell colSpan={6}>Завантаження…</TableCell>
                   </TableRow>
                 )}
 
                 {!loading && data?.companies?.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={5}>Нічого не знайдено</TableCell>
+                    <TableCell colSpan={6}>Нічого не знайдено</TableCell>
                   </TableRow>
                 )}
 
@@ -377,7 +377,8 @@ export default function AdminCompaniesPageClient() {
       <Dialog open={attachOpen} onOpenChange={(o) => (o ? null : closeAttach())}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
-            <DialogTitle>Привʼязати користувача до компанії</DialogTitle>
+            <DialogTitle>Надати користувачу доступ</DialogTitle>
+            <p className="text-sm text-slate-600 dark:text-slate-300">Зміна ролі не перемикає вибрану компанію.</p>
           </DialogHeader>
 
           <div className="space-y-4">
@@ -394,9 +395,9 @@ export default function AdminCompaniesPageClient() {
                 onChange={(e) => setAttachRole(e.target.value as CompanyRole)}
                 className="flex h-10 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-teal/50"
               >
-                <option value="OWNER">OWNER</option>
-                <option value="MEMBER">MEMBER</option>
-                <option value="VIEWER">VIEWER</option>
+                <option value="OWNER">Власник</option>
+                <option value="MEMBER">Учасник</option>
+                <option value="VIEWER">Переглядач</option>
               </select>
             </div>
 
@@ -407,7 +408,7 @@ export default function AdminCompaniesPageClient() {
                   checked={attachReplaceOwner}
                   onChange={(e) => setAttachReplaceOwner(e.target.checked)}
                 />
-                replaceOwner (існуючий OWNER стане MEMBER)
+                Замінити поточних власників (їхня роль зміниться на «Учасник»)
               </label>
             )}
           </div>
@@ -417,7 +418,7 @@ export default function AdminCompaniesPageClient() {
               Скасувати
             </Button>
             <Button onClick={submitAttach} disabled={attachSubmitting}>
-              {attachSubmitting ? 'Зберігаю…' : 'Привʼязати'}
+              {attachSubmitting ? 'Зберігаю…' : 'Зберегти доступ'}
             </Button>
           </DialogFooter>
         </DialogContent>

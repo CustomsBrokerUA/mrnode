@@ -12,7 +12,8 @@
 | Видалення й відновлення МД | `src/actions/deleted-declarations.ts` → `src/lib/declaration-restore-worker.ts`. |
 | Вхід, Google, пароль | `src/auth.ts`; за сценарієм: [Google](docs/GOOGLE_LOGIN.md) або [відновлення](docs/PASSWORD_RECOVERY.md). |
 | Компанії, доступ, запрошення | `src/actions/companies.ts` → `src/lib/company-access.ts` або [запрошення](docs/invite-onboarding.md). |
-| Пошта й адміністратор | `src/app/dashboard/admin/mail-check/page.tsx` → [монітор доставки](docs/automatic-mail-watch.md). |
+| Адмінпанель, доступи, модерація | `src/app/dashboard/admin/page.tsx` → `src/actions/admin.ts`, `src/actions/admin-companies.ts`, `src/actions/admin-moderation.ts`. Надання доступу не перемикає компанію; адміндії не додають і не відновлюють доступи публічного демоакаунта. |
+| Пошта | `src/app/dashboard/admin/mail-check/page.tsx` → [монітор доставки](docs/automatic-mail-watch.md). |
 | Візуал та мобільний UI | [Правила оформлення](docs/UI_STYLE.md), потім компонент потрібного екрана. |
 | Схема й тести | `prisma/schema.prisma`, `.github/workflows/tests.yml`. Старт: `npx vitest run <файл-тесту>`; перевірки з PostgreSQL працюють в ізольованій базі CI. |
 

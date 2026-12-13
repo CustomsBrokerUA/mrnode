@@ -1,6 +1,8 @@
 'use server';
 
 import { auth } from '@/auth';
+import { currentAccessAdmin, DEMO_ACCESS_ERROR, isSharedDemoAccount } from '@/lib/admin-company-access';
+import { lockDeclarationChanges } from '@/lib/declaration-change-lock';
 import { db } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
 
@@ -162,85 +164,64 @@ export async function adminAttachUserToCompany(params: {
   role: CompanyRole;
   replaceOwner?: boolean;
 }) {
-  const session = await auth();
+  const admin = await currentAccessAdmin();
+  if (!admin) return { error: 'Дія недоступна.' };
 
-  if (!session?.user?.email) {
-    return { error: 'Неавторизований доступ' };
+  const companyId = typeof params?.companyId === 'string' ? params.companyId.trim() : '';
+  const userEmail = typeof params?.userEmail === 'string' ? params.userEmail.trim().toLowerCase() : '';
+  const role = params?.role;
+  const replaceOwner = role === 'OWNER' && params?.replaceOwner === true;
+
+  if (!companyId || !userEmail || !['OWNER', 'MEMBER', 'VIEWER'].includes(role)) {
+    return { error: 'Вкажи компанію, email користувача та роль.' };
   }
+  if (isSharedDemoAccount(userEmail)) return { error: DEMO_ACCESS_ERROR };
 
-  if (session.user.email !== ADMIN_EMAIL) {
-    return { error: 'Forbidden' };
-  }
+  const result = await db.$transaction(async (tx) => {
+    await lockDeclarationChanges(tx, companyId);
+    const [company, user, owners] = await Promise.all([
+      tx.company.findUnique({ where: { id: companyId }, select: { deletedAt: true } }),
+      tx.user.findUnique({ where: { email: userEmail }, select: { id: true } }),
+      tx.userCompany.findMany({ where: { companyId, isActive: true, role: 'OWNER' }, select: { userId: true } }),
+    ]);
+    if (!company || company.deletedAt) return { error: 'Компанію не знайдено або вона видалена' };
+    if (!user) return { error: 'Користувача не знайдено' };
 
-  const companyId = (params.companyId || '').trim();
-  const userEmail = (params.userEmail || '').trim().toLowerCase();
-  const role = params.role;
-  const replaceOwner = Boolean(params.replaceOwner);
-
-  if (!companyId || !userEmail || !role) {
-    return { error: 'companyId, userEmail, role є обовʼязковими' };
-  }
-
-  const [company, user] = await Promise.all([
-    db.company.findUnique({ where: { id: companyId }, select: { id: true, deletedAt: true } }),
-    db.user.findUnique({ where: { email: userEmail }, select: { id: true, email: true } }),
-  ]);
-
-  if (!company || company.deletedAt) {
-    return { error: 'Компанію не знайдено або вона видалена' };
-  }
-
-  if (!user) {
-    return { error: 'Користувача не знайдено' };
-  }
-
-  await db.$transaction(async (tx) => {
-    if (role === 'OWNER') {
-      const existingOwners = await tx.userCompany.findMany({
-        where: { companyId, isActive: true, role: 'OWNER' },
-        select: { userId: true },
-      });
-
-      if (existingOwners.length > 0 && !replaceOwner && !existingOwners.some((o) => o.userId === user.id)) {
-        throw new Error('У компанії вже є OWNER. Увімкни replaceOwner щоб замінити.');
-      }
-
-      if (replaceOwner) {
-        await tx.userCompany.updateMany({
-          where: { companyId, isActive: true, role: 'OWNER', userId: { not: user.id } },
-          data: { role: 'MEMBER' },
-        });
-      }
+    const currentOwner = owners.some((owner) => owner.userId === user.id);
+    if (role === 'OWNER' && owners.length && !replaceOwner && !currentOwner) {
+      return { error: 'У компанії вже є власник. Для передачі прав обери «Замінити поточних власників».' };
     }
-
+    if (role !== 'OWNER' && currentOwner && owners.length === 1) {
+      return { error: 'Не можна змінити роль останнього власника компанії.' };
+    }
+    if (replaceOwner) {
+      await tx.userCompany.updateMany({
+        where: { companyId, isActive: true, role: 'OWNER', userId: { not: user.id } },
+        data: { role: 'MEMBER' },
+      });
+    }
     await tx.userCompany.upsert({
       where: { userId_companyId: { userId: user.id, companyId } },
       update: { isActive: true, role },
       create: { userId: user.id, companyId, isActive: true, role },
     });
-
-    await tx.user.update({
-      where: { id: user.id },
-      data: { activeCompanyId: companyId, companyId },
-    });
-
-    await (tx as any).operationLog.create({
+    await tx.operationLog.create({
       data: {
-        operation: 'ADMIN_ATTACH_USER_TO_COMPANY',
-        status: 'success',
-        companyId,
-        userId: session.user.id || null,
-        details: `Attach user ${user.email} to company ${companyId} with role=${role}`,
-        meta: { companyId, userEmail: user.email, role, replaceOwner },
+        operation: 'ADMIN_ATTACH_USER_TO_COMPANY', status: 'success',
+        companyId, userId: admin.id, meta: { targetUserId: user.id, companyId, role, replaceOwner },
         finishedAt: new Date(),
       },
     });
-  });
+    return { success: true };
+  }, { isolationLevel: 'ReadCommitted' });
 
-  revalidatePath('/dashboard/admin');
-  revalidatePath('/dashboard/admin/companies');
-
-  return { success: true };
+  if (result.success) {
+    revalidatePath('/dashboard');
+    revalidatePath('/dashboard/companies');
+    revalidatePath('/dashboard/admin');
+    revalidatePath('/dashboard/admin/companies');
+  }
+  return result;
 }
 
 export async function adminSoftDeleteCompany(params: { companyId: string }) {
@@ -257,11 +238,11 @@ export async function adminSoftDeleteCompany(params: { companyId: string }) {
   const companyId = (params.companyId || '').trim();
   if (!companyId) return { error: 'companyId is required' };
 
-  const company = await db.company.findUnique({ where: { id: companyId }, select: { id: true, deletedAt: true } });
-  if (!company) return { error: 'Компанію не знайдено' };
-  if (company.deletedAt) return { error: 'Компанія вже видалена' };
-
-  await db.$transaction(async (tx) => {
+  const result = await db.$transaction(async (tx) => {
+    await lockDeclarationChanges(tx, companyId);
+    const company = await tx.company.findUnique({ where: { id: companyId }, select: { deletedAt: true } });
+    if (!company) return { error: 'Компанію не знайдено' };
+    if (company.deletedAt) return { error: 'Компанія вже видалена' };
     await tx.company.update({
       where: { id: companyId },
       data: { deletedAt: new Date(), isActive: false },
@@ -278,10 +259,12 @@ export async function adminSoftDeleteCompany(params: { companyId: string }) {
         finishedAt: new Date(),
       },
     });
-  });
+    return { success: true };
+  }, { isolationLevel: 'ReadCommitted' });
 
-  revalidatePath('/dashboard/admin');
-  revalidatePath('/dashboard/admin/companies');
-
-  return { success: true };
+  if (result.success) {
+    revalidatePath('/dashboard/admin');
+    revalidatePath('/dashboard/admin/companies');
+  }
+  return result;
 }

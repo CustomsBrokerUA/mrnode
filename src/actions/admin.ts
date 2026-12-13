@@ -1,25 +1,16 @@
 'use server';
 
-import { auth } from '@/auth';
+import { ADMIN_EMAIL, currentAccessAdmin, DEMO_ACCESS_ERROR, isSharedDemoAccount } from '@/lib/admin-company-access';
+import { lockDeclarationChanges } from '@/lib/declaration-change-lock';
 import { db } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
-
-const ADMIN_EMAIL = 'andrii@brokerua.com';
 
 export async function listUsersWithCompanies(params?: {
   query?: string;
   page?: number;
   pageSize?: number;
 }) {
-  const session = await auth();
-
-  if (!session?.user?.email) {
-    return { error: 'Неавторизований доступ' };
-  }
-
-  if (session.user.email !== ADMIN_EMAIL) {
-    return { error: 'Forbidden' };
-  }
+  if (!(await currentAccessAdmin())) return { error: 'Дія недоступна.' };
 
   const query = (params?.query || '').trim();
   const pageSizeRaw = params?.pageSize ?? 50;
@@ -48,6 +39,7 @@ export async function listUsersWithCompanies(params?: {
         id: true,
         email: true,
         fullName: true,
+        role: true,
         activeCompanyId: true,
         createdAt: true,
         companies: {
@@ -81,6 +73,8 @@ export async function listUsersWithCompanies(params?: {
     users: users.map((u) => ({
       id: u.id,
       email: u.email,
+      isDemoAccount: isSharedDemoAccount(u.email),
+      canDeleteAccount: u.role !== 'ADMIN' && u.email !== ADMIN_EMAIL && !isSharedDemoAccount(u.email),
       fullName: u.fullName,
       activeCompanyId: u.activeCompanyId,
       createdAt: u.createdAt,
@@ -94,276 +88,123 @@ export async function listUsersWithCompanies(params?: {
   };
 }
 
-export async function adminSetUserCompanyAccess(params: {
-  userId: string;
-  companyId: string;
-  isActive: boolean;
-}) {
-  const session = await auth();
+async function changeMembership(
+  adminId: string,
+  userId: string,
+  companyId: string,
+  isActive: boolean,
+) {
+  return db.$transaction(async (tx) => {
+    await lockDeclarationChanges(tx, companyId);
+    const [user, company, membership] = await Promise.all([
+      tx.user.findUnique({ where: { id: userId }, select: { email: true, activeCompanyId: true, companyId: true } }),
+      tx.company.findUnique({ where: { id: companyId }, select: { id: true, name: true, edrpou: true, deletedAt: true } }),
+      tx.userCompany.findUnique({ where: { userId_companyId: { userId, companyId } }, select: { id: true, role: true, isActive: true } }),
+    ]);
+    if (!user) return { error: 'Користувача не знайдено' };
+    if (!company || company.deletedAt) return { error: 'Компанію не знайдено або вона видалена' };
+    if (isActive && isSharedDemoAccount(user.email)) return { error: DEMO_ACCESS_ERROR };
+    if (!membership && !isActive) return { error: 'Доступ до компанії не знайдено' };
 
-  if (!session?.user?.email) {
-    return { error: 'Неавторизований доступ' };
-  }
+    const { deletedAt: _deletedAt, ...companyInfo } = company;
+    const success = { success: true, userEmail: user.email, company: companyInfo };
+    if (membership?.isActive === isActive) return success;
 
-  if (session.user.email !== ADMIN_EMAIL) {
-    return { error: 'Forbidden' };
-  }
-
-  const userId = (params.userId || '').trim();
-  const companyId = (params.companyId || '').trim();
-  const isActive = Boolean(params.isActive);
-
-  if (!userId || !companyId) {
-    return { error: 'userId та companyId є обовʼязковими' };
-  }
-
-  let adminUserId = session.user.id;
-  if (!adminUserId) {
-    const adminUser = await db.user.findUnique({
-      where: { email: session.user.email },
-      select: { id: true },
-    });
-    adminUserId = adminUser?.id;
-  }
-
-  const [targetUser, targetCompany] = await Promise.all([
-    db.user.findUnique({
-      where: { id: userId },
-      select: { id: true, email: true, activeCompanyId: true },
-    }),
-    db.company.findUnique({
-      where: { id: companyId },
-      select: { id: true, name: true, edrpou: true, deletedAt: true },
-    }),
-  ]);
-
-  if (!targetUser) return { error: 'Користувача не знайдено' };
-  if (!targetCompany || targetCompany.deletedAt) return { error: 'Компанію не знайдено або вона видалена' };
-
-  const existing = await db.userCompany.findUnique({
-    where: { userId_companyId: { userId, companyId } },
-    select: { id: true, isActive: true, role: true },
-  });
-
-  if (!isActive) {
-    if (!existing) {
-      return { error: 'Звʼязок user-company не знайдено' };
+    if (!isActive && membership?.role === 'OWNER' &&
+      !(await tx.userCompany.count({ where: { companyId, isActive: true, role: 'OWNER', userId: { not: userId } } }))) {
+      return { error: 'Не можна вимкнути доступ останньому власнику компанії.' };
     }
 
-    if (existing.role === 'OWNER') {
-      const otherOwnersCount = await db.userCompany.count({
-        where: {
-          companyId,
-          isActive: true,
-          role: 'OWNER',
-          userId: { not: userId },
-        },
-      });
-
-      if (otherOwnersCount === 0) {
-        return { error: 'Не можна деактивувати доступ: користувач є єдиним OWNER цієї компанії' };
-      }
-    }
-  }
-
-  await db.$transaction(async (tx) => {
-    if (existing) {
-      await tx.userCompany.update({
-        where: { id: existing.id },
-        data: { isActive },
-      });
+    if (membership) {
+      await tx.userCompany.update({ where: { id: membership.id }, data: { isActive } });
     } else {
-      if (!isActive) {
-        throw new Error('Cannot create inactive link');
-      }
-
-      await tx.userCompany.create({
-        data: {
-          userId,
-          companyId,
-          role: 'MEMBER',
-          isActive: true,
-        },
-      });
+      await tx.userCompany.create({ data: { userId, companyId, role: 'MEMBER', isActive: true } });
     }
-
-    if (!isActive && targetUser.activeCompanyId === companyId) {
+    if (!isActive && (user.activeCompanyId === companyId || user.companyId === companyId)) {
       const fallback = await tx.userCompany.findFirst({
         where: { userId, isActive: true, company: { deletedAt: null } },
-        orderBy: { createdAt: 'asc' },
+        orderBy: [{ createdAt: 'asc' }, { companyId: 'asc' }],
         select: { companyId: true },
       });
-
       await tx.user.update({
         where: { id: userId },
-        data: {
-          activeCompanyId: fallback?.companyId ?? null,
-          companyId: fallback?.companyId ?? null,
-        },
+        data: { activeCompanyId: fallback?.companyId ?? null, companyId: fallback?.companyId ?? null },
       });
     }
-
-    await (tx as any).operationLog.create({
+    await tx.operationLog.create({
       data: {
-        operation: 'ADMIN_SET_USER_COMPANY_ACCESS',
-        status: 'success',
-        userId: adminUserId || null,
-        details: `${isActive ? 'Enabled' : 'Disabled'} access userId=${userId} email=${targetUser.email} companyId=${companyId} edrpou=${targetCompany.edrpou}`,
-        meta: {
-          targetUserId: userId,
-          targetUserEmail: targetUser.email,
-          companyId,
-          companyEdrpou: targetCompany.edrpou,
-          isActive,
-        },
+        operation: 'ADMIN_SET_USER_COMPANY_ACCESS', status: 'success', userId: adminId,
+        meta: { targetUserId: userId, companyId, companyEdrpou: company.edrpou, isActive },
         finishedAt: new Date(),
       },
     });
-  });
+    return success;
+  }, { isolationLevel: 'ReadCommitted' });
+}
 
+function refreshAdminAccessViews() {
   revalidatePath('/dashboard/admin');
-  return { success: true };
+  revalidatePath('/dashboard/admin/companies');
+  revalidatePath('/dashboard');
+  revalidatePath('/dashboard/companies');
+}
+
+export async function adminSetUserCompanyAccess(params: { userId: string; companyId: string; isActive: boolean }) {
+  const admin = await currentAccessAdmin();
+  if (!admin) return { error: 'Дія недоступна.' };
+  const { userId, companyId, isActive } = params ?? {};
+  if (typeof userId !== 'string' || !userId.trim() || typeof companyId !== 'string' ||
+    !companyId.trim() || typeof isActive !== 'boolean') return { error: 'Вкажи користувача, компанію та дію.' };
+  const result = await changeMembership(admin.id, userId.trim(), companyId.trim(), isActive);
+  if ("success" in result && result.success) refreshAdminAccessViews();
+  return result;
 }
 
 export async function adminSetUserActiveCompany(params: { userId: string; companyId: string }) {
-  const session = await auth();
+  const admin = await currentAccessAdmin();
+  if (!admin) return { error: 'Дія недоступна.' };
+  const userId = typeof params?.userId === 'string' ? params.userId.trim() : '';
+  const companyId = typeof params?.companyId === 'string' ? params.companyId.trim() : '';
+  if (!userId || !companyId) return { error: 'Вкажи користувача й компанію.' };
 
-  if (!session?.user?.email) {
-    return { error: 'Неавторизований доступ' };
-  }
-
-  if (session.user.email !== ADMIN_EMAIL) {
-    return { error: 'Forbidden' };
-  }
-
-  const userId = (params.userId || '').trim();
-  const companyId = (params.companyId || '').trim();
-
-  if (!userId || !companyId) {
-    return { error: 'userId та companyId є обовʼязковими' };
-  }
-
-  let adminUserId = session.user.id;
-  if (!adminUserId) {
-    const adminUser = await db.user.findUnique({
-      where: { email: session.user.email },
-      select: { id: true },
-    });
-    adminUserId = adminUser?.id;
-  }
-
-  const [targetUser, uc, targetCompany] = await Promise.all([
-    db.user.findUnique({ where: { id: userId }, select: { id: true, email: true } }),
-    db.userCompany.findUnique({
+  const result = await db.$transaction(async (tx) => {
+    await lockDeclarationChanges(tx, companyId);
+    const membership = await tx.userCompany.findUnique({
       where: { userId_companyId: { userId, companyId } },
-      select: { id: true, isActive: true },
-    }),
-    db.company.findUnique({ where: { id: companyId }, select: { id: true, edrpou: true, deletedAt: true } }),
-  ]);
-
-  if (!targetUser) return { error: 'Користувача не знайдено' };
-  if (!targetCompany || targetCompany.deletedAt) return { error: 'Компанію не знайдено або вона видалена' };
-  if (!uc || !uc.isActive) return { error: 'Немає активного доступу користувача до цієї компанії' };
-
-  await db.$transaction(async (tx) => {
-    await tx.user.update({
-      where: { id: userId },
-      data: { activeCompanyId: companyId, companyId },
+      select: { isActive: true, company: { select: { deletedAt: true } }, user: { select: { email: true, activeCompanyId: true } } },
     });
-
-    await (tx as any).operationLog.create({
+    if (!membership?.isActive || membership.company.deletedAt) {
+      return { error: 'Спочатку надай користувачу доступ до цієї компанії.' };
+    }
+    if (isSharedDemoAccount(membership.user.email)) return { error: DEMO_ACCESS_ERROR };
+    if (membership.user.activeCompanyId === companyId) return { success: true };
+    await tx.user.update({ where: { id: userId }, data: { activeCompanyId: companyId, companyId } });
+    await tx.operationLog.create({
       data: {
-        operation: 'ADMIN_SET_USER_ACTIVE_COMPANY',
-        status: 'success',
-        userId: adminUserId || null,
-        details: `Set active company userId=${userId} email=${targetUser.email} companyId=${companyId} edrpou=${targetCompany.edrpou}`,
-        meta: { targetUserId: userId, targetUserEmail: targetUser.email, companyId, companyEdrpou: targetCompany.edrpou },
-        finishedAt: new Date(),
+        operation: 'ADMIN_SET_USER_ACTIVE_COMPANY', status: 'success', userId: admin.id,
+        meta: { targetUserId: userId, companyId }, finishedAt: new Date(),
       },
     });
-  });
-
-  revalidatePath('/dashboard/admin');
-  revalidatePath('/dashboard');
-  return { success: true };
+    return { success: true };
+  }, { isolationLevel: 'ReadCommitted' });
+  if ("success" in result && result.success) refreshAdminAccessViews();
+  return result;
 }
 
-export async function attachCompanyToUser(params: {
-  userEmail: string;
-  companyEdrpou: string;
-}) {
-  const session = await auth();
-
-  if (!session?.user?.email) {
-    return { error: 'Неавторизований доступ' };
-  }
-
-  if (session.user.email !== ADMIN_EMAIL) {
-    return { error: 'Forbidden' };
-  }
-
-  const userEmail = (params.userEmail || '').trim().toLowerCase();
-  const companyEdrpou = (params.companyEdrpou || '').trim();
-
-  if (!userEmail || !companyEdrpou) {
-    return { error: 'Email та ЄДРПОУ є обовʼязковими' };
-  }
-
-  const user = await db.user.findUnique({
-    where: { email: userEmail },
-    select: { id: true, email: true, activeCompanyId: true },
-  });
-
-  if (!user) {
-    return { error: 'Користувача не знайдено' };
-  }
-
-  const company = await db.company.findUnique({
-    where: { edrpou: companyEdrpou },
-    select: { id: true, name: true, edrpou: true, deletedAt: true },
-  });
-
-  if (!company || company.deletedAt) {
-    return { error: 'Компанію не знайдено або вона видалена' };
-  }
-
-  await db.userCompany.upsert({
-    where: {
-      userId_companyId: {
-        userId: user.id,
-        companyId: company.id,
-      },
-    },
-    update: {
-      isActive: true,
-    },
-    create: {
-      userId: user.id,
-      companyId: company.id,
-      role: 'MEMBER',
-      isActive: true,
-    },
-  });
-
-  await db.user.update({
-    where: { id: user.id },
-    data: {
-      activeCompanyId: company.id,
-      companyId: company.id,
-    },
-  });
-
-  revalidatePath('/dashboard');
-  revalidatePath('/dashboard/companies');
-  revalidatePath('/dashboard/admin');
-
-  return {
-    success: true,
-    userEmail: user.email,
-    company: {
-      id: company.id,
-      name: company.name,
-      edrpou: company.edrpou,
-    },
-  };
+export async function attachCompanyToUser(params: { userEmail: string; companyEdrpou: string }) {
+  const admin = await currentAccessAdmin();
+  if (!admin) return { error: 'Дія недоступна.' };
+  const userEmail = typeof params?.userEmail === 'string' ? params.userEmail.trim().toLowerCase() : '';
+  const companyEdrpou = typeof params?.companyEdrpou === 'string' ? params.companyEdrpou.trim() : '';
+  if (!userEmail || !companyEdrpou) return { error: 'Вкажи email користувача й код компанії.' };
+  if (isSharedDemoAccount(userEmail)) return { error: DEMO_ACCESS_ERROR };
+  const [user, company] = await Promise.all([
+    db.user.findUnique({ where: { email: userEmail }, select: { id: true } }),
+    db.company.findUnique({ where: { edrpou: companyEdrpou }, select: { id: true } }),
+  ]);
+  if (!user) return { error: 'Користувача не знайдено' };
+  if (!company) return { error: 'Компанію не знайдено або вона видалена' };
+  const result = await changeMembership(admin.id, user.id, company.id, true);
+  if ("success" in result && result.success) refreshAdminAccessViews();
+  return result;
 }

@@ -1,8 +1,8 @@
 'use client';
 
 import { AdminDeleteDialog } from './_components/admin-delete-dialog';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Input, Label, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui';
+import { useCallback, useEffect, useState } from 'react';
+import { Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Input, Label } from '@/components/ui';
 import { adminSetUserActiveCompany, adminSetUserCompanyAccess, attachCompanyToUser, listUsersWithCompanies } from '@/actions/admin';
 
 type Result =
@@ -19,6 +19,8 @@ type UsersResponse =
       users: Array<{
         id: string;
         email: string;
+        isDemoAccount: boolean;
+        canDeleteAccount: boolean;
         fullName: string | null;
         activeCompanyId: string | null;
         createdAt: string | Date;
@@ -41,11 +43,15 @@ export default function AdminPageClient() {
   const [usersQuery, setUsersQuery] = useState('');
   const [usersPage, setUsersPage] = useState(1);
   const [usersPageSize] = useState(50);
+  const [usersRefreshVersion, setUsersRefreshVersion] = useState(0);
+  const [accessBusy, setAccessBusy] = useState(false);
+  const [accessStatus, setAccessStatus] = useState<{ error?: string; message?: string } | null>(null);
   const [usersLoading, setUsersLoading] = useState(false);
   const [usersError, setUsersError] = useState<string | null>(null);
   const [usersData, setUsersData] = useState<Extract<UsersResponse, { success: true }> | null>(null);
 
-  const usersTotalPages = useMemo(() => usersData?.totalPages ?? 1, [usersData?.totalPages]);
+  const usersTotalPages = usersData?.totalPages ?? 1;
+  const refreshUsers = useCallback(() => setUsersRefreshVersion((version) => version + 1), []);
 
   const handleSubmit = useCallback(async () => {
     setIsSubmitting(true);
@@ -56,16 +62,13 @@ export default function AdminPageClient() {
         companyEdrpou: companyEdrpou.trim(),
       });
 
-      if ((resp as any).success) {
-        setResult({
-          ok: true,
-          userEmail: (resp as any).userEmail,
-          company: (resp as any).company,
-        });
+      if ('success' in resp && resp.success) {
+        setResult({ ok: true, userEmail: resp.userEmail, company: resp.company });
+        refreshUsers();
       } else {
         setResult({
           ok: false,
-          error: (resp as any).error || 'Помилка',
+          error: ('error' in resp ? resp.error : undefined) || 'Не вдалося надати доступ.',
         });
       }
     } catch (e: any) {
@@ -73,7 +76,7 @@ export default function AdminPageClient() {
     } finally {
       setIsSubmitting(false);
     }
-  }, [companyEdrpou, userEmail]);
+  }, [companyEdrpou, userEmail, refreshUsers]);
 
   useEffect(() => {
     let cancelled = false;
@@ -111,7 +114,7 @@ export default function AdminPageClient() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [usersPage, usersPageSize, usersQuery]);
+  }, [usersPage, usersPageSize, usersQuery, usersRefreshVersion]);
 
   const handleUsersPrev = useCallback(() => {
     setUsersPage((p) => Math.max(1, p - 1));
@@ -126,79 +129,55 @@ export default function AdminPageClient() {
     setUsersPage(1);
   }, []);
 
-  const refreshUsers = useCallback(async () => {
-    const refreshed = (await listUsersWithCompanies({
-      query: usersQuery.trim(),
-      page: usersPage,
-      pageSize: usersPageSize,
-    })) as UsersResponse;
+  async function changeCompany(userId: string, companyId: string, description: string, action: 'select' | 'grant' | 'revoke') {
+    const wording = {
+      select: 'Змінити вибрану компанію (доступи не зміняться)',
+      grant: 'Увімкнути доступ до компанії',
+      revoke: 'Вимкнути доступ до компанії',
+    }[action];
+    if (!confirm(`${wording}?
+${description}`)) return;
 
-    if ((refreshed as any).success) {
-      setUsersData(refreshed as Extract<UsersResponse, { success: true }>);
-    } else {
-      setUsersData(null);
-      setUsersError((refreshed as any).error || 'Помилка завантаження');
+    setAccessStatus(null);
+    setAccessBusy(true);
+    try {
+      const response = action === 'select'
+        ? await adminSetUserActiveCompany({ userId, companyId })
+        : await adminSetUserCompanyAccess({ userId, companyId, isActive: action === 'grant' });
+      if ('error' in response && response.error) setAccessStatus({ error: response.error });
+      else {
+        setAccessStatus({ message: action === 'select' ? 'Вибрану компанію змінено. Доступи не змінено.'
+          : action === 'grant' ? 'Доступ увімкнено.' : 'Доступ вимкнено.' });
+        refreshUsers();
+      }
+    } catch {
+      setAccessStatus({ error: 'Не вдалося зберегти зміни. Онови список і перевір стан доступу.' });
+    } finally {
+      setAccessBusy(false);
     }
-  }, [usersPage, usersPageSize, usersQuery]);
-
-  const handleSetActiveCompany = useCallback(
-    async (userId: string, companyId: string, label: string) => {
-      if (!confirm(`Зробити активною компанію для користувача?\n${label}`)) return;
-
-      try {
-        const resp = await adminSetUserActiveCompany({ userId, companyId });
-        if ((resp as any).error) {
-          alert((resp as any).error);
-          return;
-        }
-        await refreshUsers();
-      } catch (e: any) {
-        alert(e?.message || 'Помилка');
-      }
-    },
-    [refreshUsers]
-  );
-
-  const handleToggleCompanyAccess = useCallback(
-    async (userId: string, companyId: string, nextIsActive: boolean, label: string) => {
-      if (!confirm(`${nextIsActive ? 'Активувати' : 'Деактивувати'} доступ до компанії?\n${label}`)) return;
-
-      try {
-        const resp = await adminSetUserCompanyAccess({ userId, companyId, isActive: nextIsActive });
-        if ((resp as any).error) {
-          alert((resp as any).error);
-          return;
-        }
-        await refreshUsers();
-      } catch (e: any) {
-        alert(e?.message || 'Помилка');
-      }
-    },
-    [refreshUsers]
-  );
+  }
 
   return (
     <div className="w-full max-w-none space-y-4">
       <Card>
         <CardHeader>
-          <CardTitle>Навігація</CardTitle>
-          <CardDescription>Операційні екрани для адміністрування</CardDescription>
+          <CardTitle>Адміністрування</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-wrap gap-2">
-          <a href="/dashboard/admin/sync">
-            <Button variant="outline">Sync Jobs</Button>
+          <a href="/dashboard/admin/sync" className="inline-flex min-h-10 items-center rounded-md border border-slate-200 px-4 hover:bg-slate-100 focus-visible:ring-2 focus-visible:ring-brand-teal dark:border-slate-700 dark:hover:bg-slate-800">
+            Синхронізація
           </a>
-          <a href="/dashboard/admin/companies">
-            <Button variant="outline">Companies</Button>
+          <a href="/dashboard/admin/companies" className="inline-flex min-h-10 items-center rounded-md border border-slate-200 px-4 hover:bg-slate-100 focus-visible:ring-2 focus-visible:ring-brand-teal dark:border-slate-700 dark:hover:bg-slate-800">
+            Компанії
           </a>
         </CardContent>
       </Card>
 
       <Card>
         <CardHeader>
-          <CardTitle>Адмін панель</CardTitle>
+          <CardTitle>Надати доступ до компанії</CardTitle>
           <CardDescription>
-            Привʼязка компаній до користувачів (створює/активує UserCompany та ставить activeCompanyId).
+            Новий доступ додається з роллю «Учасник». Чинна роль і вибрана компанія не змінюються.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -207,6 +186,7 @@ export default function AdminPageClient() {
               <Label htmlFor="userEmail">Email користувача</Label>
               <Input
                 id="userEmail"
+                type="email"
                 value={userEmail}
                 onChange={(e) => setUserEmail(e.target.value)}
                 placeholder="user@example.com"
@@ -214,9 +194,10 @@ export default function AdminPageClient() {
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="companyEdrpou">ЄДРПОУ компанії</Label>
+              <Label htmlFor="companyEdrpou">Код компанії</Label>
               <Input
                 id="companyEdrpou"
+                inputMode="numeric"
                 value={companyEdrpou}
                 onChange={(e) => setCompanyEdrpou(e.target.value)}
                 placeholder="12345678"
@@ -226,21 +207,21 @@ export default function AdminPageClient() {
           </div>
 
           {result && result.ok && (
-            <div className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-800">
-              Успішно. Користувач: <span className="font-medium">{result.userEmail}</span>. Компанія:{' '}
-              <span className="font-medium">{result.company.name}</span> ({result.company.edrpou}).
+            <div role="status" className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-800 dark:border-green-800 dark:bg-green-950 dark:text-green-200">
+              Доступ є. Користувач: <span className="font-medium">{result.userEmail}</span>. Компанія:{' '}
+              <span className="font-medium">{result.company.name}</span> ({result.company.edrpou}). Вибрану компанію не змінено.
             </div>
           )}
 
           {result && !result.ok && (
-            <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+            <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-200">
               {result.error}
             </div>
           )}
         </CardContent>
         <CardFooter>
-          <Button onClick={handleSubmit} disabled={isSubmitting}>
-            {isSubmitting ? 'Виконую…' : 'Привʼязати компанію'}
+          <Button onClick={handleSubmit} disabled={isSubmitting || accessBusy || !userEmail.trim() || !companyEdrpou.trim()}>
+            {isSubmitting ? 'Виконую…' : 'Надати доступ'}
           </Button>
         </CardFooter>
       </Card>
@@ -249,7 +230,7 @@ export default function AdminPageClient() {
         <CardHeader>
           <CardTitle>Користувачі</CardTitle>
           <CardDescription>
-            Всі зареєстровані користувачі та їх компанії (включно неактивні доступи). Пошук працює по email/ПІБ.
+            Тут можна змінити доступ або вибрану компанію. Це різні дії.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -264,91 +245,68 @@ export default function AdminPageClient() {
           </div>
 
           {usersError && (
-            <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+            <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-200">
               {usersError}
             </div>
           )}
 
-          <div className="rounded-lg border border-slate-200 dark:border-slate-700">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Email</TableHead>
-                  <TableHead>ПІБ</TableHead>
-                  <TableHead>Active company</TableHead>
-                  <TableHead>Компанії</TableHead>
-                  <TableHead className="text-right">Дії</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {usersLoading && (
-                  <TableRow>
-                    <TableCell colSpan={5}>Завантаження…</TableCell>
-                  </TableRow>
+          {accessStatus?.error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{accessStatus.error}</p>}
+          {accessStatus?.message && <p role="status" className="text-sm">{accessStatus.message}</p>}
+          {usersLoading && <p role="status">Завантаження…</p>}
+          {!usersLoading && usersData?.users.length === 0 && <p>Нічого не знайдено</p>}
+          {!usersLoading && usersData?.users.map((user) => {
+            const selected = user.companies.find((entry) => entry.companyId === user.activeCompanyId && entry.isActive);
+            return (
+              <article key={user.id} className="min-w-0 space-y-3 rounded-lg border border-slate-200 p-3 dark:border-slate-700 sm:p-4">
+                <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 break-words">
+                    <h3 className="font-semibold">{user.fullName || user.email}</h3>
+                    {user.fullName && <p className="text-sm text-slate-600 dark:text-slate-300">{user.email}</p>}
+                    <p className="mt-1 text-sm">Вибрана компанія: {selected?.company.name ?? 'Не вибрано'}</p>
+                    {user.isDemoAccount && <p className="text-sm text-slate-600 dark:text-slate-300">Публічне демо: додавання та ввімкнення доступу заблоковане.</p>}
+                  </div>
+                  {user.canDeleteAccount && <AdminDeleteDialog kind="user" id={user.id} onDeleted={async () => refreshUsers()} />}
+                </div>
+
+                {user.companies.length === 0 && <p className="text-sm text-slate-600 dark:text-slate-300">Компаній немає.</p>}
+                {user.companies.length > 0 && (
+                  <ul className="grid min-w-0 gap-2 lg:grid-cols-2">
+                    {user.companies.map((entry) => {
+                      const description = `${user.email}
+${entry.company.name} (${entry.company.edrpou})`;
+                      const role = ({ OWNER: 'Власник', MEMBER: 'Учасник', VIEWER: 'Переглядач' } as Record<string, string>)[entry.role] ?? entry.role;
+                      const isSelected = selected?.companyId === entry.companyId;
+                      return (
+                        <li key={entry.companyId} className="min-w-0 space-y-2 rounded-md border border-slate-200 p-3 dark:border-slate-700">
+                          <div className="break-words text-sm">
+                            <p className="font-medium">{entry.company.name}</p>
+                            <p className="text-slate-600 dark:text-slate-300">{entry.company.edrpou} · {role}</p>
+                            <p>{entry.isActive ? 'Доступ увімкнено' : 'Доступ вимкнено'}{isSelected ? ' · Вибрана зараз' : ''}</p>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            {entry.isActive && !isSelected && !user.isDemoAccount && (
+                              <Button type="button" variant="outline" className="min-h-10 max-w-full whitespace-normal"
+                                disabled={accessBusy || isSubmitting}
+                                onClick={() => changeCompany(user.id, entry.companyId, description, 'select')}>
+                                Вибрати компанію
+                              </Button>
+                            )}
+                            {(entry.isActive || !user.isDemoAccount) && (
+                              <Button type="button" variant="outline" className="min-h-10 max-w-full whitespace-normal"
+                                disabled={accessBusy || isSubmitting}
+                                onClick={() => changeCompany(user.id, entry.companyId, description, entry.isActive ? 'revoke' : 'grant')}>
+                                {entry.isActive ? 'Вимкнути доступ' : 'Увімкнути доступ'}
+                              </Button>
+                            )}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
                 )}
-
-                {!usersLoading && usersData?.users?.length === 0 && (
-                  <TableRow>
-                    <TableCell colSpan={5}>Нічого не знайдено</TableCell>
-                  </TableRow>
-                )}
-
-                {!usersLoading &&
-                  usersData?.users?.map((u) => (
-                    <TableRow key={u.id}>
-                      <TableCell className="font-medium">{u.email}</TableCell>
-                      <TableCell>{u.fullName || '—'}</TableCell>
-                      <TableCell className="text-xs text-slate-600">
-                        {u.activeCompanyId || '—'}
-                      </TableCell>
-                      <TableCell>
-                        <div className="space-y-1">
-                          {u.companies.length === 0 && <div className="text-sm text-slate-500">—</div>}
-                          {u.companies.map((uc) => (
-                            <div key={uc.companyId} className="text-sm">
-                              <span className="font-medium">{uc.company.name}</span> ({uc.company.edrpou})
-                              <span className="text-slate-500"> — {uc.role}</span>
-                              {u.activeCompanyId === uc.companyId && <span className="ml-2 text-xs text-brand-teal">active</span>}
-                              {!uc.isActive && <span className="ml-2 text-xs text-slate-500">inactive</span>}
-
-                              <div className="mt-1 flex flex-wrap gap-2">
-                                <Button
-                                  variant="outline"
-                                  className="h-7 px-2 text-xs"
-                                  disabled={!uc.isActive || u.activeCompanyId === uc.companyId}
-                                  onClick={() =>
-                                    handleSetActiveCompany(u.id, uc.companyId, `${u.email} → ${uc.company.name} (${uc.company.edrpou})`)
-                                  }
-                                >
-                                  Зробити активною
-                                </Button>
-                                <Button
-                                  variant="outline"
-                                  className={`h-7 px-2 text-xs ${uc.isActive ? 'border-red-300 text-red-700 hover:bg-red-50' : ''}`}
-                                  onClick={() =>
-                                    handleToggleCompanyAccess(
-                                      u.id,
-                                      uc.companyId,
-                                      !uc.isActive,
-                                      `${u.email} ↔ ${uc.company.name} (${uc.company.edrpou})`
-                                    )
-                                  }
-                                >
-                                  {uc.isActive ? 'Вимкнути доступ' : 'Увімкнути доступ'}
-                                </Button>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <AdminDeleteDialog kind="user" id={u.id} onDeleted={refreshUsers} />
-                      </TableCell>
-                    </TableRow>
-                  ))}
-              </TableBody>
-            </Table>
-          </div>
+              </article>
+            );
+          })}
         </CardContent>
         <CardFooter className="flex flex-wrap items-center justify-between gap-2">
           <div className="text-sm text-slate-600">
