@@ -69,7 +69,7 @@ export async function getBackgroundSyncStatus(companyId: string, now = new Date(
         db.backgroundSyncState.findUnique({
             where: { companyId },
             select: {
-                lastCompletedAt: true, lastRecentAt: true, lastSeenAt: true, nextRunAt: true, blockedReason: true,
+                lastCompletedAt: true, lastRecentAt: true, lastSeenAt: true, nextRunAt: true, blockedReason: true, pausedAt: true,
                 lastAttemptAt: true, lastAttemptKind: true, lastAttemptResult: true,
                 days: { where: { day: { gte: floor, lte: today } }, select: { day: true, closed: true, verifiedAt: true, retryAt: true } },
             },
@@ -98,7 +98,7 @@ export async function getBackgroundSyncStatus(companyId: string, now = new Date(
         (!state.lastRecentAt || now.getTime() - state.lastRecentAt.getTime() >= 2 * BACKGROUND_SYNC_POLL_INTERVAL_MS);
     const hasWork = pendingDays > 0 || details > 0 || freshnessDue ||
         recheck.retryingDays > 0 || (!!recheck.nextAt && recheck.nextAt <= now);
-    const status = state.blockedReason ? 'blocked'
+    const status = state.pausedAt ? 'paused' : state.blockedReason ? 'blocked'
         : active ? 'syncing'
         : hasWork ? (state.nextRunAt && state.nextRunAt <= now && (!gate?.nextRequestAt || gate.nextRequestAt <= now) ? 'syncing' : 'waiting')
         : 'up-to-date';
@@ -225,7 +225,7 @@ export async function runBackgroundSyncTick() {
     const scope = getBackgroundSyncCompanyWhere(started);
     if (!scope) return;
     const state = await db.backgroundSyncState.findFirst({
-        where: { company: scope, nextRunAt: { lte: started }, blockedReason: null },
+        where: { company: scope, nextRunAt: { lte: started }, blockedReason: null, pausedAt: null },
         orderBy: [{ nextRunAt: 'asc' }, { companyId: 'asc' }],
         select: { companyId: true },
     });
@@ -234,13 +234,24 @@ export async function runBackgroundSyncTick() {
     const leaseId = randomUUID();
     await db.backgroundSyncGate.createMany({ data: [{ id: GATE }], skipDuplicates: true });
     if (!getBackgroundSyncCompanyWhere()) return;
-    const claim = await db.backgroundSyncGate.updateMany({
-        where: { id: GATE, AND: [
-            { OR: [{ leaseUntil: null }, { leaseUntil: { lte: started } }] },
-            { OR: [{ nextRequestAt: null }, { nextRequestAt: { lte: started } }] },
-        ] },
-        data: { leaseId, leaseUntil: new Date(started.getTime() + LEASE_MS), activeCompanyId: companyId },
-    });
+    const claim = await db.$transaction(async (tx) => {
+        // Serialize the start of a tick with pause/resume. Work already claimed
+        // may finish, including its checkpoints and Customs request budget.
+        await lockDeclarationChanges(tx, companyId);
+        const now = new Date();
+        const currentScope = getBackgroundSyncCompanyWhere(now);
+        if (!currentScope || !await tx.backgroundSyncState.findFirst({
+            where: { companyId, company: currentScope, nextRunAt: { lte: now }, blockedReason: null, pausedAt: null },
+            select: { companyId: true },
+        })) return { count: 0 };
+        return tx.backgroundSyncGate.updateMany({
+            where: { id: GATE, AND: [
+                { OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }] },
+                { OR: [{ nextRequestAt: null }, { nextRequestAt: { lte: now } }] },
+            ] },
+            data: { leaseId, leaseUntil: new Date(now.getTime() + LEASE_MS), activeCompanyId: companyId },
+        });
+    }, { isolationLevel: 'ReadCommitted' });
     if (!claim.count) return;
     const timer = setInterval(() => {
         const now = new Date();

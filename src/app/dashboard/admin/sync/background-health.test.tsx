@@ -3,7 +3,8 @@ import { render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { BackgroundHealth } from './background-health';
 
-const read = vi.hoisted(() => vi.fn());
+const { read, changePause } = vi.hoisted(() => ({ read: vi.fn(), changePause: vi.fn() }));
+vi.mock('@/actions/admin-sync-pause', () => ({ adminSetBackgroundSyncPaused: changePause }));
 vi.mock('@/lib/db', () => ({ db: { backgroundSyncState: { findMany: read } } }));
 
 it('renders read-only evidence and never selects raw credential, errors or declarations', async () => {
@@ -21,7 +22,8 @@ it('renders read-only evidence and never selects raw credential, errors or decla
     expect(screen.queryByText('SYNTHETIC-DO-NOT-SHOW')).toBeNull();
     expect(screen.queryByText('Текст митниці:')).toBeNull();
     expect(JSON.stringify(read.mock.calls[0][0].select)).not.toMatch(/credential|Token|xmlData/i);
-    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.getByText('Призупинити автосинхронізацію').closest('details')?.open).toBe(false);
+    expect(changePause).not.toHaveBeenCalled();
 });
 
 it('explains an unlisted initiator without calling the token revoked', async () => {
@@ -37,4 +39,17 @@ it('explains an unlisted initiator without calling the token revoked', async () 
     expect(screen.getByText(/Моїй акредитації/)).toBeTruthy();
     expect(screen.getByText(/Указаний ініціатор запиту відсутній/)).toBeTruthy();
     expect(screen.queryByText(/відкликано/)).toBeNull();
+});
+
+it('shows resume without starting work or advertising the old schedule', async () => {
+    read.mockResolvedValue([{
+        companyId: 'synthetic-paused', company: { name: 'Призупинена тестова компанія' },
+        lastCompletedAt: null, pausedAt: new Date('2026-12-12T06:04:18Z'),
+        nextRunAt: new Date('2035-01-01T03:00:00Z'), blockedReason: null,
+    }]);
+    render(await BackgroundHealth({ page: 1, onlyFailures: false }));
+    expect(screen.getByText(/Автосинхронізацію призупинено/)).toBeTruthy();
+    expect(screen.queryByText(/Плановий запуск не раніше/)).toBeNull();
+    expect(screen.getByText('Відновити автосинхронізацію').closest('details')?.open).toBe(false);
+    expect(changePause).not.toHaveBeenCalled();
 });

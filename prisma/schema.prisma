@@ -429,6 +429,7 @@ model BackgroundSyncState {
   lastAttemptOrigin String?
   lastAttemptHttpStatus Int?
   blockedReason     String?
+  pausedAt          DateTime?
   days              BackgroundSyncDay[]
   details           BackgroundSyncDetail[]
 

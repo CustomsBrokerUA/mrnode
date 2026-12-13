@@ -7,6 +7,7 @@ let worker: typeof import('../background-sync-worker');
 
 const gateway = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn(), auth: vi.fn() }));
 vi.mock('@/auth', () => ({auth:gateway.auth}));
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('server-only', () => ({}));
 vi.mock('../background-sync-customs', () => ({
     loadBackgroundSyncList: gateway.list,
@@ -57,6 +58,94 @@ describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
     afterAll(async () => {
         vi.useRealTimers();
         await db.$disconnect();
+    });
+
+    it('pauses only the requested company, preserves checkpoints and resumes without a browser visit', async () => {
+        const { adminSetBackgroundSyncPaused } = await import('@/actions/admin-sync-pause');
+        const admin = { id: 'background-pause-admin', email: 'andrii@brokerua.com' };
+        await db.user.upsert({ where: { email: admin.email }, create: admin, update: {} });
+        const actor = await db.user.findUniqueOrThrow({ where: { email: admin.email }, select: { id: true, email: true } });
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_IDS', `${companyId},${otherCompanyId}`);
+        await db.company.create({ data: { id: otherCompanyId, name: 'Other fixture', edrpou: '90012100', customsToken: fakeToken } });
+        gateway.list.mockResolvedValue({ ok: true, guids: [], counts: zeroCounts });
+        await worker.recordBackgroundSyncPresence(companyId, fakeToken);
+        await worker.runBackgroundSyncTick();
+        expect(gateway.list).toHaveBeenCalledTimes(1);
+        const saved = await db.backgroundSyncDay.findMany({ where: { companyId }, orderBy: { day: 'asc' } });
+        expect(saved.length).toBeGreaterThan(0);
+
+        gateway.auth.mockResolvedValue({ user: { ...actor, id: 'not-the-admin' } });
+        expect(await adminSetBackgroundSyncPaused(companyId, true)).toHaveProperty('error');
+        gateway.auth.mockResolvedValue({ user: actor });
+        expect(await adminSetBackgroundSyncPaused(companyId, true)).toEqual({ success: true });
+        expect(await adminSetBackgroundSyncPaused(companyId, true)).toEqual({ success: true });
+        vi.setSystemTime(new Date('2026-12-08T09:00:00Z'));
+        await worker.recordBackgroundSyncPresence(companyId, fakeToken);
+        await worker.recordBackgroundSyncPresence(otherCompanyId, fakeToken);
+        await worker.runBackgroundSyncTick();
+        expect(gateway.list.mock.calls.map(([id]) => id)).toEqual([companyId, otherCompanyId]);
+        expect(await worker.getBackgroundSyncStatus(companyId)).toMatchObject({ status: 'paused' });
+        expect(await db.backgroundSyncDay.findMany({ where: { companyId }, orderBy: { day: 'asc' } })).toEqual(saved);
+
+        await db.backgroundSyncState.update({ where: { companyId }, data: { nextRunAt: null } });
+        await db.backgroundSyncState.update({ where: { companyId: otherCompanyId }, data: { nextRunAt: new Date('2026-12-08T12:00:00Z') } });
+        expect(await adminSetBackgroundSyncPaused(companyId, false)).toEqual({ success: true });
+        vi.setSystemTime(new Date('2026-12-08T09:01:00Z'));
+        await worker.runBackgroundSyncTick();
+        expect(gateway.list).toHaveBeenCalledTimes(3);
+        expect(gateway.list.mock.calls.at(-1)?.[0]).toBe(companyId);
+        expect(await db.company.findUniqueOrThrow({ where: { id: companyId } })).toMatchObject({ isActive: true, deletedAt: null });
+        expect(await db.operationLog.findMany({ where: { companyId }, select: { operation: true } }))
+            .toEqual(expect.arrayContaining([
+                { operation: 'ADMIN_PAUSE_BACKGROUND_SYNC' }, { operation: 'ADMIN_RESUME_BACKGROUND_SYNC' },
+            ]));
+        expect(await db.operationLog.count({ where: { companyId } })).toBe(2);
+    });
+
+    it('lets a claimed run finish, then preserves its detail queue and next list time during pause', async () => {
+        const { adminSetBackgroundSyncPaused } = await import('@/actions/admin-sync-pause');
+        const actor = await db.user.upsert({
+            where: { email: 'andrii@brokerua.com' },
+            create: { id: 'background-pause-admin', email: 'andrii@brokerua.com' }, update: {},
+        });
+        gateway.auth.mockResolvedValue({ user: { id: actor.id, email: actor.email } });
+        await storeGuids(['fixture-guid']);
+        await db.userCompany.create({ data: { userId: actor.id, companyId, role: 'MEMBER' } });
+        let finish!: (value: { ok: true; guids: string[]; counts: typeof zeroCounts }) => void;
+        let started!: () => void;
+        const ready = new Promise<void>(resolve => { started = resolve; });
+        gateway.list.mockImplementationOnce(() => {
+            started();
+            return new Promise(resolve => { finish = resolve; });
+        });
+        await worker.recordBackgroundSyncPresence(companyId, fakeToken);
+        const tick = worker.runBackgroundSyncTick();
+        await Promise.race([ready, tick.then(() => { throw Error('Expected a claimed list task'); })]);
+        try {
+            expect(await adminSetBackgroundSyncPaused(companyId, true)).toEqual({ success: true });
+        } finally {
+            finish({ ok: true, guids: ['fixture-guid'], counts: zeroCounts });
+            await tick;
+        }
+        const saved = await db.backgroundSyncState.findUniqueOrThrow({ where: { companyId } });
+        expect(saved.pausedAt).not.toBeNull();
+        expect(saved.lastCompletedAt).not.toBeNull();
+        expect(await db.backgroundSyncActivity.count({ where: { companyId } })).toBe(1);
+        expect(await db.backgroundSyncDetail.count({ where: { companyId } })).toBe(1);
+        expect(await db.declaration.count({ where: { companyId } })).toBe(1);
+        expect(await db.userCompany.findFirst({ where: { companyId } })).toMatchObject({ role: 'MEMBER', isActive: true });
+        await worker.runBackgroundSyncTick();
+        expect(gateway.detail).not.toHaveBeenCalled();
+
+        // Resume does not erase the last failure or bypass any provider delay.
+        const future = new Date('2026-12-08T10:00:00Z');
+        await db.backgroundSyncState.update({
+            where: { companyId }, data: { blockedReason: 'CUSTOMS_ACCESS', nextRunAt: future },
+        });
+        expect(await adminSetBackgroundSyncPaused(companyId, false)).toEqual({ success: true });
+        expect(await db.backgroundSyncState.findUnique({ where: { companyId } })).toMatchObject({
+            pausedAt: null, blockedReason: 'CUSTOMS_ACCESS', nextRunAt: future, nextListAt: saved.nextListAt,
+        });
     });
 
     it.each([
