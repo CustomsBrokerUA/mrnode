@@ -33,7 +33,8 @@ async function main() {
                     WITH eligible AS MATERIALIZED (
                         SELECT c.id FROM "Company" c
                         WHERE c.id > ${after} AND c."isActive" AND c."deletedAt" IS NULL ${only}
-                            AND EXISTS (SELECT 1 FROM "UserCompany" u WHERE u."companyId" = c.id AND u."isActive")
+                            AND EXISTS (SELECT 1 FROM "UserCompany" u JOIN "User" account ON account.id = u."userId"
+                                WHERE u."companyId" = c.id AND u."isActive" AND account.email <> 'test@gmail.com')
                         ORDER BY c.id LIMIT ${size}
                     )
                     SELECT c.id,

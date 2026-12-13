@@ -24,7 +24,7 @@ async function main() {
         for (let batch = 0; batch < batches; batch++) {
             const scope = {
                 status: 'CLEARED', xmlData: { not: null }, NOT: { xmlData: '' },
-                company: { isActive: true, deletedAt: null, userCompanies: { some: { isActive: true } } },
+                company: { isActive: true, deletedAt: null, userCompanies: { some: { isActive: true, user: { email: { not: 'test@gmail.com' } } } } },
                 ...(values['company-id'] ? { companyId: values['company-id'] } : {}),
             };
             const rows = await db.$transaction(async tx => {
@@ -59,7 +59,8 @@ async function main() {
                     await tx.$executeRaw`SET LOCAL lock_timeout = '1500ms'`;
                     const [live] = await tx.$queryRaw`
                         SELECT "updatedAt", status FROM "Declaration"
-                        WHERE id = ${row.declaration.id} FOR UPDATE
+                        WHERE id = ${row.declaration.id} AND EXISTS (SELECT 1 FROM "UserCompany" m JOIN "User" u ON u.id=m."userId"
+                            WHERE m."companyId"="Declaration"."companyId" AND m."isActive" AND u.email<>'test@gmail.com') FOR UPDATE
                     `;
                     if (live?.status !== 'CLEARED' || live.updatedAt.getTime() !== row.declaration.updatedAt.getTime()) return 0;
                     // Do not create a summary or recalculate archive/Excel values or its updatedAt.
