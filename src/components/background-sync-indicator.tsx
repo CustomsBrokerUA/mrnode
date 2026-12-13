@@ -12,7 +12,7 @@ const DATA_REFRESH_INTERVAL_MS = 60_000;
 
 type SyncSnapshot = {
     enabled: boolean;
-    status: 'idle' | 'syncing' | 'waiting' | 'blocked' | 'up-to-date';
+    status: 'idle' | 'syncing' | 'waiting' | 'paused' | 'blocked' | 'up-to-date';
     lastCompletedAt?: string | null;
     pendingDays?: number;
     pendingDetails?: number;
@@ -26,6 +26,7 @@ type Props = {
 const statusText: Record<SyncSnapshot['status'], string> = {
     idle: 'Синхронізація ще не запускалася.',
     syncing: 'Завантажуємо декларації у фоні.',
+    paused: 'Автосинхронізацію призупинено. Архів доступний.',
     waiting: 'Довантажимо дані автоматично.',
     blocked: 'Не вдалося оновити дані. Перевірте доступ до митниці в налаштуваннях.',
     'up-to-date': 'За останньою перевіркою дані актуальні.',

@@ -4,6 +4,8 @@ import {
     customsProviderWordingForAttempt, isBackgroundSyncAttemptResult, safeBackgroundSyncEvidence, syncAttemptCopy, syncOriginCopy,
 } from '@/lib/background-sync-diagnostics';
 
+import { SyncPauseControl } from './sync-pause-control';
+
 const batchSize = 40;
 const time = new Intl.DateTimeFormat('uk-UA', {
     dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Kyiv',
@@ -25,7 +27,7 @@ export async function BackgroundHealth({ page, onlyFailures }: { page: number; o
         select: {
             companyId: true, lastAttemptAt: true, lastAttemptKind: true,
             lastAttemptResult: true, lastAttemptOrigin: true, lastAttemptHttpStatus: true,
-            lastCompletedAt: true, nextRunAt: true, nextListAt: true, blockedReason: true,
+            lastCompletedAt: true, nextRunAt: true, nextListAt: true, blockedReason: true, pausedAt: true,
             company: { select: { name: true } },
         },
     });
@@ -57,7 +59,7 @@ export async function BackgroundHealth({ page, onlyFailures }: { page: number; o
                 : result === 'rate-limit' || result === 'rate-limit-provider-400' || result === 'transient' ? 'Перевірте результат наступної планової спроби.' : null;
             return <li key={row.companyId} className="min-w-0 rounded-lg border p-3">
                 <strong className="break-words">{row.company.name}</strong>
-                <p>{row.blockedReason === 'TOKEN_OR_COMPANY' ? 'Підключення компанії потребує перевірки'
+                <p>{row.pausedAt ? `Автосинхронізацію призупинено (${time.format(row.pausedAt)}, Київ)` : row.blockedReason === 'TOKEN_OR_COMPANY' ? 'Підключення компанії потребує перевірки'
                     : result ? syncAttemptCopy[result] : 'Результат ще не зафіксовано'}</p>
                 <p className="text-sm text-muted-foreground">Остання успішна синхронізація (Київ): {row.lastCompletedAt ? time.format(row.lastCompletedAt) : 'ще немає'}</p>
                 {action && <p className="text-sm">{action}</p>}
@@ -68,8 +70,9 @@ export async function BackgroundHealth({ page, onlyFailures }: { page: number; o
                     {origin && <p>Етап: {syncOriginCopy[origin]}</p>}
                     {httpStatus !== null && <p>Код HTTP: {httpStatus}</p>}
                     {providerWording && <p>Текст митниці: <q>{providerWording}</q></p>}
-                    {!row.blockedReason && next && +next > Date.now() && <p>{row.lastAttemptKind === 'list' ? 'Перевірка списку не раніше (Київ):' : 'Плановий запуск не раніше (Київ):'} {time.format(next)}</p>}
+                    {!row.pausedAt && !row.blockedReason && next && +next > Date.now() && <p>{row.lastAttemptKind === 'list' ? 'Перевірка списку не раніше (Київ):' : 'Плановий запуск не раніше (Київ):'} {time.format(next)}</p>}
                 </details>
+                <SyncPauseControl key={`${row.companyId}:${Boolean(row.pausedAt)}`} companyId={row.companyId} paused={Boolean(row.pausedAt)} />
             </li>;
         })}</ul>
         <nav aria-label="Сторінки автосинхронізації" className="flex gap-4 text-sm">
