@@ -60,6 +60,27 @@ describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
         await db.$disconnect();
     });
 
+    it('searches active companies including those without a run, and filters failures on PostgreSQL', async () => {
+        const { readBackgroundHealth, normalizeBackgroundHealthQuery } = await import('@/app/dashboard/admin/sync/background-health-data');
+        await db.company.update({ where: { id: companyId }, data: { name: 'Тест пошуку 50% Альфа' } });
+        await db.company.create({ data: { id: otherCompanyId, name: 'Тест пошуку Бета', edrpou: '90012100' } });
+        await worker.recordBackgroundSyncPresence(companyId, fakeToken);
+        const search = (query: string, onlyFailures = false) =>
+            readBackgroundHealth({ page: 1, onlyFailures, query: normalizeBackgroundHealthQuery(query) });
+
+        expect((await search('  пошуку  ')).map(r => r.company.id)).toEqual([companyId, otherCompanyId]);
+        expect((await search('01234'))[0]?.company.id).toBe(companyId);
+        expect(await search('90012100')).toMatchObject([{ company: { id: otherCompanyId }, state: null }]);
+        expect((await search('%')).map(r => r.company.id)).toEqual([companyId]);
+        expect(await search('_')).toEqual([]);
+        expect(await search('пошуку', true)).toEqual([]);
+        await db.backgroundSyncState.update({ where: { companyId }, data: { lastAttemptResult: 'invalid-response' } });
+        expect((await search('пошуку', true)).map(r => r.company.id)).toEqual([companyId]);
+        await db.company.update({ where: { id: companyId }, data: { deletedAt: new Date() } });
+        expect(await search('01234')).toEqual([]);
+        expect(await db.backgroundSyncState.count({ where: { companyId } })).toBe(1);
+    });
+
     it('pauses only the requested company, preserves checkpoints and resumes without a browser visit', async () => {
         const { adminSetBackgroundSyncPaused } = await import('@/actions/admin-sync-pause');
         const admin = { id: 'background-pause-admin', email: 'andrii@brokerua.com' };

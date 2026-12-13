@@ -184,8 +184,8 @@ export default function AdminSyncPageClient() {
     <div className="w-full max-w-none space-y-4">
       <Card>
         <CardHeader>
-          <CardTitle>Адмін: Sync Jobs</CardTitle>
-          <CardDescription>Моніторинг виконання синхронізацій та помилок</CardDescription>
+          <CardTitle>Журнал завдань синхронізації</CardTitle>
+          <CardDescription>Окремі завдання синхронізації та їхні помилки. Стан планових перевірок показано вище.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4">

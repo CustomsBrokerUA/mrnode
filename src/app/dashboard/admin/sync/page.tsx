@@ -1,4 +1,5 @@
-import { auth } from '@/auth';
+import { currentAccessAdmin } from '@/lib/admin-company-access';
+import { backgroundHealthMaxPage } from './background-health-data';
 import { notFound } from 'next/navigation';
 import AdminSyncPageClient from './page-client';
 import { BackgroundHealth } from './background-health';
@@ -6,19 +7,15 @@ import { BackgroundHealth } from './background-health';
 export const dynamic = 'force-dynamic';
 
 export default async function AdminSyncPage({ searchParams }: {
-  searchParams: Promise<{ background?: string; backgroundPage?: string }>;
+  searchParams: Promise<{ background?: string; backgroundPage?: string; backgroundQuery?: string | string[] }>;
 }) {
-  const session = await auth();
-
-  if (!session?.user?.email || session.user.email !== 'andrii@brokerua.com') {
-    notFound();
-  }
+  if (!await currentAccessAdmin()) notFound();
 
   const params = await searchParams;
   const requested = Number(params.backgroundPage);
-  const page = Number.isInteger(requested) && requested > 0 ? Math.min(requested, 250) : 1;
+  const page = Number.isInteger(requested) && requested > 0 ? Math.min(requested, backgroundHealthMaxPage) : 1;
   return <>
-    <BackgroundHealth page={page} onlyFailures={params.background === 'failures'} />
+    <BackgroundHealth page={page} onlyFailures={params.background === 'failures'} query={params.backgroundQuery} />
     <AdminSyncPageClient />
   </>;
 }

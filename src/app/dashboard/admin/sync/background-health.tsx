@@ -1,46 +1,52 @@
-import type { Prisma } from '@prisma/client';
-import { db } from '@/lib/db';
+import { Button, Input, Label } from '@/components/ui';
+import { backgroundHealthPageSize, backgroundHealthQueryLimit, normalizeBackgroundHealthQuery, readBackgroundHealth } from './background-health-data';
 import {
     customsProviderWordingForAttempt, isBackgroundSyncAttemptResult, safeBackgroundSyncEvidence, syncAttemptCopy, syncOriginCopy,
 } from '@/lib/background-sync-diagnostics';
 
 import { SyncPauseControl } from './sync-pause-control';
 
-const batchSize = 40;
+const batchSize = backgroundHealthPageSize;
 const time = new Intl.DateTimeFormat('uk-UA', {
     dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Kyiv',
 });
 
-export async function BackgroundHealth({ page, onlyFailures }: { page: number; onlyFailures: boolean }) {
-    const where: Prisma.BackgroundSyncStateWhereInput = {
-        company: { isActive: true, deletedAt: null },
-        ...(onlyFailures ? { OR: [
-            { blockedReason: { not: null } },
-            { lastAttemptResult: { notIn: ['ok'] } },
-        ] } : {}),
+export async function BackgroundHealth({ page, onlyFailures, query: rawQuery }: {
+    page: number; onlyFailures: boolean; query?: string | string[];
+}) {
+    const query = normalizeBackgroundHealthQuery(rawQuery);
+    const rows = await readBackgroundHealth({ page, onlyFailures, query });
+    const url = (n: number, problems = onlyFailures, term = query) => {
+        const params = new URLSearchParams();
+        if (n > 1) params.set('backgroundPage', String(n));
+        if (problems) params.set('background', 'failures');
+        if (term) params.set('backgroundQuery', term);
+        return `/dashboard/admin/sync${params.size ? '?' + params : ''}#background-health`;
     };
-    const rows = await db.backgroundSyncState.findMany({
-        where,
-        orderBy: [{ lastAttemptAt: { sort: 'desc', nulls: 'last' } }, { companyId: 'asc' }],
-        skip: (page - 1) * batchSize,
-        take: page === 250 ? batchSize : batchSize + 1,
-        select: {
-            companyId: true, lastAttemptAt: true, lastAttemptKind: true,
-            lastAttemptResult: true, lastAttemptOrigin: true, lastAttemptHttpStatus: true,
-            lastCompletedAt: true, nextRunAt: true, nextListAt: true, blockedReason: true, pausedAt: true,
-            company: { select: { name: true } },
-        },
-    });
-    const url = (n: number, problems = onlyFailures) => `?backgroundPage=${n}${problems ? '&background=failures' : ''}#background-health`;
     return <section id="background-health" aria-label="Автосинхронізація" className="mb-6 grid gap-4 rounded-xl border p-4">
         <div><h1 className="text-lg font-semibold">Автосинхронізація</h1>
             <p className="text-sm text-muted-foreground">Остання планова спроба по компаніях. Цей екран не запускає запитів до митниці.</p></div>
+        <form action="/dashboard/admin/sync#background-health" method="get" className="grid gap-2 sm:max-w-lg">
+            <Label htmlFor="background-query">Пошук компанії в автосинхронізації</Label>
+            {onlyFailures && <input name="background" type="hidden" value="failures" />}
+            <div className="flex flex-wrap items-center gap-2">
+                <Input id="background-query" name="backgroundQuery" type="search" defaultValue={query}
+                    maxLength={backgroundHealthQueryLimit} placeholder="Назва компанії або код" className="min-w-0 grow basis-44" />
+                <Button type="submit">Знайти</Button>
+                {query && <a className="px-2 py-2 text-sm underline" href={url(1, onlyFailures, '')}>Очистити</a>}
+            </div>
+        </form>
         <nav aria-label="Фільтр автосинхронізації" className="flex flex-wrap gap-4 text-sm">
-            <a aria-current={!onlyFailures ? 'page' : undefined} className="underline" href={url(1, false)}>Усі зі станом синхронізації</a>
+            <a aria-current={!onlyFailures ? 'page' : undefined} className="underline" href={url(1, false)}>{query ? 'Усі результати' : 'Усі зі станом синхронізації'}</a>
             <a aria-current={onlyFailures ? 'page' : undefined} className="underline" href={url(1, true)}>Лише зі збоями</a>
         </nav>
-        {!rows.length && <p>На цій сторінці немає записів.</p>}
-        <ul className="grid gap-3">{rows.slice(0, batchSize).map(row => {
+        {!rows.length && <p>{query ? (onlyFailures ? 'За цим пошуком збоїв не знайдено.' : 'За цим пошуком компаній не знайдено.') : 'На цій сторінці немає записів.'}</p>}
+        <ul className="grid gap-3">{rows.slice(0, batchSize).map(({ company, state: row }) => {
+            if (!row) return <li key={company.id} className="min-w-0 rounded-lg border p-3">
+                <strong className="break-words">{company.name}</strong>
+                <p className="text-sm text-muted-foreground">Код: {company.edrpou}</p>
+                <p>Історії автосинхронізації ще немає.</p>
+            </li>;
             const result = isBackgroundSyncAttemptResult(row.lastAttemptResult) ? row.lastAttemptResult : null;
             const evidence = safeBackgroundSyncEvidence({ origin: row.lastAttemptOrigin, status: row.lastAttemptHttpStatus });
             const { origin, httpStatus } = evidence;
@@ -57,14 +63,15 @@ export async function BackgroundHealth({ page, onlyFailures }: { page: number; o
                 : origin === 'processing' || origin === 'validation' ? 'Перевірте обробку даних у MRNode.'
                 : result === 'invalid-response' ? 'Перевірте, чи не змінився формат відповіді.'
                 : result === 'rate-limit' || result === 'rate-limit-provider-400' || result === 'transient' ? 'Перевірте результат наступної планової спроби.' : null;
-            return <li key={row.companyId} className="min-w-0 rounded-lg border p-3">
-                <strong className="break-words">{row.company.name}</strong>
+            return <li key={company.id} className="min-w-0 rounded-lg border p-3">
+                <strong className="break-words">{company.name}</strong>
+                <p className="text-sm text-muted-foreground">Код: {company.edrpou}</p>
                 <p>{row.pausedAt ? `Автосинхронізацію призупинено (${time.format(row.pausedAt)}, Київ)` : row.blockedReason === 'TOKEN_OR_COMPANY' ? 'Підключення компанії потребує перевірки'
                     : result ? syncAttemptCopy[result] : 'Результат ще не зафіксовано'}</p>
+                {row.lastAttemptAt && <p className="text-sm text-muted-foreground">Остання спроба (Київ): {time.format(row.lastAttemptAt)}</p>}
                 <p className="text-sm text-muted-foreground">Остання успішна синхронізація (Київ): {row.lastCompletedAt ? time.format(row.lastCompletedAt) : 'ще немає'}</p>
                 {action && <p className="text-sm">{action}</p>}
                 <details className="mt-1 text-sm"><summary className="cursor-pointer">Технічні деталі</summary>
-                    {row.lastAttemptAt && <p>Остання спроба (Київ): {time.format(row.lastAttemptAt)}</p>}
                     {row.lastAttemptKind === 'list' && <p>Операція: список декларацій (60.1)</p>}
                     {row.lastAttemptKind === 'detail' && <p>Операція: деталі декларації (61.1)</p>}
                     {origin && <p>Етап: {syncOriginCopy[origin]}</p>}
@@ -72,7 +79,7 @@ export async function BackgroundHealth({ page, onlyFailures }: { page: number; o
                     {providerWording && <p>Текст митниці: <q>{providerWording}</q></p>}
                     {!row.pausedAt && !row.blockedReason && next && +next > Date.now() && <p>{row.lastAttemptKind === 'list' ? 'Перевірка списку не раніше (Київ):' : 'Плановий запуск не раніше (Київ):'} {time.format(next)}</p>}
                 </details>
-                <SyncPauseControl key={`${row.companyId}:${Boolean(row.pausedAt)}`} companyId={row.companyId} paused={Boolean(row.pausedAt)} />
+                <SyncPauseControl key={`${company.id}:${Boolean(row.pausedAt)}`} companyId={company.id} paused={Boolean(row.pausedAt)} />
             </li>;
         })}</ul>
         <nav aria-label="Сторінки автосинхронізації" className="flex gap-4 text-sm">
