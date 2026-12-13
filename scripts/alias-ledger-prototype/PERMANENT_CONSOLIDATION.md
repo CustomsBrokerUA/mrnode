@@ -9,16 +9,15 @@ activate a pilot, change archive data, or authorize permanent deletion.
   to overwrite the full declaration. Date changes and zero versus missing
   amounts need explicit decisions. The companion relation planner checks
   these conditions without database writes.
-- An operator must be able to preserve old archive, raw-detail and PDF links.
-  The current temporary alias ledger references both live records and cannot
-  be used after deleting the short record. Any permanent redirect must check
-  the caller's current company access and stop resolving when the full
-  declaration is deleted. No production aliases exist for the audited copy set.
-- Preserve comment IDs, author and timestamps when moving them. Do not
+- The 13 Dec decision removes permanent redirects from this cleanup's scope.
+  Leave the full record untouched; its address stays the same. The old short
+  record's own links may stop working. Do not add a migration or route merely
+  to preserve them.
+- For this batch, stop if a short copy has a comment; do not discard it. Do not
   replace full-record customs evidence or use the ordinary archive deletion
   path: that path can leave removal markers for the same MRN/GUID as the
   surviving declaration.
-- On an isolated copy, test current links from both IDs, matching and revoked
+- On an isolated copy, test the surviving full record and its links, matching and revoked
   company access, comments and goods search, Excel/report totals, normal
   delete/restore, all import paths, concurrency, exact selection and rollback.
   Recheck equality/differences individually; the owner page's aggregate
@@ -27,12 +26,17 @@ activate a pilot, change archive data, or authorize permanent deletion.
   company/scope after a read-only check and a fresh verified backup. Stop on
   any mismatch. Leave the other 15 groups outside this batch.
 
-## Synthetic proof of an old address
+## Optional experiment, not part of cleanup
 
 `permanent-link-rehearsal.cjs` and its SQL are test-only. The resolver checks
 current user/company membership in SQL, does not override an existing direct
 ID, rejects cross-company mapping and stops resolving once the full record is
 deleted. The archived page and full-release PDF already use a temporary alias
-resolution path; the raw detail API does not. All three callers need their
-own exact access tests before introducing any permanent mapping. A controlled
-decision is still needed on whether a later restore should revive old links.
+resolution path; the raw detail API does not. No permanent mapping is required for this cleanup.
+
+## Short-only rehearsal (no re-download)
+
+The isolated test deletes the short row within a deliberately rolled-back
+transaction and asserts that the full payload, relations and ID are intact,
+that no removal marker is created, and that normalized re-import resolves to
+the survivor. This is not a production script or live data check.

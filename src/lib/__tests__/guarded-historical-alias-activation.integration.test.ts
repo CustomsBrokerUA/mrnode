@@ -225,6 +225,33 @@ describe.runIf(localAliasMutationGuardEnabled())('owner-scoped activation with s
             expect(await db.$queryRaw`SELECT "oldId" FROM "PermanentDeclarationLinkRehearsal"`).toEqual([]);
         } finally { await clean(); await db.declaration.deleteMany({where:{id:{in:["rehearsal-short","rehearsal-full"]},companyId}}); }
     });
+    it('rehearses removing only the short copy without creating a deletion marker or requesting Customs',async()=>{
+        const load=createRequire(import.meta.url);
+        const {inspectInTransaction}=load('../../../scripts/dry-run-declaration-aliases.cjs');
+        const {planRelations}=load('../../../scripts/alias-ledger-prototype/consolidation-relations.cjs');
+        const {resolveDeclarationIdentity}=await import('@/lib/declaration-identity');
+        const rollback=new Error('roll back rehearsal');
+        await expect(db.$transaction(async tx=>{
+            const detected:string[]=[];
+            const model=await inspectInTransaction(tx,inspect,{companyId,max:2},
+                (pair:{short:{id:string};full:{id:string}})=>detected.push(pair.short.id,pair.full.id));
+            expect(model.counts.eligible).toBe(1);
+            expect(detected).toEqual(['pilot-short','pilot-full']);
+            const include={summary:true,hsCodes:true,comments:true};
+            const short=await tx.declaration.findFirstOrThrow({where:{id:detected[0],companyId},include});
+            const full=await tx.declaration.findFirstOrThrow({where:{id:detected[1],companyId},include});
+            expect(planRelations(short,full)).toMatchObject({eligible:true,commentsToRepoint:0,codesNotOnFull:0});
+            expect(await tx.declaration.deleteMany({where:{id:short.id,companyId,updatedAt:short.updatedAt}})).toEqual({count:1});
+            expect(await tx.declaration.findMany({where:{companyId},include})).toEqual([full]);
+            expect(await tx.deletedDeclaration.count({where:{companyId}})).toBe(0);
+            expect(await resolveDeclarationIdentity(tx,companyId,{customsId:' FIXTURE-GUARD-GUID ',mrn}))
+                .toMatchObject({kind:'existing',match:{id:full.id}});
+            expect(inspect(full.xmlData).completedAt).toEqual(sampleDate);
+            throw rollback;
+        })).rejects.toBe(rollback);
+        expect(await db.declaration.count({where:{companyId}})).toBe(2);
+        expect(await db.declarationSummary.count({where:{declarationId:'pilot-short'}})).toBe(1);
+    });
     it('retains control and removes only service links after owner account deletion',async()=>{
         await resetAndStart();
         await db.user.delete({where:{id:ownerId}});
