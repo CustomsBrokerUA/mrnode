@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 let overview: typeof import('../pilot-overview');
 let db: typeof import('@/lib/db').db;
@@ -189,6 +190,48 @@ describe.runIf(enabled)('overview on isolated PostgreSQL',()=>{
             await db.declaration.deleteMany({where:{companyId:{in:companies}}});
             await db.userCompany.deleteMany({where:{userId,companyId:{in:companies}}});
             await db.company.deleteMany({where:{id:{in:companies}}});
+        }
+    });
+    it('updates only the isolated demo fixture and excludes it from the real readiness audit', async () => {
+        const {updateDemoDates}=createRequire(import.meta.url)('../../../scripts/demo-overview-completion.cjs');
+        const {inspectStoredCompletion}=await import('@/lib/customs-completion');
+        const companyId='demo-date-fixture-c', demoId='demo-date-fixture-u';
+        const verify=()=>JSON.parse(execFileSync(process.execPath,['scripts/verify-overview-completion.cjs','--company-id',companyId],{encoding:'utf8'}));
+        await db.company.create({data:{id:companyId,edrpou:'90837544',name:'ДЕМО: ТОВ "ТрансЛогістик Плюс"'}});
+        await db.user.create({data:{id:demoId,email:'test@gmail.com'}});
+        await db.userCompany.create({data:{userId:demoId,companyId,role:'OWNER'}});
+        const registered=new Date('2026-10-31T23:50:00Z');
+        try {
+            for(let i=0;i<30;i++){
+                await db.declaration.create({data:{id:'demo-completion-test-'+i,companyId,status:'CLEARED',xmlData:i%2?xml:JSON.stringify({data60_1:{keep:true},data61_1:xml}),
+                    summary:{create:{declarationType:'ІМ / 40 / ДЕ',registeredDate:registered,customsValue:200,invoiceValueUah:110}}}});
+            }
+            expect(verify()).toMatchObject({companies:0,cleared:0});
+            const preview=await updateDemoDates(db,inspectStoredCompletion);
+            expect(preview).toMatchObject({matched:30,digest:expect.stringMatching(/^[a-f0-9]{64}$/)});
+            expect(JSON.stringify(preview)).not.toContain('demo-completion-test');
+            await db.userCompany.create({data:{userId,companyId,role:'VIEWER'}});
+            try{
+                expect(verify()).toMatchObject({companies:1,cleared:30,filled:0});
+                await expect(updateDemoDates(db,inspectStoredCompletion,{mode:'apply',approvedDigest:preview.digest,backupAt:Date.now()})).rejects.toThrow('not-demo-only');
+            }finally{await db.userCompany.deleteMany({where:{userId,companyId}});}
+            await expect(updateDemoDates(db,inspectStoredCompletion,{mode:'apply',approvedDigest:preview.digest,backupAt:Date.now()})).resolves.toEqual({updated:30});
+            const rows=await db.declaration.findMany({where:{companyId},include:{summary:true}});
+            expect(rows).toHaveLength(30);
+            for(const row of rows){
+                expect(row.xmlData).toContain('MRNODE_DEMO_FIXTURE');
+                expect(row.xmlData).toContain('Демонстраційний запис');
+                expect(inspectStoredCompletion(row.xmlData).completedAt).toEqual(row.summary?.customsCompletedAt);
+                expect(row.summary?.registeredDate).toEqual(registered);
+                expect(row.summary?.customsValue).toBe(200);
+                expect(row.summary?.invoiceValueUah).toBe(110);
+            }
+            expect(verify()).toMatchObject({companies:0,cleared:0});
+        }finally{
+            await db.declaration.deleteMany({where:{companyId}});
+            await db.userCompany.deleteMany({where:{companyId}});
+            await db.company.delete({where:{id:companyId}});
+            await db.user.delete({where:{id:demoId}});
         }
     });
     it('counts undated detail states for the authorized selection without changing registration-mode totals', async () => {
