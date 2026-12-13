@@ -47,6 +47,11 @@ function pickPair(rows,inspect) {
         if(k==='transportDetails'){
             const x=plain(drop.summary?.transportDetails);
             if(x.length>=4&&plain(xml(keep.xmlData)).includes(x))continue;
+            try {
+                const embedded=JSON.parse(keep.xmlData)?.data60_1;
+                if (guid(embedded?.guid)===g && mrn(embedded?.MRN)===m &&
+                    embedded.trn_all===drop.summary?.transportDetails) continue;
+            } catch { /* A direct XML record has no embedded list response. */ }
         }
         return null;
     }

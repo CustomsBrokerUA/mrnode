@@ -282,6 +282,12 @@ describe.runIf(localAliasMutationGuardEnabled())('owner-scoped activation with s
             await db.declaration.create({data:{...canonical,id:tag+'-drop',xmlData:isEe?JSON.stringify({data60_1:{guid:tag,MRN:number}}):detail,
                 summary:{create:{declarationType:isEe?'ІМ ЕЕ':declarationType,customsCompletedAt:isEe?null:sampleDate}}}});
         };
+        const vehicle='SYNTHETIC-999';
+        const fullBefore=await db.declaration.findUniqueOrThrow({where:{id:'pilot-full'},include:{summary:true}});
+        const shortBefore=await db.declarationSummary.findUniqueOrThrow({where:{declarationId:'pilot-short'}});
+        const fullWithList=JSON.stringify({data61_1:original,data60_1:{guid,MRN:mrn,trn_all:vehicle}});
+        await db.declaration.update({where:{id:'pilot-full'},data:{xmlData:fullWithList,summary:{update:{transportDetails:'Detailed format'}}}});
+        await db.declarationSummary.update({where:{declarationId:'pilot-short'},data:{transportDetails:vehicle}});
         await createPair('ee-cleanup','00UA000000000000XA',true);
         await createPair('full-cleanup','00UA000000000000XB',false);
         const selected={code:'00912322',ownerId,operatorId,expected:{short:1,ee:1,identical:1}};
@@ -291,6 +297,10 @@ describe.runIf(localAliasMutationGuardEnabled())('owner-scoped activation with s
             expect(preview).toMatchObject({counts:{short:1,ee:1,identical:1},digest:expect.stringMatching(/^[a-f0-9]{64}$/)});
             expect(JSON.stringify(preview)).not.toMatch(/pilot-short|ee-cleanup|full-cleanup|00UA0/);
             const approval={digest:preview.digest,backupAt:Date.now()};
+            await db.declaration.update({where:{id:'pilot-full'},data:{xmlData:fullWithList.replace(vehicle,'DIFFERENT-999')}});
+            try{await expect(run()).rejects.toThrow('unverified-pair');}
+            finally{await db.declaration.update({where:{id:'pilot-full'},data:{xmlData:fullWithList,updatedAt:fullBefore.updatedAt}});}
+            approval.digest=(await run()).digest;
             await expect(run('apply',{...approval,digest:'a'.repeat(64)})).rejects.toThrow('preview-changed');
             await db.$executeRaw`ALTER TABLE "OperationLog" ADD CONSTRAINT "guard_synth_refuse_cleanup" CHECK ("operation" <> 'HISTORICAL_DUPLICATE_SHORT_CLEANUP')`;
             try{
@@ -309,7 +319,11 @@ describe.runIf(localAliasMutationGuardEnabled())('owner-scoped activation with s
             })};
             await expect(runJointCleanup(harness,inspect,selected,'apply',approval)).rejects.toBe(stop);
             expect(await db.declaration.count({where:{companyId}})).toBe(6);
-        }finally{await db.declaration.deleteMany({where:{companyId,id:{in:['ee-cleanup-keep','ee-cleanup-drop','full-cleanup-keep','full-cleanup-drop']}}});}
+        }finally{
+            await db.declaration.deleteMany({where:{companyId,id:{in:['ee-cleanup-keep','ee-cleanup-drop','full-cleanup-keep','full-cleanup-drop']}}});
+            await db.declaration.update({where:{id:'pilot-full'},data:{xmlData:fullBefore.xmlData,summary:{update:{transportDetails:fullBefore.summary?.transportDetails}}}});
+            await db.declarationSummary.update({where:{declarationId:'pilot-short'},data:{transportDetails:shortBefore.transportDetails}});
+        }
     });
     it('retains control and removes only service links after owner account deletion',async()=>{
         await resetAndStart();
