@@ -46,3 +46,15 @@ For an authorized isolated snapshot, the existing dry-run accepts
 differences, names, summary conflicts, missing goods codes, and copies with
 comments. Counts may overlap. It does not output identities or comment bodies.
 Do not treat a date-only difference as approval to change date-range results.
+
+## Single transaction for the approved company
+
+`joint-cleanup.cjs` previews and, separately, applies a pinned company/batch.
+The preview chooses only validated short copies, validated incomplete-code
+ІМ ЕЕ pairs, and truly identical full pairs. It returns metadata, not records.
+Keep an identical pair's current archive winner (newer update, then ID).
+The apply path requires the exact preview fingerprint plus a recently verified
+backup timestamp, rechecks active owner/operator and locks the company before
+rebuilding the preview. Any drift or missing evidence aborts the whole batch.
+No marker is created and no Customs request is made. Test with synthetic data
+before any approved use, then verify the archive and the operation receipt.

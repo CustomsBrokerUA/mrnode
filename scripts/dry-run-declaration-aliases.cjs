@@ -218,4 +218,4 @@ async function main() {
     } finally { await db.$disconnect(); }
 }
 if(require.main===module) main().catch(()=>{ console.error('Duplicate dry-run stopped safely. Use an isolated local company snapshot and valid bounds.'); process.exitCode=1; });
-module.exports={dryRun,options,listOnly,inspectInTransaction};
+module.exports={dryRun,options,listOnly,matchesStoredDetail,normalizeDeclarationType,inspectInTransaction};

@@ -271,6 +271,46 @@ describe.runIf(localAliasMutationGuardEnabled())('owner-scoped activation with s
         expect(await db.declaration.count({where:{companyId}})).toBe(2);
         expect(await db.declarationSummary.count({where:{declarationId:'pilot-short'}})).toBe(1);
     });
+    it('checks and removes short, EE, and identical copies together, rolling back on audit failure',async()=>{
+        const {runJointCleanup}=createRequire(import.meta.url)('../../../scripts/alias-ledger-prototype/joint-cleanup.cjs');
+        const createPair=async(tag:string, number:string, isEe:boolean)=>{
+            const detail=original.replaceAll(mrn,number);
+            const declarationType=isEe?'ІМ / / ЕЕ':'ІМ / 40 / ДЕ';
+            const canonical={status:'CLEARED',companyId,mrn:number,customsId:tag,date:sampleDate};
+            await db.declaration.create({data:{...canonical,id:tag+'-keep',xmlData:isEe?detail.replace('Завершення митного оформлення','Інша подія'):detail,
+                summary:{create:{declarationType,customsCompletedAt:isEe?null:sampleDate}}}});
+            await db.declaration.create({data:{...canonical,id:tag+'-drop',xmlData:isEe?JSON.stringify({data60_1:{guid:tag,MRN:number}}):detail,
+                summary:{create:{declarationType:isEe?'ІМ ЕЕ':declarationType,customsCompletedAt:isEe?null:sampleDate}}}});
+        };
+        await createPair('ee-cleanup','00UA000000000000XA',true);
+        await createPair('full-cleanup','00UA000000000000XB',false);
+        const selected={code:'00912322',ownerId,operatorId,expected:{short:1,ee:1,identical:1}};
+        const run=(mode='preview',approval?:unknown)=>runJointCleanup(db,inspect,selected,mode,approval);
+        try{
+            const preview=await run();
+            expect(preview).toMatchObject({counts:{short:1,ee:1,identical:1},digest:expect.stringMatching(/^[a-f0-9]{64}$/)});
+            expect(JSON.stringify(preview)).not.toMatch(/pilot-short|ee-cleanup|full-cleanup|00UA0/);
+            const approval={digest:preview.digest,backupAt:Date.now()};
+            await expect(run('apply',{...approval,digest:'a'.repeat(64)})).rejects.toThrow('preview-changed');
+            await db.$executeRaw`ALTER TABLE "OperationLog" ADD CONSTRAINT "guard_synth_refuse_cleanup" CHECK ("operation" <> 'HISTORICAL_DUPLICATE_SHORT_CLEANUP')`;
+            try{
+                await expect(run('apply',approval)).rejects.toThrow();
+                expect(await db.declaration.count({where:{companyId}})).toBe(6);
+            }finally{await db.$executeRaw`ALTER TABLE "OperationLog" DROP CONSTRAINT "guard_synth_refuse_cleanup"`;}
+            // The integration fixture rolls back the synthetic run to preserve the other tests.
+            const stop=new Error('fixture rollback');
+            const harness={$transaction:(fn:Parameters<typeof db.$transaction>[0])=>db.$transaction(async tx=>{
+                const result=await (fn as unknown as (x:typeof tx)=>Promise<unknown>)(tx);
+                expect(result).toMatchObject({removed:3,survivors:3});
+                expect(await tx.declaration.count({where:{companyId}})).toBe(3);
+                expect(await tx.deletedDeclaration.count({where:{companyId}})).toBe(0);
+                expect(await tx.declaration.count({where:{id:{in:['pilot-full','ee-cleanup-keep']}}})).toBe(2);
+                throw stop;
+            })};
+            await expect(runJointCleanup(harness,inspect,selected,'apply',approval)).rejects.toBe(stop);
+            expect(await db.declaration.count({where:{companyId}})).toBe(6);
+        }finally{await db.declaration.deleteMany({where:{companyId,id:{in:['ee-cleanup-keep','ee-cleanup-drop','full-cleanup-keep','full-cleanup-drop']}}});}
+    });
     it('retains control and removes only service links after owner account deletion',async()=>{
         await resetAndStart();
         await db.user.delete({where:{id:ownerId}});
