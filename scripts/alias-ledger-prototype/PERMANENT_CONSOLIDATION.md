@@ -26,3 +26,13 @@ activate a pilot, change archive data, or authorize permanent deletion.
 - Before any production operation, confirm approval for the exact current
   company/scope after a read-only check and a fresh verified backup. Stop on
   any mismatch. Leave the other 15 groups outside this batch.
+
+## Synthetic proof of an old address
+
+`permanent-link-rehearsal.cjs` and its SQL are test-only. The resolver checks
+current user/company membership in SQL, does not override an existing direct
+ID, rejects cross-company mapping and stops resolving once the full record is
+deleted. The archived page and full-release PDF already use a temporary alias
+resolution path; the raw detail API does not. All three callers need their
+own exact access tests before introducing any permanent mapping. A controlled
+decision is still needed on whether a later restore should revive old links.

@@ -195,6 +195,36 @@ describe.runIf(localAliasMutationGuardEnabled())('owner-scoped activation with s
         expect(await db.declaration.count({where:{companyId:foreign}})).toBe(1);
         await db.userCompany.updateMany({where:{companyId,userId:ownerId},data:{isActive:true}});
     });
+    it('rehearses a permanent legacy address without preserving the short row or broadening access',async()=>{
+        const load=createRequire(import.meta.url);
+        const {resolvePermanentLink}=load('../../../scripts/alias-ledger-prototype/permanent-link-rehearsal.cjs');
+        const ddl=readFileSync('scripts/alias-ledger-prototype/permanent-link-rehearsal.sql','utf8')
+            .replace(/^--.*$/gm,'').split(';').map(x=>x.trim()).filter(Boolean);
+        const clean=async()=>{
+            await db.$executeRaw`DROP TABLE IF EXISTS "PermanentDeclarationLinkRehearsal"`;
+            await db.$executeRaw`DROP INDEX IF EXISTS "Declaration_companyId_id_permanent_rehearsal_key"`;
+        };
+        try {
+            await db.$transaction(async tx=>{for(const stmt of ddl)await tx.$executeRawUnsafe(stmt);});
+            const user={id:ownerId,email:'pilot-owner@example.test'};
+            const old='rehearsal-short', keep='rehearsal-full';
+            await db.declaration.createMany({data:[{id:old,companyId},{id:keep,companyId}]});
+            await expect(db.$executeRaw`INSERT INTO "PermanentDeclarationLinkRehearsal" VALUES
+                ('foreign-old','pilot-unrelated-company',${keep})`).rejects.toThrow();
+            await db.$executeRaw`INSERT INTO "PermanentDeclarationLinkRehearsal" VALUES (${old},${companyId},${keep})`;
+            expect(await resolvePermanentLink(db,old,user)).toBeNull();
+            await db.declaration.delete({where:{id:old}});
+            expect(await resolvePermanentLink(db,old,user)).toEqual({id:keep,companyId});
+            expect(await resolvePermanentLink(db,old,{id:operatorId,email:'andrii@brokerua.com'})).toBeNull();
+            expect(await resolvePermanentLink(db,old,{...user,email:'mismatched@example.test'})).toBeNull();
+            await db.userCompany.updateMany({where:{companyId,userId:ownerId},data:{isActive:false}});
+            try {expect(await resolvePermanentLink(db,old,user)).toBeNull();}
+            finally {await db.userCompany.updateMany({where:{companyId,userId:ownerId},data:{isActive:true}});}
+            await db.declaration.delete({where:{id:keep}});
+            expect(await resolvePermanentLink(db,old,user)).toBeNull();
+            expect(await db.$queryRaw`SELECT "oldId" FROM "PermanentDeclarationLinkRehearsal"`).toEqual([]);
+        } finally { await clean(); await db.declaration.deleteMany({where:{id:{in:["rehearsal-short","rehearsal-full"]},companyId}}); }
+    });
     it('retains control and removes only service links after owner account deletion',async()=>{
         await resetAndStart();
         await db.user.delete({where:{id:ownerId}});
