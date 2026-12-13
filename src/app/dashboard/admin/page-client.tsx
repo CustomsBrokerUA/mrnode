@@ -265,7 +265,7 @@ ${description}`)) return;
                     <p className="mt-1 text-sm">Вибрана компанія: {selected?.company.name ?? 'Не вибрано'}</p>
                     {user.isDemoAccount && <p className="text-sm text-slate-600 dark:text-slate-300">Публічне демо: додавання та ввімкнення доступу заблоковане.</p>}
                   </div>
-                  {!user.isDemoAccount && <AdminDeleteDialog kind="user" id={user.id} onDeleted={refreshUsers} />}
+                  {!user.isDemoAccount && <AdminDeleteDialog kind="user" id={user.id} onDeleted={async () => refreshUsers()} />}
                 </div>
 
                 {user.companies.length === 0 && <p className="text-sm text-slate-600 dark:text-slate-300">Компаній немає.</p>}
