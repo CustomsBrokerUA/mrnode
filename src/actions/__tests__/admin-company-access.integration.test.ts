@@ -79,6 +79,8 @@ describe.runIf(enabled)('admin access and company selection on isolated PostgreS
     expect(await actions.adminSetUserCompanyAccess({ ...target, isActive: false })).toHaveProperty('success', true);
     expect(await active(demo.id)).toHaveProperty('activeCompanyId', demoCompany.id);
     expect(await db.operationLog.count()).toBe(0);
+    expect(await actions.listUsersWithCompanies({ query: demo.email })).toMatchObject({ users: [{ isDemoAccount: true, canDeleteAccount: false }] });
+    expect(await actions.listUsersWithCompanies({ query: admin.email })).toMatchObject({ users: [{ isDemoAccount: false, canDeleteAccount: false }] });
   });
 
   it('rejects a non-admin, a deleted company, and changing the last owner', async () => {

@@ -20,6 +20,7 @@ type UsersResponse =
         id: string;
         email: string;
         isDemoAccount: boolean;
+        canDeleteAccount: boolean;
         fullName: string | null;
         activeCompanyId: string | null;
         createdAt: string | Date;
@@ -160,15 +161,14 @@ ${description}`)) return;
     <div className="w-full max-w-none space-y-4">
       <Card>
         <CardHeader>
-          <CardTitle>Навігація</CardTitle>
-          <CardDescription>Операційні екрани для адміністрування</CardDescription>
+          <CardTitle>Адміністрування</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-wrap gap-2">
-          <a href="/dashboard/admin/sync">
-            <Button variant="outline">Синхронізація</Button>
+          <a href="/dashboard/admin/sync" className="inline-flex min-h-10 items-center rounded-md border border-slate-200 px-4 hover:bg-slate-100 focus-visible:ring-2 focus-visible:ring-brand-teal dark:border-slate-700 dark:hover:bg-slate-800">
+            Синхронізація
           </a>
-          <a href="/dashboard/admin/companies">
-            <Button variant="outline">Компанії</Button>
+          <a href="/dashboard/admin/companies" className="inline-flex min-h-10 items-center rounded-md border border-slate-200 px-4 hover:bg-slate-100 focus-visible:ring-2 focus-visible:ring-brand-teal dark:border-slate-700 dark:hover:bg-slate-800">
+            Компанії
           </a>
         </CardContent>
       </Card>
@@ -265,7 +265,7 @@ ${description}`)) return;
                     <p className="mt-1 text-sm">Вибрана компанія: {selected?.company.name ?? 'Не вибрано'}</p>
                     {user.isDemoAccount && <p className="text-sm text-slate-600 dark:text-slate-300">Публічне демо: додавання та ввімкнення доступу заблоковане.</p>}
                   </div>
-                  {!user.isDemoAccount && <AdminDeleteDialog kind="user" id={user.id} onDeleted={async () => refreshUsers()} />}
+                  {user.canDeleteAccount && <AdminDeleteDialog kind="user" id={user.id} onDeleted={async () => refreshUsers()} />}
                 </div>
 
                 {user.companies.length === 0 && <p className="text-sm text-slate-600 dark:text-slate-300">Компаній немає.</p>}

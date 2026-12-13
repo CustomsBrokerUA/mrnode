@@ -1,6 +1,6 @@
 'use server';
 
-import { currentAccessAdmin, DEMO_ACCESS_ERROR, isSharedDemoAccount } from '@/lib/admin-company-access';
+import { ADMIN_EMAIL, currentAccessAdmin, DEMO_ACCESS_ERROR, isSharedDemoAccount } from '@/lib/admin-company-access';
 import { lockDeclarationChanges } from '@/lib/declaration-change-lock';
 import { db } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
@@ -39,6 +39,7 @@ export async function listUsersWithCompanies(params?: {
         id: true,
         email: true,
         fullName: true,
+        role: true,
         activeCompanyId: true,
         createdAt: true,
         companies: {
@@ -73,6 +74,7 @@ export async function listUsersWithCompanies(params?: {
       id: u.id,
       email: u.email,
       isDemoAccount: isSharedDemoAccount(u.email),
+      canDeleteAccount: u.role !== 'ADMIN' && u.email !== ADMIN_EMAIL && !isSharedDemoAccount(u.email),
       fullName: u.fullName,
       activeCompanyId: u.activeCompanyId,
       createdAt: u.createdAt,
