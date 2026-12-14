@@ -23,7 +23,7 @@ export default async function AdminJournalPage({ searchParams }: {
                 <a className={link} href="/dashboard/admin">До адмінпанелі</a>
                 <h1 className="text-2xl font-semibold">Журнал адміндій</h1>
                 <p className="text-sm text-slate-600 dark:text-slate-300">
-                    Доступи, видалення та пауза автосинхронізації. Час за Києвом. Якщо старий запис не містить назви, її не відновлюємо.
+                    Доступи, видалення та дії із синхронізацією. Час за Києвом. Якщо старий запис не містить назви, її не відновлюємо.
                 </p>
             </header>
             {rows.length === 0 ? (

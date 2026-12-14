@@ -1,15 +1,11 @@
-import { auth } from '@/auth';
+import { currentAccessAdmin } from '@/lib/admin-company-access';
 import { notFound } from 'next/navigation';
 import AdminPageClient from './page-client';
 
 export const dynamic = 'force-dynamic';
 
 export default async function AdminPage() {
-  const session = await auth();
-
-  if (!session?.user?.email || session.user.email !== 'andrii@brokerua.com') {
-    notFound();
-  }
+  if (!await currentAccessAdmin()) notFound();
 
   return <AdminPageClient />;
 }

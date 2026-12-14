@@ -1,10 +1,8 @@
 'use server';
 
-import { auth } from '@/auth';
+import { currentAccessAdmin } from '@/lib/admin-company-access';
 import { db } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
-
-const ADMIN_EMAIL = 'andrii@brokerua.com';
 
 type SyncJobStatus = 'processing' | 'completed' | 'cancelled' | 'error';
 
@@ -16,15 +14,8 @@ export async function listSyncJobs(params?: {
   page?: number;
   pageSize?: number;
 }) {
-  const session = await auth();
-
-  if (!session?.user?.email) {
-    return { error: 'Неавторизований доступ' };
-  }
-
-  if (session.user.email !== ADMIN_EMAIL) {
-    return { error: 'Forbidden' };
-  }
+  const admin = await currentAccessAdmin();
+  if (!admin) return { error: 'Дія недоступна.' };
 
   const query = (params?.query || '').trim();
   const status = (params?.status || 'all') as SyncJobStatus | 'all';
@@ -117,15 +108,8 @@ export async function listSyncJobs(params?: {
 }
 
 export async function getSyncJobErrors(params: { jobId: string }) {
-  const session = await auth();
-
-  if (!session?.user?.email) {
-    return { error: 'Неавторизований доступ' };
-  }
-
-  if (session.user.email !== ADMIN_EMAIL) {
-    return { error: 'Forbidden' };
-  }
+  const admin = await currentAccessAdmin();
+  if (!admin) return { error: 'Дія недоступна.' };
 
   const jobId = (params.jobId || '').trim();
   if (!jobId) return { error: 'jobId is required' };
@@ -150,15 +134,8 @@ export async function getSyncJobErrors(params: { jobId: string }) {
 }
 
 export async function cancelSyncJobById(params: { jobId: string }) {
-  const session = await auth();
-
-  if (!session?.user?.email) {
-    return { error: 'Неавторизований доступ' };
-  }
-
-  if (session.user.email !== ADMIN_EMAIL) {
-    return { error: 'Forbidden' };
-  }
+  const admin = await currentAccessAdmin();
+  if (!admin) return { error: 'Дія недоступна.' };
 
   const jobId = (params.jobId || '').trim();
   if (!jobId) return { error: 'jobId is required' };
@@ -176,24 +153,27 @@ export async function cancelSyncJobById(params: { jobId: string }) {
     return { error: 'Можна скасувати лише job зі статусом processing' };
   }
 
-  await db.$transaction(async (tx) => {
-    await tx.syncJob.update({
-      where: { id: jobId },
+  const cancelled = await db.$transaction(async (tx) => {
+    const updated = await tx.syncJob.updateMany({
+      where: { id: jobId, status: 'processing' },
       data: { status: 'cancelled', cancelledAt: new Date() },
     });
+    if (updated.count !== 1) return false;
 
-    await (tx as any).operationLog.create({
+    await tx.operationLog.create({
       data: {
         operation: 'ADMIN_CANCEL_SYNC_JOB',
         status: 'success',
         companyId: job.companyId,
-        userId: session.user.id || null,
+        userId: admin.id,
         details: `Cancelled SyncJob id=${jobId}`,
         meta: { jobId },
         finishedAt: new Date(),
       },
     });
+    return true;
   });
+  if (!cancelled) return { error: 'Стан завдання змінився. Оновіть список.' };
 
   revalidatePath('/dashboard/admin/sync');
   revalidatePath('/dashboard/sync');

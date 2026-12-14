@@ -10,6 +10,7 @@ export const journalActions = {
     ADMIN_DELETE_USER: 'Акаунт видалено',
     ADMIN_PAUSE_BACKGROUND_SYNC: 'Призупинено автосинхронізацію',
     ADMIN_RESUME_BACKGROUND_SYNC: 'Відновлено автосинхронізацію',
+    ADMIN_CANCEL_SYNC_JOB: 'Скасовано завдання синхронізації',
 } as const;
 
 type Action = keyof typeof journalActions;

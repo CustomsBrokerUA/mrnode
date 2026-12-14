@@ -1,12 +1,9 @@
 'use server';
 
-import { auth } from '@/auth';
 import { currentAccessAdmin, DEMO_ACCESS_ERROR, isSharedDemoAccount } from '@/lib/admin-company-access';
 import { lockDeclarationChanges } from '@/lib/declaration-change-lock';
 import { db } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
-
-const ADMIN_EMAIL = 'andrii@brokerua.com';
 
 type CompanyRole = 'OWNER' | 'MEMBER' | 'VIEWER';
 
@@ -19,15 +16,8 @@ export async function listCompanyAnomalies(params?: {
   page?: number;
   pageSize?: number;
 }) {
-  const session = await auth();
-
-  if (!session?.user?.email) {
-    return { error: 'Неавторизований доступ' };
-  }
-
-  if (session.user.email !== ADMIN_EMAIL) {
-    return { error: 'Forbidden' };
-  }
+  const admin = await currentAccessAdmin();
+  if (!admin) return { error: 'Дія недоступна.' };
 
   const query = (params?.query || '').trim();
   const includeDeleted = Boolean(params?.includeDeleted);
@@ -225,15 +215,8 @@ export async function adminAttachUserToCompany(params: {
 }
 
 export async function adminSoftDeleteCompany(params: { companyId: string }) {
-  const session = await auth();
-
-  if (!session?.user?.email) {
-    return { error: 'Неавторизований доступ' };
-  }
-
-  if (session.user.email !== ADMIN_EMAIL) {
-    return { error: 'Forbidden' };
-  }
+  const admin = await currentAccessAdmin();
+  if (!admin) return { error: 'Дія недоступна.' };
 
   const companyId = (params.companyId || '').trim();
   if (!companyId) return { error: 'companyId is required' };
@@ -253,7 +236,7 @@ export async function adminSoftDeleteCompany(params: { companyId: string }) {
         operation: 'ADMIN_SOFT_DELETE_COMPANY',
         status: 'success',
         companyId,
-        userId: session.user.id || null,
+        userId: admin.id,
         details: `Soft delete company id=${companyId}`,
         meta: { companyId },
         finishedAt: new Date(),
