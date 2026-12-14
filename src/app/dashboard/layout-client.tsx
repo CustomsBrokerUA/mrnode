@@ -408,10 +408,10 @@ export default function DashboardLayoutClient({
 
                 {/* Demo Mode Banner */}
                 {userProfile?.email === 'test@gmail.com' && (
-                    <div className="bg-amber-50 border-b border-amber-200 py-2 px-4 flex items-center justify-between text-xs sm:text-sm font-medium text-amber-700">
+                    <div className="bg-amber-50 border-b border-amber-200 py-2 px-4 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm font-medium text-amber-700">
                         <div className="flex items-center gap-2">
-                            <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
-                            Ви працюєте в Демо-режимі. Дані є фейковими.
+                            <span className="w-2 h-2 shrink-0 rounded-full bg-amber-500" />
+                            Демо MRNode: тут лише навчальні дані.
                         </div>
                         <Link
                             href="/register"
