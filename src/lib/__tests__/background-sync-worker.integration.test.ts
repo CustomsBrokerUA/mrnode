@@ -563,6 +563,30 @@ describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
         expect(await worker.getBackgroundSyncStatus(otherCompanyId)).toEqual({ enabled: false });
     });
 
+    it('skips an already queued demo-only company and still processes mixed membership', async () => {
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_ALL_WITH_TOKEN', '1');
+        await db.company.create({ data: { id: otherCompanyId, name: 'Synthetic control company', edrpou: '99999998', customsToken: fakeToken } });
+        await worker.recordBackgroundSyncPresence(companyId, fakeToken, new Date('2026-12-06T11:59:00Z'));
+        await worker.recordBackgroundSyncPresence(otherCompanyId, fakeToken);
+        const demo = await db.user.create({ data: { email: 'test@gmail.com' } });
+        const regular = await db.user.create({ data: { email: 'fixture-owner@example.invalid' } });
+        try {
+            await db.userCompany.createMany({ data: [
+                { userId: demo.id, companyId, role: 'OWNER' },
+                { userId: demo.id, companyId: otherCompanyId, role: 'VIEWER' },
+                { userId: regular.id, companyId: otherCompanyId, role: 'OWNER' },
+            ] });
+            gateway.list.mockResolvedValue({ ok: true, guids: [], counts: zeroCounts });
+            await worker.runBackgroundSyncTick();
+            expect(gateway.list).toHaveBeenCalledExactlyOnceWith(otherCompanyId, '2026-11-30', '2026-12-06');
+            expect(gateway.detail).not.toHaveBeenCalled();
+            expect(await db.backgroundSyncState.findUnique({ where: { companyId } })).toBeTruthy();
+            expect(await worker.getBackgroundSyncStatus(companyId)).toEqual({ enabled: false });
+        } finally {
+            await db.user.deleteMany({ where: { id: { in: [demo.id, regular.id] } } });
+        }
+    });
+
     it('starts the rollout only for opted-in companies and skips durable jobs after opt-out', async () => {
         // No dependency on the expired allowlist, nor implied consent from an existing token.
         vi.stubEnv('MRNODE_BACKGROUND_SYNC_ALL_OPTED_IN', '1');
