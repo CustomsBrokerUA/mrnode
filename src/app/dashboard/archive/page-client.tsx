@@ -806,13 +806,14 @@ export default function ArchivePageClient({
         return params;
     };
 
+    const exportWaitingForCompany = archiveFormRollout && !companySelectionReady;
+
     const handleExtendedExport = async (e?: React.MouseEvent) => {
         if (activeTab !== 'list61') {
             alert('Розширений експорт доступний лише на вкладці "Деталі декларацій"');
             return;
         }
-        if (loadingExcelPreference.current || extendedExportAbortRef.current ||
-            (archiveFormRollout && !companySelectionReady)) return;
+        if (loadingExcelPreference.current || extendedExportAbortRef.current || exportWaitingForCompany) return;
         const scopeAtStart = archiveSelectionKey;
         const params = buildExtendedExportQuery(e?.shiftKey === true);
         loadingExcelPreference.current = true;
@@ -1213,7 +1214,8 @@ export default function ArchivePageClient({
                             variant="outline"
                             className="gap-2"
                             onClick={(e) => handleExtendedExport(e)}
-                            disabled={isExtendedExporting || isLoadingExcelPreference}
+                            disabled={isExtendedExporting || isLoadingExcelPreference || exportWaitingForCompany}
+                            title={exportWaitingForCompany ? 'Експорт доступний після завантаження списку компаній' : undefined}
                         >
                             <FileSpreadsheet className="w-4 h-4" />
                             Експорт в Excel
@@ -1240,7 +1242,8 @@ export default function ArchivePageClient({
                     <summary className="cursor-pointer px-3 py-3 text-sm font-medium">Дії архіву</summary>
                     <div className="grid gap-2 px-3 pb-3">
                         <Button type="button" variant="outline" className="min-h-11 justify-start gap-2 whitespace-normal"
-                            onClick={handleExtendedExport} disabled={isExtendedExporting || isLoadingExcelPreference}>
+                            onClick={handleExtendedExport} disabled={isExtendedExporting || isLoadingExcelPreference || exportWaitingForCompany}
+                            title={exportWaitingForCompany ? 'Експорт доступний після завантаження списку компаній' : undefined}>
                             <FileSpreadsheet className="size-4 shrink-0" /> Експорт в Excel
                         </Button>
                         <Button type="button" variant="outline" className="min-h-11 justify-start gap-2 whitespace-normal"

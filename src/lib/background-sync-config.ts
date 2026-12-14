@@ -1,6 +1,13 @@
 import 'server-only';
 import type { Prisma } from '@prisma/client';
 import { isTokenBasedBackgroundSync } from './background-sync-mode';
+import { DEMO_EMAIL } from './google-auth-policy';
+
+// Exclude already scheduled demo-only work as well as new work.
+const notDemoOnlyCompany: Prisma.CompanyWhereInput = { NOT: { userCompanies: {
+    some: { isActive: true, user: { email: DEMO_EMAIL } },
+    none: { isActive: true, user: { email: { not: DEMO_EMAIL } } },
+} } };
 
 function parseList(raw: string | undefined): string[] {
     return [...new Set((raw ?? '').split(',').map((value) => value.trim()).filter(Boolean))];
@@ -38,15 +45,17 @@ export function getBackgroundSyncStatusCompanyWhere(): Prisma.CompanyWhereInput 
 export function getBackgroundSyncCompanyWhere(now = new Date()): Prisma.CompanyWhereInput | null {
     if (process.env.MRNODE_BACKGROUND_SYNC_ENABLED !== '1') return null;
     if (isTokenBasedBackgroundSync()) {
-        return { isActive: true, deletedAt: null, customsToken: { not: null, notIn: [''] } };
+        return { ...notDemoOnlyCompany, isActive: true, deletedAt: null, customsToken: { not: null, notIn: [''] } };
     }
     if (process.env.MRNODE_BACKGROUND_SYNC_ALL_OPTED_IN === '1') {
         return {
+            ...notDemoOnlyCompany,
             isActive: true,
             deletedAt: null,
             customsToken: { not: null, notIn: [''] },
             syncSettings: { path: ['autoSyncEnabled'], equals: true },
         };
     }
-    return getBackgroundSyncPilotCompanyWhere(now);
+    const pilot = getBackgroundSyncPilotCompanyWhere(now);
+    return pilot ? { ...pilot, ...notDemoOnlyCompany } : null;
 }

@@ -7,7 +7,7 @@
 | Архів, пошук, дублікати | `src/actions/declarations.ts` → [підказки для архіву](AI_CONTEXT.md). |
 | Декларація на екрані / PDF / час | [підказки для архіву](AI_CONTEXT.md), блок «Бланк і час». |
 | Звіти, календар, дашборд | `src/app/dashboard/page.tsx` → `src/lib/report-periods.ts`, `src/actions/pilot-overview.ts` або `src/actions/analytics.ts`. |
-| Excel | `src/app/dashboard/archive/export-utils.ts` → `src/app/api/archive/export-extended/route.ts`. |
+| Excel | `src/app/dashboard/archive/export-utils.ts` → `src/app/api/archive/export-extended/route.ts`. У новому архіві кнопка недоступна до завантаження списку дозволених компаній. |
 | Синхронізація й пропуски | `src/lib/background-sync-worker.ts` → `src/lib/background-sync-planner.ts`, `src/lib/background-sync-customs.ts`; екран: `src/app/dashboard/sync/page.tsx`. |
 | Видалення й відновлення МД | `src/actions/deleted-declarations.ts` → `src/lib/declaration-restore-worker.ts`. |
 | Демоакаунт | `src/components/landing/demo-button.tsx` → `src/actions/login.ts`; позначка навчальних даних: `src/app/dashboard/layout-client.tsx`. Перевір вхід із публічної сторінки на ПК і телефоні, архів, Excel і перехід до реєстрації на синтетичних даних. |
@@ -47,7 +47,7 @@
 
 **Дані.** За замовчуванням синтетичні дані, ізольована БД, підмінені зовнішні запити. Робочі перевірки лише в погодженому пілоті. Не коміть реальні декларації, дампи, токени чи `.env`.
 
-**Демо та дати оформлення.** Звірка готовності й заповнення дат для робочих компаній не охоплюють компанії, доступні лише демоакаунту. Для окремих синтетичних подій використовуй `scripts/demo-overview-completion.cjs`: точна демокомпанія, один демовласник, звірка й бекап; жодних запитів до митниці.
+**Демо та дати оформлення.** Звірка готовності й заповнення дат для робочих компаній не охоплюють компанії, доступні лише демоакаунту. Для окремих синтетичних подій використовуй `scripts/demo-overview-completion.cjs`: точна демокомпанія, один демовласник, звірка й бекап; жодних запитів до митниці. Фоновий підбір пропускає навіть уже заплановану роботу для компаній, доступних лише публічному демоакаунту.
 
 **Пілот старих дублів.** [Порядок запуску](scripts/alias-ledger-prototype/GUARDED_ACTIVATION.md). Команда звіряє ID та точну пошту чинного адміністратора так само, як адмінпанель; поле ролі користувача саме по собі не дає доступу. Підтвердження ролі власника компанії та погодження запуску залишаються окремими. Завершення: `src/lib/historical-alias-expiry.ts` → `guarded-historical-alias-activation.integration.test.ts`. Не вважай пілот закритим, доки не записано причину завершення й не прибрано службові зв’язки. Для перегляду без обмежень для колег: `src/lib/owner-duplicate-preview.ts` → `/dashboard/archive/duplicate-preview`. Це окрема симуляція без записів, не вмикай операторський пілот для неї.
 
