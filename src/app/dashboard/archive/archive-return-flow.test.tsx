@@ -278,6 +278,32 @@ it.each(['selected', 'all'] as const)('renders the released archive for %s witho
     await waitFor(() => expect(within(modern).queryByRole('link', { name: 'Деталі' })).not.toBeInTheDocument());
     expect(mocks.page.mock.calls.every(call => JSON.stringify(call[6]) === JSON.stringify(companyIds))).toBe(true);
 }, 15000);
+it('disables Excel until the archive company scope is ready', async () => {
+    history.replaceState({}, '', archivePath);
+    vi.stubGlobal('matchMedia', vi.fn((media: string) => ({
+        matches: false, media, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    })));
+    let finishCompanyList!: (value: { success: boolean; companies: Array<{ id: string; edrpou: string; name: string }> }) => void;
+    mocks.companies.mockImplementationOnce(() => new Promise(resolve => { finishCompanyList = resolve; }));
+    mocks.page.mockResolvedValue({ declarations: [record], total: 1, totalPages: 1 });
+    mocks.excelPreference.mockResolvedValue({ ok: true, storage: 'browser', preset: null });
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ found: 1, ready: 1, skipped: 0 })));
+    vi.spyOn(HTMLDialogElement.prototype, 'showModal').mockImplementation(function () { this.open = true; });
+    vi.spyOn(HTMLDialogElement.prototype, 'close').mockImplementation(function () { this.open = false; });
+
+    render(<main><Archive declarations={[record]} total={1} totalPages={1} activeCompanyId={record.companyId}
+        archiveFormPilot archiveFormRollout archiveReturnUserId="fixture-owner" /></main>);
+    const button = screen.getAllByRole('button', { name: 'Експорт в Excel' })[0];
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(mocks.excelPreference).not.toHaveBeenCalled();
+    finishCompanyList({ success: true, companies: [{ id: record.companyId, edrpou: '00000000', name: 'Демо' }] });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    expect(await screen.findByRole('heading', { name: 'Перед експортом в Excel' })).toBeInTheDocument();
+    expect(mocks.excelPreference).toHaveBeenCalledTimes(1);
+});
+
 it('previews and confirms the frozen combined-company selection with the server token', async () => {
     history.replaceState({}, '', archivePath);
     vi.stubGlobal('matchMedia', vi.fn((media: string) => ({
