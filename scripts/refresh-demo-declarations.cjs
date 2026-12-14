@@ -5,7 +5,7 @@ const { demoDeclarationFixtures } = require('./demo-declaration-fixtures.cjs');
 
 const name = 'ДЕМО: ТОВ "ТрансЛогістик Плюс"';
 const email = 'test@gmail.com';
-const scope = { name, edrpou:'00000000', isActive:true, deletedAt:null, customsToken:null };
+const scope = { name, edrpou:'00000000', isActive:true, deletedAt:null };
 const opts = { maxWait: 5000, timeout: 25000 };
 
 async function refresh(db, { mode = 'preview', asOf, digest, backupAt } = {}) {
@@ -36,6 +36,9 @@ async function refresh(db, { mode = 'preview', asOf, digest, backupAt } = {}) {
         const members = company?.userCompanies;
         if (members?.length !== 1 || members[0].role !== 'OWNER' || !members[0].isActive || members[0].user.email !== email)
             throw Error('company-membership-not-demo-only');
+        if (await tx.syncJob.count({where:{companyId,status:'processing'}}) ||
+            await tx.declarationRestoreJob.count({where:{companyId,status:{in:['queued','processing','running']}}}))
+            throw Error('demo-sync-or-restore-in-progress');
         if (apply) await tx.$queryRaw`SELECT id FROM "Declaration" WHERE "companyId"=${companyId} ORDER BY id FOR UPDATE`;
         const records = await tx.declaration.findMany({
             where:{companyId}, take:31, orderBy:{id:'asc'},
