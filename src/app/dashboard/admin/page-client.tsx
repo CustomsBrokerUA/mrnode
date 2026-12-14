@@ -170,6 +170,9 @@ ${description}`)) return;
           <a href="/dashboard/admin/companies" className="inline-flex min-h-10 items-center rounded-md border border-slate-200 px-4 hover:bg-slate-100 focus-visible:ring-2 focus-visible:ring-brand-teal dark:border-slate-700 dark:hover:bg-slate-800">
             Компанії
           </a>
+          <a href="/dashboard/admin/journal" className="inline-flex min-h-10 items-center rounded-md border border-slate-200 px-4 hover:bg-slate-100 focus-visible:ring-2 focus-visible:ring-brand-teal dark:border-slate-700 dark:hover:bg-slate-800">
+            Журнал адміндій
+          </a>
         </CardContent>
       </Card>
 
