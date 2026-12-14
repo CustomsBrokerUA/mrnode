@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ access: vi.fn(), find: vi.fn(), count: vi.fn(), record: vi.fn(), status: vi.fn(), start: vi.fn() }));
+const mocks = vi.hoisted(() => ({ identity: vi.fn(), access: vi.fn(), find: vi.fn(), count: vi.fn(), record: vi.fn(), status: vi.fn(), start: vi.fn() }));
 vi.mock('server-only', () => ({}));
-vi.mock('@/auth', () => ({ auth: async () => ({ user: { email: 'synthetic@example.invalid' } }) }));
+vi.mock('@/auth', () => ({ auth: mocks.identity }));
 vi.mock('@/lib/db', () => ({ db: { company: { findFirst: mocks.find, count: mocks.count } } }));
 vi.mock('@/lib/company-access', () => ({ getActiveCompanyWithAccess: mocks.access }));
 vi.mock('@/lib/background-sync-worker', () => ({
@@ -12,6 +12,10 @@ vi.mock('@/lib/background-sync-worker', () => ({
 }));
 import { register } from '@/instrumentation';
 import { GET, POST } from '../route';
+const demoExclusion = { userCompanies: {
+    some: { isActive: true, user: { email: 'test@gmail.com' } },
+    none: { isActive: true, user: { email: { not: 'test@gmail.com' } } },
+} };
 const endpoint = 'https://example.invalid/api/background-sync';
 const allowedCode = '0123456789';
 const testCompany = { id: 'session-company', edrpou: allowedCode, isActive: true, deletedAt: null, customsToken: 'test-only' };
@@ -19,6 +23,7 @@ let company = { ...testCompany } as Omit<typeof testCompany, 'deletedAt' | 'cust
 
 beforeEach(() => {
     vi.resetAllMocks();
+    mocks.identity.mockResolvedValue({ user: { email: 'synthetic@example.invalid' } });
     vi.stubEnv('MRNODE_BACKGROUND_SYNC_ENABLED', '1');
     vi.stubEnv('MRNODE_BACKGROUND_SYNC_ALL_WITH_TOKEN', undefined);
     vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_IDS', ' , session-company, session-company, ,');
@@ -102,7 +107,7 @@ it.each([allowedCode, '01234567'])('matches the exact code from the active authe
     mocks.access.mockResolvedValue({ success: true, companyId: company.id, role: 'OWNER' });
     expect(await (await GET()).json()).toEqual({ enabled: true, status: 'syncing' });
     expect(mocks.find).toHaveBeenLastCalledWith({
-        where: { id: company.id, isActive: true, deletedAt: null, OR: [{ edrpou: { in: [code] } }] },
+        where: { id: company.id, isActive: true, deletedAt: null, NOT: demoExclusion, OR: [{ edrpou: { in: [code] } }] },
         select: { id: true, customsToken: false },
     });
     expect(await (await POST(new Request(endpoint, { method: 'POST' }))).json()).toEqual({ enabled: true, status: 'syncing' });
@@ -228,7 +233,7 @@ it('reads no token on GET and shows blocked while retaining the scoped journal w
     });
     expect(mocks.find).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ select: { id: true, customsToken: false } }));
     expect(mocks.count).toHaveBeenCalledExactlyOnceWith({ where: {
-        id: 'session-company', isActive: true, deletedAt: null,
+        id: 'session-company', isActive: true, deletedAt: null, NOT: demoExclusion,
         OR: [{ id: { in: ['session-company'] } }],
         AND: [{ customsToken: { not: null } }, { customsToken: { not: '' } }],
     } });
@@ -250,4 +255,17 @@ it('never sends a tokenless company back to the manual page in token mode', asyn
     company.isActive = false;
     expect(await (await GET()).json()).toEqual({ enabled: true, status: 'blocked' });
     expect(mocks.record).toHaveBeenCalledTimes(1);
+});
+
+
+it.each(['OWNER', 'MEMBER'] as const)('does not queue Customs work for the demo identity with role %s', async (role) => {
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_ALL_WITH_TOKEN', '1');
+    mocks.identity.mockResolvedValue({ user: { email: 'test@gmail.com' } });
+    mocks.access.mockResolvedValue({ success: true, companyId: company.id, role });
+    const result = await POST(new Request(endpoint, { method: 'POST' }));
+    expect(result.status).toBe(200);
+    expect(await result.json()).toEqual({ enabled: true, status: 'idle' });
+    expect(mocks.find).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ select: { id: true, customsToken: false } }));
+    expect(mocks.status).not.toHaveBeenCalled();
+    expect(mocks.record).not.toHaveBeenCalled();
 });

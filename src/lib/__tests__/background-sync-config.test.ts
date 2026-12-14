@@ -6,6 +6,10 @@ import { getBackgroundSyncCompanyWhere, getBackgroundSyncPilotCompanyWhere, getB
 import { getArchiveFormPilotCompanyWhere } from '../archive-form-pilot';
 
 afterEach(() => vi.unstubAllEnvs());
+const demoOnlyFilter = { userCompanies: {
+    some: { isActive: true, user: { email: 'test@gmail.com' } },
+    none: { isActive: true, user: { email: { not: 'test@gmail.com' } } },
+} };
 const now = new Date('2026-12-10T10:00:00Z');
 
 it('does not infer public rollout from a missing or expired pilot scope', () => {
@@ -19,7 +23,7 @@ it('does not infer public rollout from a missing or expired pilot scope', () => 
 
     vi.stubEnv('MRNODE_BACKGROUND_SYNC_ALL_OPTED_IN', '1');
     expect(getBackgroundSyncCompanyWhere(now)).toEqual({
-        isActive: true, deletedAt: null, customsToken: { not: null, notIn: [''] },
+        isActive: true, deletedAt: null, customsToken: { not: null, notIn: [''] }, NOT: demoOnlyFilter,
         syncSettings: { path: ['autoSyncEnabled'], equals: true },
     });
     expect(getBackgroundSyncPilotCompanyWhere(now)).toBeNull();
@@ -48,7 +52,7 @@ it('makes a connected token sufficient only when the separate mode is explicitly
     vi.stubEnv('MRNODE_BACKGROUND_SYNC_ALL_OPTED_IN', '1');
     vi.stubEnv('MRNODE_BACKGROUND_SYNC_PILOT_UNTIL', '2026-12-10T09:00:00Z');
     expect(getBackgroundSyncCompanyWhere(now)).toEqual({
-        isActive: true, deletedAt: null, customsToken: { not: null, notIn: [''] },
+        isActive: true, deletedAt: null, customsToken: { not: null, notIn: [''] }, NOT: demoOnlyFilter,
     });
     expect(getBackgroundSyncStatusCompanyWhere()).toEqual({ isActive: true, deletedAt: null });
     expect(getArchiveFormPilotCompanyWhere(now)).toBeNull();
