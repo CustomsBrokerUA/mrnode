@@ -1,5 +1,6 @@
 'use client';
 
+import { AdminModal } from '../_components/admin-modal';
 import { AdminDeleteDialog } from '../_components/admin-delete-dialog';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -10,11 +11,6 @@ import {
   CardFooter,
   CardHeader,
   CardTitle,
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
   Input,
   Label,
   Table,
@@ -195,8 +191,8 @@ export default function AdminCompaniesPageClient() {
     <div className="w-full max-w-none space-y-4">
       <Card>
         <CardHeader>
-          <CardTitle>Адмін: Компанії (аномалії)</CardTitle>
-          <CardDescription>Компанії без користувачів / без OWNER / з кількома OWNER</CardDescription>
+          <CardTitle>Компанії та доступи</CardTitle>
+          <CardDescription>Знайдіть компанію, перевірте доступи та склад власників.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
@@ -214,7 +210,7 @@ export default function AdminCompaniesPageClient() {
                     checked={onlyNoUsers}
                     onChange={(e) => handleFilterChange(() => setOnlyNoUsers(e.target.checked))}
                   />
-                  0 користувачів
+                  Без користувачів
                 </label>
                 <label className="flex items-center gap-2 rounded-md border border-slate-200 px-3 py-2">
                   <input
@@ -222,7 +218,7 @@ export default function AdminCompaniesPageClient() {
                     checked={onlyNoOwner}
                     onChange={(e) => handleFilterChange(() => setOnlyNoOwner(e.target.checked))}
                   />
-                  без OWNER
+                  Без власника
                 </label>
                 <label className="flex items-center gap-2 rounded-md border border-slate-200 px-3 py-2">
                   <input
@@ -230,7 +226,7 @@ export default function AdminCompaniesPageClient() {
                     checked={onlyMultiOwner}
                     onChange={(e) => handleFilterChange(() => setOnlyMultiOwner(e.target.checked))}
                   />
-                  &gt;1 OWNER
+                  Кілька власників
                 </label>
                 <label className="flex items-center gap-2 rounded-md border border-slate-200 px-3 py-2">
                   <input
@@ -256,68 +252,68 @@ export default function AdminCompaniesPageClient() {
           )}
 
           <div className="rounded-lg border border-slate-200 dark:border-slate-700">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Компанія</TableHead>
-                  <TableHead>Аномалії</TableHead>
-                  <TableHead className="text-right">Користувачі</TableHead>
-                  <TableHead>Власники</TableHead>
-                  <TableHead>Статус</TableHead>
-                  <TableHead className="text-right">Дії</TableHead>
+            <Table role="table" className="block xl:table" aria-label="Компанії">
+              <TableHeader role="rowgroup" className="sr-only xl:not-sr-only xl:table-header-group">
+                <TableRow role="row" className="block xl:table-row">
+                  <TableHead scope="col" role="columnheader">Компанія</TableHead>
+                  <TableHead scope="col" role="columnheader">Аномалії</TableHead>
+                  <TableHead scope="col" role="columnheader" className="text-right">Користувачі</TableHead>
+                  <TableHead scope="col" role="columnheader">Власники</TableHead>
+                  <TableHead scope="col" role="columnheader">Статус</TableHead>
+                  <TableHead scope="col" role="columnheader" className="text-right">Дії</TableHead>
                 </TableRow>
               </TableHeader>
-              <TableBody>
+              <TableBody role="rowgroup" className="block xl:table-row-group">
                 {loading && (
-                  <TableRow>
-                    <TableCell colSpan={6}>Завантаження…</TableCell>
+                  <TableRow role="row" className="block xl:table-row">
+                    <TableCell role="cell" className="block min-w-0 px-3 py-2 wrap-anywhere xl:table-cell xl:p-4" colSpan={6}>Завантаження…</TableCell>
                   </TableRow>
                 )}
 
                 {!loading && data?.companies?.length === 0 && (
-                  <TableRow>
-                    <TableCell colSpan={6}>Нічого не знайдено</TableCell>
+                  <TableRow role="row" className="block xl:table-row">
+                    <TableCell role="cell" className="block min-w-0 px-3 py-2 wrap-anywhere xl:table-cell xl:p-4" colSpan={6}>Нічого не знайдено</TableCell>
                   </TableRow>
                 )}
 
                 {!loading &&
                   data?.companies?.map((c) => (
-                    <TableRow key={c.id}>
-                      <TableCell>
+                    <TableRow role="row" className="block p-2 xl:table-row xl:p-0" key={c.id}>
+                      <TableCell role="cell" className="block min-w-0 px-3 py-2 wrap-anywhere xl:table-cell xl:p-4">
                         <div className="space-y-0.5">
                           <div className="font-medium">{c.name}</div>
                           <div className="text-xs text-slate-500">{c.edrpou}</div>
-                          <div className="text-xs text-slate-400">companyId: {c.id}</div>
+                          
                         </div>
                       </TableCell>
-                      <TableCell>
+                      <TableCell role="cell" className="block min-w-0 px-3 py-2 wrap-anywhere xl:table-cell xl:p-4">
                         <div className="flex flex-wrap gap-2">
                           {c.activeUsersCount === 0 && (
                             <span className="rounded-md border border-red-200 bg-red-50 px-2 py-1 text-xs text-red-700">
-                              0 users
+                              Без користувачів
                             </span>
                           )}
                           {c.ownersCount === 0 && (
                             <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-xs text-amber-800">
-                              no owner
+                              Без власника
                             </span>
                           )}
                           {c.ownersCount > 1 && (
-                            <span className="rounded-md border border-red-200 bg-red-50 px-2 py-1 text-xs text-red-700">
-                              multi-owner
+                            <span className="rounded-md border border-slate-300 bg-slate-100 px-2 py-1 text-xs text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200">
+                              Кілька власників
                             </span>
                           )}
                           {c.activeUsersCount > 0 && c.ownersCount === 1 && (
                             <span className="rounded-md border border-green-200 bg-green-50 px-2 py-1 text-xs text-green-800">
-                              ok
+                              Є власник
                             </span>
                           )}
                         </div>
                       </TableCell>
-                      <TableCell className="text-sm text-right">{c.activeUsersCount}</TableCell>
-                      <TableCell className="text-sm">
+                      <TableCell role="cell" className="block min-w-0 px-3 py-2 wrap-anywhere xl:table-cell xl:p-4 text-sm xl:text-right"><span className="xl:hidden">Активних користувачів: </span>{c.activeUsersCount}</TableCell>
+                      <TableCell role="cell" className="block min-w-0 px-3 py-2 wrap-anywhere xl:table-cell xl:p-4 text-sm">
                         <div className="space-y-1">
-                          <div>{c.ownersCount}</div>
+                          <div><span className="xl:hidden">Власників: </span>{c.ownersCount}</div>
                           {c.ownersCount > 0 && (
                             <div className="text-xs text-slate-600">
                               {c.owners.map((o) => o.user.email).join(', ')}
@@ -325,12 +321,12 @@ export default function AdminCompaniesPageClient() {
                           )}
                         </div>
                       </TableCell>
-                      <TableCell className="text-xs text-slate-600">
+                      <TableCell role="cell" className="block min-w-0 px-3 py-2 wrap-anywhere xl:table-cell xl:p-4 text-xs text-slate-600">
                         <div className={c.deletedAt ? 'text-slate-400' : 'text-slate-700'}>{c.deletedAt ? 'У видалених' : 'Активна'}</div>
-                        <div className="text-[11px] text-slate-400">created: {new Date(c.createdAt).toLocaleString('uk-UA')}</div>
+                        <div className="text-[11px] text-slate-400">Створено: {new Date(c.createdAt).toLocaleString('uk-UA')}</div>
                       </TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex justify-end gap-2">
+                      <TableCell role="cell" className="block min-w-0 px-3 py-2 wrap-anywhere xl:table-cell xl:p-4 xl:text-right">
+                        <div className="flex flex-wrap gap-2 xl:justify-end">
                           <Button variant="outline" onClick={() => openAttach(c.id)} disabled={Boolean(c.deletedAt)}>
                             Привʼязати
                           </Button>
@@ -374,12 +370,8 @@ export default function AdminCompaniesPageClient() {
         </CardFooter>
       </Card>
 
-      <Dialog open={attachOpen} onOpenChange={(o) => (o ? null : closeAttach())}>
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Надати користувачу доступ</DialogTitle>
-            <p className="text-sm text-slate-600 dark:text-slate-300">Зміна ролі не перемикає вибрану компанію.</p>
-          </DialogHeader>
+      <AdminModal open={attachOpen} onDismiss={closeAttach} busy={attachSubmitting} title="Надати користувачу доступ">
+          <p className="mb-4 text-sm text-slate-600 dark:text-slate-300">Зміна ролі не перемикає вибрану компанію.</p>
 
           <div className="space-y-4">
             <div className="space-y-2">
@@ -413,16 +405,15 @@ export default function AdminCompaniesPageClient() {
             )}
           </div>
 
-          <DialogFooter>
-            <Button variant="outline" onClick={closeAttach}>
+          <div className="mt-4 flex flex-wrap justify-end gap-2">
+            <Button variant="outline" onClick={closeAttach} disabled={attachSubmitting}>
               Скасувати
             </Button>
             <Button onClick={submitAttach} disabled={attachSubmitting}>
               {attachSubmitting ? 'Зберігаю…' : 'Зберегти доступ'}
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </div>
+      </AdminModal>
     </div>
   );
 }
