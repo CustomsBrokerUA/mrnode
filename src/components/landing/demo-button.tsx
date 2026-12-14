@@ -1,6 +1,6 @@
 'use client';
 
-import { useTransition } from "react";
+import { useState, useTransition } from "react";
 import { loginAsDemo } from "@/actions/login";
 import { Button, cn } from "@/components/ui";
 import { Loader2, Play } from "lucide-react";
@@ -19,36 +19,36 @@ export function DemoButton({
     text = "Спробувати Демо"
 }: DemoButtonProps) {
     const [isPending, startTransition] = useTransition();
+    const [error, setError] = useState<string>();
 
     const handleDemoLogin = () => {
+        setError(undefined);
         startTransition(async () => {
             const result = await loginAsDemo();
-            if (result?.error) {
-                alert(result.error);
-            }
+            if (result?.error) setError(result.error);
         });
     };
 
-    if (variant === "ghost") {
-        return (
-            <button
-                onClick={handleDemoLogin}
-                disabled={isPending}
-                className={cn(
-                    "hover:text-brand-blue transition-colors disabled:opacity-50 flex items-center gap-2",
-                    className
-                )}
-            >
-                {isPending && <Loader2 className="w-3 h-3 animate-spin" />}
-                {text}
-            </button>
-        );
-    }
-
-    return (
-        <Button
+    const button = variant === "ghost" ? (
+        <button
+            type="button"
             onClick={handleDemoLogin}
             disabled={isPending}
+            aria-busy={isPending}
+            className={cn(
+                "hover:text-brand-blue transition-colors disabled:opacity-50 flex items-center gap-2",
+                className
+            )}
+        >
+            {isPending && <Loader2 aria-hidden="true" className="w-3 h-3 animate-spin" />}
+            {text}
+        </button>
+    ) : (
+        <Button
+            type="button"
+            onClick={handleDemoLogin}
+            disabled={isPending}
+            aria-busy={isPending}
             variant={variant === "primary" ? "primary" : "outline"}
             className={cn(
                 variant === "primary"
@@ -59,11 +59,21 @@ export function DemoButton({
             )}
         >
             {isPending ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 aria-hidden="true" className="mr-2 h-4 w-4 animate-spin" />
             ) : (
-                showIcon && <Play className="mr-2 h-4 w-4 fill-current" />
+                showIcon && <Play aria-hidden="true" className="mr-2 h-4 w-4 fill-current" />
             )}
             {text}
         </Button>
+    );
+    return (
+        <div className="flex min-w-0 flex-col gap-1">
+            {button}
+            {error && (
+                <span role="alert" className="max-w-52 rounded-md bg-red-50 px-2 py-1 text-sm font-medium text-red-800">
+                    {error} Спробуйте ще раз.
+                </span>
+            )}
+        </div>
     );
 }
