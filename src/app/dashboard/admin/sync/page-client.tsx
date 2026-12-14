@@ -1,10 +1,13 @@
 'use client';
 
+import { AdminModal } from '../_components/admin-modal';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, Input, Label, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui';
+import { Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Input, Label, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui';
 import { cancelSyncJobById, getSyncJobErrors, listSyncJobs } from '@/actions/admin-sync';
 
 type SyncJobStatus = 'processing' | 'completed' | 'cancelled' | 'error';
+
+const statusLabels: Record<SyncJobStatus, string> = {'processing': 'В обробці', 'completed': 'Завершено', 'cancelled': 'Скасовано', 'error': 'Помилка'};
 
 type JobsResponse =
   | {
@@ -208,10 +211,10 @@ export default function AdminSyncPageClient() {
                 className="flex h-10 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-teal/50"
               >
                 <option value="all">Всі</option>
-                <option value="processing">processing</option>
-                <option value="completed">completed</option>
-                <option value="cancelled">cancelled</option>
-                <option value="error">error</option>
+                <option value="processing">В обробці</option>
+                <option value="completed">Завершено</option>
+                <option value="cancelled">Скасовано</option>
+                <option value="error">Помилка</option>
               </select>
             </div>
 
@@ -241,56 +244,56 @@ export default function AdminSyncPageClient() {
           )}
 
           <div className="rounded-lg border border-slate-200 dark:border-slate-700">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Статус</TableHead>
-                  <TableHead>Компанія</TableHead>
-                  <TableHead>Період</TableHead>
-                  <TableHead>Прогрес</TableHead>
-                  <TableHead>Помилки</TableHead>
-                  <TableHead className="text-right">Дії</TableHead>
+            <Table role="table" className="block lg:table" aria-label="Завдання синхронізації">
+              <TableHeader role="rowgroup" className="sr-only lg:not-sr-only lg:table-header-group">
+                <TableRow role="row" className="block lg:table-row">
+                  <TableHead scope="col" role="columnheader">Статус</TableHead>
+                  <TableHead scope="col" role="columnheader">Компанія</TableHead>
+                  <TableHead scope="col" role="columnheader">Період</TableHead>
+                  <TableHead scope="col" role="columnheader">Прогрес</TableHead>
+                  <TableHead scope="col" role="columnheader">Помилки</TableHead>
+                  <TableHead scope="col" role="columnheader" className="text-right">Дії</TableHead>
                 </TableRow>
               </TableHeader>
-              <TableBody>
+              <TableBody role="rowgroup" className="block lg:table-row-group">
                 {loading && (
-                  <TableRow>
-                    <TableCell colSpan={6}>Завантаження…</TableCell>
+                  <TableRow role="row" className="block lg:table-row">
+                    <TableCell role="cell" className="block min-w-0 px-3 py-2 wrap-anywhere lg:table-cell lg:p-4" colSpan={6}>Завантаження…</TableCell>
                   </TableRow>
                 )}
 
                 {!loading && data?.jobs?.length === 0 && (
-                  <TableRow>
-                    <TableCell colSpan={6}>Нічого не знайдено</TableCell>
+                  <TableRow role="row" className="block lg:table-row">
+                    <TableCell role="cell" className="block min-w-0 px-3 py-2 wrap-anywhere lg:table-cell lg:p-4" colSpan={6}>Нічого не знайдено</TableCell>
                   </TableRow>
                 )}
 
                 {!loading &&
                   data?.jobs?.map((j) => (
-                    <TableRow key={j.id}>
-                      <TableCell className="font-medium">{j.status}</TableCell>
-                      <TableCell>
+                    <TableRow role="row" className="block p-2 lg:table-row lg:p-0" key={j.id}>
+                      <TableCell role="cell" className="block min-w-0 px-3 py-2 wrap-anywhere lg:table-cell lg:p-4 font-medium">{statusLabels[j.status]}</TableCell>
+                      <TableCell role="cell" className="block min-w-0 px-3 py-2 wrap-anywhere lg:table-cell lg:p-4">
                         <div className="space-y-0.5">
                           <div className="font-medium">{j.company?.name}</div>
                           <div className="text-xs text-slate-500">{j.company?.edrpou}</div>
-                          <div className="text-xs text-slate-400">jobId: {j.id}</div>
+                          
                         </div>
                       </TableCell>
-                      <TableCell className="text-xs text-slate-600">
+                      <TableCell role="cell" className="block min-w-0 px-3 py-2 wrap-anywhere lg:table-cell lg:p-4 text-xs text-slate-600">
                         <div>
                           {new Date(j.dateFrom).toLocaleDateString('uk-UA')} → {new Date(j.dateTo).toLocaleDateString('uk-UA')}
                         </div>
                         <div className="text-[11px] text-slate-400">
-                          created: {new Date(j.createdAt).toLocaleString('uk-UA')}
+                          Створено: {new Date(j.createdAt).toLocaleString('uk-UA')}
                         </div>
                       </TableCell>
-                      <TableCell className="text-xs">
+                      <TableCell role="cell" className="block min-w-0 px-3 py-2 wrap-anywhere lg:table-cell lg:p-4 text-xs">
                         <div>60.1: {j.completedChunks60_1}/{j.totalChunks60_1}</div>
                         <div>61.1: {j.completed61_1}/{j.totalGuids}</div>
                       </TableCell>
-                      <TableCell>
+                      <TableCell role="cell" className="block min-w-0 px-3 py-2 wrap-anywhere lg:table-cell lg:p-4">
                         <div className="flex items-center gap-2">
-                          <div className="text-sm">{j.errorsCount}</div>
+                          <div className="text-sm"><span className="lg:hidden">Помилки: </span>{j.errorsCount}</div>
                           <Button
                             variant="outline"
                             onClick={() => openErrors(j.id)}
@@ -316,15 +319,15 @@ export default function AdminSyncPageClient() {
                           return <div className="mt-2 text-xs text-red-700 line-clamp-2">{j.errorMessage}</div>;
                         })()}
                       </TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex justify-end gap-2">
+                      <TableCell role="cell" className="block min-w-0 px-3 py-2 wrap-anywhere lg:table-cell lg:p-4 text-right">
+                        <div className="flex flex-wrap gap-2 lg:justify-end">
                           <Button
                             variant="outline"
                             className="border-red-300 text-red-700 hover:bg-red-50"
                             onClick={() => handleCancel(j.id)}
                             disabled={j.status !== 'processing'}
                           >
-                            Cancel
+                            Скасувати завдання
                           </Button>
                         </div>
                       </TableCell>
@@ -360,12 +363,8 @@ export default function AdminSyncPageClient() {
         </CardFooter>
       </Card>
 
-      <Dialog open={errorsOpen} onOpenChange={(o) => (o ? null : closeErrors())}>
-        <DialogContent className="max-w-3xl lg:max-w-5xl">
-          <DialogHeader>
-            <DialogTitle>SyncJobError ({errorsJobId || ''})</DialogTitle>
-          </DialogHeader>
-
+      <AdminModal open={errorsOpen} onDismiss={closeErrors} title="Помилки завдання" wide>
+          {errorsJobId && <p className="mb-4 text-xs text-slate-600 wrap-anywhere dark:text-slate-300">Ідентифікатор завдання: {errorsJobId}</p>}
           {errorsLoading && <div>Завантаження…</div>}
           {errorsError && (
             <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{errorsError}</div>
@@ -373,33 +372,33 @@ export default function AdminSyncPageClient() {
 
           {!errorsLoading && errorsData && (
             <div className="rounded-lg border border-slate-200 dark:border-slate-700">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>#</TableHead>
-                    <TableHead>Період</TableHead>
-                    <TableHead>Code</TableHead>
-                    <TableHead>Retry</TableHead>
-                    <TableHead>Message</TableHead>
+              <Table role="table" className="block lg:table" aria-label="Помилки завдання">
+                <TableHeader role="rowgroup" className="sr-only lg:not-sr-only lg:table-header-group">
+                  <TableRow role="row" className="block lg:table-row">
+                    <TableHead scope="col" role="columnheader">#</TableHead>
+                    <TableHead scope="col" role="columnheader">Період</TableHead>
+                    <TableHead scope="col" role="columnheader">Код</TableHead>
+                    <TableHead scope="col" role="columnheader">Повтори</TableHead>
+                    <TableHead scope="col" role="columnheader">Повідомлення</TableHead>
                   </TableRow>
                 </TableHeader>
-                <TableBody>
+                <TableBody role="rowgroup" className="block lg:table-row-group">
                   {errorsData.errors.length === 0 && (
-                    <TableRow>
-                      <TableCell colSpan={5}>Немає помилок</TableCell>
+                    <TableRow role="row" className="block lg:table-row">
+                      <TableCell role="cell" className="block min-w-0 px-3 py-2 wrap-anywhere lg:table-cell lg:p-4" colSpan={5}>Немає помилок</TableCell>
                     </TableRow>
                   )}
                   {errorsData.errors.map((e) => (
-                    <TableRow key={e.id}>
-                      <TableCell>{e.chunkNumber}</TableCell>
-                      <TableCell className="text-xs text-slate-600">
+                    <TableRow role="row" className="block p-2 lg:table-row lg:p-0" key={e.id}>
+                      <TableCell role="cell" className="block min-w-0 px-3 py-2 wrap-anywhere lg:table-cell lg:p-4"><span className="lg:hidden">Частина № </span>{e.chunkNumber}</TableCell>
+                      <TableCell role="cell" className="block min-w-0 px-3 py-2 wrap-anywhere lg:table-cell lg:p-4 text-xs text-slate-600">
                         {new Date(e.dateFrom).toLocaleDateString('uk-UA')} → {new Date(e.dateTo).toLocaleDateString('uk-UA')}
                       </TableCell>
-                      <TableCell className="text-xs">{e.errorCode || '—'}</TableCell>
-                      <TableCell className="text-xs">
-                        {e.retryAttempts} / {e.isRetried ? 'ретраєно' : '—'}
+                      <TableCell role="cell" className="block min-w-0 px-3 py-2 wrap-anywhere lg:table-cell lg:p-4 text-xs"><span className="lg:hidden">Код: </span>{e.errorCode || '—'}</TableCell>
+                      <TableCell role="cell" className="block min-w-0 px-3 py-2 wrap-anywhere lg:table-cell lg:p-4 text-xs">
+                        <span className="lg:hidden">Повтори: </span>{e.retryAttempts} / {e.isRetried ? 'виконано' : '—'}
                       </TableCell>
-                      <TableCell className="text-xs whitespace-pre-wrap">{e.errorMessage}</TableCell>
+                      <TableCell role="cell" className="block min-w-0 px-3 py-2 wrap-anywhere lg:table-cell lg:p-4 text-xs whitespace-pre-wrap">{e.errorMessage}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -407,13 +406,12 @@ export default function AdminSyncPageClient() {
             </div>
           )}
 
-          <DialogFooter>
+          <div className="mt-4 flex justify-end">
             <Button variant="outline" onClick={closeErrors}>
               Закрити
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </div>
+      </AdminModal>
     </div>
   );
 }
