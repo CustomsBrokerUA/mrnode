@@ -21,5 +21,5 @@ it('does not open diagnostic search without a current administrator', async () =
 it('prepares a bounded results page for a verified administrator', async () => {
     admin.mockResolvedValueOnce({ id: 'synthetic-admin' });
     const result = await Page({ searchParams: Promise.resolve({ background: 'failures', backgroundPage: '999', backgroundQuery: '0012' }) });
-    expect(result.props.children[0].props).toMatchObject({ page: 250, onlyFailures: true, query: '0012' });
+    expect(result.props.children.find((child: { type: unknown }) => child.type === health).props).toMatchObject({ page: 250, onlyFailures: true, query: '0012' });
 });

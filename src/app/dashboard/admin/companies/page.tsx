@@ -1,3 +1,4 @@
+import { AdminBackLink } from "../_components/admin-back-link";
 import { auth } from '@/auth';
 import { notFound } from 'next/navigation';
 import AdminCompaniesPageClient from './page-client';
@@ -11,5 +12,5 @@ export default async function AdminCompaniesPage() {
     notFound();
   }
 
-  return <AdminCompaniesPageClient />;
+  return <div className="space-y-4"><AdminBackLink /><AdminCompaniesPageClient /></div>;
 }
