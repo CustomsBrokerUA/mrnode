@@ -7,7 +7,7 @@
 | Архів, пошук, дублікати | `src/actions/declarations.ts` → [підказки для архіву](AI_CONTEXT.md). |
 | Декларація на екрані / PDF / час | [підказки для архіву](AI_CONTEXT.md), блок «Бланк і час». |
 | Звіти, календар, дашборд | `src/app/dashboard/page.tsx` → `src/lib/report-periods.ts`, `src/actions/pilot-overview.ts` або `src/actions/analytics.ts`. |
-| Excel | `src/app/dashboard/archive/export-utils.ts` → `src/app/api/archive/export-extended/route.ts`. |
+| Excel | `src/app/dashboard/archive/export-utils.ts` → `src/app/api/archive/export-extended/route.ts`. У новому архіві кнопка недоступна до завантаження списку дозволених компаній. |
 | Синхронізація й пропуски | `src/lib/background-sync-worker.ts` → `src/lib/background-sync-planner.ts`, `src/lib/background-sync-customs.ts`; екран: `src/app/dashboard/sync/page.tsx`. |
 | Видалення й відновлення МД | `src/actions/deleted-declarations.ts` → `src/lib/declaration-restore-worker.ts`. |
 | Вхід, Google, пароль | `src/auth.ts`; за сценарієм: [Google](docs/GOOGLE_LOGIN.md) або [відновлення](docs/PASSWORD_RECOVERY.md). |
