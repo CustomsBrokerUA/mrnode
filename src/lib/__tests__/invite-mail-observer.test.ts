@@ -36,7 +36,8 @@ describe('independent mail observer', () => {
         expect(combinedMailBannerNotice(manual, state, true, now)).toBeNull();
         expect(combinedMailBannerNotice(null, { ...state, status: 'check-unavailable', incident: 'check-unavailable' }, true, now)?.level).toBe('warning');
         expect(combinedMailBannerNotice(null, { ...state, status: 'not-delivered', incident: 'not-delivered' }, true, now)?.level).toBe('alert');
-        expect(combinedMailBannerNotice(null, state, true, new Date('2026-12-09T07:00Z'))?.level).toBe('warning');
+        expect(combinedMailBannerNotice(null, state, true, new Date('2026-12-09T07:00Z'))).toBeNull();
+        expect(combinedMailBannerNotice(null, state, true, new Date('2026-12-09T07:18Z'))?.level).toBe('warning');
     });
 });
 

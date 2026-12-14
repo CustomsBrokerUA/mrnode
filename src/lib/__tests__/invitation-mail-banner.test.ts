@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { inviteMailBannerNotice } from '@/lib/invitation-mail-banner';
+import { combinedMailBannerNotice, inviteMailBannerNotice } from '@/lib/invitation-mail-banner';
 
 const now = new Date('2026-12-07T16:00:00Z');
 const health = {
@@ -21,5 +21,24 @@ describe('administrator delivery banner', () => {
     });
     it('removes a banner when there is recent confirmed delivery and no active incident', () => {
         expect(inviteMailBannerNotice(health, now)).toBeNull();
+    });
+});
+
+describe('automatic observer confirmation window', () => {
+    const at = (minutes: number) => new Date(now.getTime() + minutes * 60_000);
+    it('does not show a stale warning during a normal recheck window', () => {
+        expect(combinedMailBannerNotice(null, health, true, at(135))).toBeNull();
+        expect(combinedMailBannerNotice(null, health, true, at(175))).toBeNull();
+        expect(combinedMailBannerNotice(null, health, true, at(176))?.level).toBe('warning');
+    });
+    it('keeps a confirmed failure red while waiting for the next confirmation', () => {
+        const failure = { ...health, status: 'not-delivered', incident: 'not-delivered' };
+        expect(combinedMailBannerNotice(null, failure, true, at(135))?.level).toBe('alert');
+        expect(combinedMailBannerNotice(null, failure, true, at(176))?.level).toBe('warning');
+    });
+    it('preserves the manual freshness rule and warning for an unavailable Gmail check', () => {
+        expect(combinedMailBannerNotice({ ...health, lastDeliveredAt: now }, null, false, at(131))?.level).toBe('warning');
+        const failedCheck = { ...health, status: 'check-unavailable', incident: 'check-unavailable' };
+        expect(combinedMailBannerNotice(null, failedCheck, true, at(135))?.text).toContain('Не вдалося перевірити доставку');
     });
 });

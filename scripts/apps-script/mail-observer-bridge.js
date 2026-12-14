@@ -1,9 +1,13 @@
 // Replace the existing watchMail handler; keep its trigger, Gmail alert helpers,
 // OWNER, CANARY_FROM, STATE, and ALERT. No mail content is sent to MRNode.
+const MAILBOX_RECHECK_MS_ = 15 * 60 * 1000;
+
 function watchMail() {
   const now = new Date();
-  if (now.getUTCMinutes() < 16 || now.getUTCHours() % 2 !== 0) return;
-  const hour = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), now.getUTCHours());
+  const hourOfDay = now.getUTCHours();
+  if (hourOfDay % 2 === 0 && now.getUTCMinutes() < 16) return;
+  // The matching even-hour slot stays eligible until the next probe slot.
+  const hour = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), hourOfDay - hourOfDay % 2);
   const slot = new Date(hour).toISOString().slice(0, 13) + 'Z';
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) return;
@@ -13,7 +17,9 @@ function watchMail() {
     const key = props.getProperty('MRNODE_MAIL_OBSERVER_KEY');
     const cleanupEnabled = props.getProperty('MRNODE_MAIL_OBSERVER_TRASH') === '1';
     if (hour < (state.hour || 0)) return;
-    if (hour > (state.hour || 0)) {
+    if (hour > (state.hour || 0)) state = { hour, incident: state.incident || null, pendingNotice: state.pendingNotice };
+    if (state.found?.mailbox !== 'inbox' &&
+        now.getTime() - (state.checkedAt || 0) >= MAILBOX_RECHECK_MS_) {
       let found;
       try {
         verifyMailboxConnection();
@@ -21,19 +27,49 @@ function watchMail() {
       } catch (_) {
         found = { mailbox: 'unavailable' };
       }
-      const prev = state.incident || null;
       const outcome = found.mailbox;
-      let incident = prev;
-      let notice = null;
-      if (outcome === 'inbox') { incident = null; if (prev) notice = 'recovered'; }
-      else if (!prev || (prev === 'unavailable' && outcome !== 'unavailable')) { incident = outcome; notice = outcome; }
-      if (notice) sendAlert_('MRNode: ' + (notice === 'recovered' ? 'доставку відновлено' : 'перевірка пошти'),
-        'MRNode: ' + ALERT[notice] + ' Перевірка ' + slot + '.');
-      state = { hour, incident, found, synced: false };
+      const confirmed = state.found?.mailbox;
+      const checkedAt = now.getTime();
+      if (outcome === 'missing' && confirmed !== 'missing' && !state.missingAt) {
+        // A negative search is provisional. Wait for a second successful search.
+        state = { ...state, checkedAt, missingAt: checkedAt };
+        console.log('MRNode canary ' + slot + ': awaiting recheck');
+      } else if (outcome === 'unavailable' && (confirmed === 'spam' || confirmed === 'missing')) {
+        // A temporary Gmail failure must not overwrite the confirmed result.
+        state = { ...state, checkedAt, missingAt: null };
+      } else {
+        const prev = state.incident || null;
+        let incident = prev;
+        let notice = null;
+        if (outcome === 'inbox') {
+          incident = null;
+          if (prev) notice = 'recovered';
+        } else if (!prev || (prev === 'unavailable' && outcome !== 'unavailable')) {
+          incident = outcome;
+          notice = outcome;
+        }
+        const pendingNotice = notice === 'recovered' && state.pendingNotice?.kind === prev
+          ? null // Do not send a recovery notice for a failure that was never notified.
+          : notice ? { kind: notice, slot } : state.pendingNotice;
+        const unchanged = outcome === confirmed && found.receivedAt === state.found?.receivedAt;
+        state = { ...state, checkedAt, missingAt: null, incident, found, pendingNotice, synced: unchanged && state.synced };
+        console.log('MRNode canary ' + slot + ': ' + outcome);
+      }
       props.setProperty(STATE, JSON.stringify(state));
-      console.log('MRNode canary ' + slot + ': ' + outcome);
     }
 
+    if (state.pendingNotice) {
+      const notice = state.pendingNotice;
+      try {
+        sendAlert_('MRNode: ' + (notice.kind === 'recovered' ? 'доставку відновлено' : 'перевірка пошти'),
+          'MRNode: ' + ALERT[notice.kind] + ' Перевірка ' + notice.slot + '.');
+        state.pendingNotice = null;
+        props.setProperty(STATE, JSON.stringify(state));
+      } catch (_) {
+        // A Gmail send error must not prevent reporting mailbox status to MRNode.
+        console.warn('MRNode: alert not confirmed');
+      }
+    }
     if (!/^[a-f0-9]{64}$/.test(key || '') || !state.found) return;
     const found = state.found;
     if (!state.synced) {

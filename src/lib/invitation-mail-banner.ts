@@ -1,5 +1,8 @@
 export const MAIL_MONITOR_URL = "/dashboard/admin/mail-check";
 const MAX_AGE_MS = 2 * 60 * 60_000 + 10 * 60_000;
+// The first eligible trigger can be one tick later than in the previous slot.
+// Confirmation takes another tick, or two if the next one starts just under 15 minutes later.
+const AUTOMATIC_MAX_AGE_MS = MAX_AGE_MS + (15 + 2 * 15) * 60_000;
 
 const incidentMessages: Record<string, string> = {
     "provider-rejected": "Не вдалося надіслати контрольний лист через Resend.",
@@ -33,7 +36,7 @@ type BannerHealth = NonNullable<Parameters<typeof inviteMailBannerNotice>[0]>;
 export function combinedMailBannerNotice(manual: BannerHealth | null, automatic: BannerHealth | null,
     bridgeEnabled: boolean, now = new Date()): InviteMailBannerNotice | null {
     if (!bridgeEnabled) return inviteMailBannerNotice(manual, now);
-    const stale = !automatic || now.getTime() - automatic.observedAt.getTime() > MAX_AGE_MS;
+    const stale = !automatic || now.getTime() - automatic.observedAt.getTime() > AUTOMATIC_MAX_AGE_MS;
     // Starting a manual check is not a new verdict.
     if (manual && manual.status !== 'waiting' && (!automatic || manual.observedAt > automatic.observedAt)) {
         const notice = inviteMailBannerNotice(manual, now);
