@@ -1,10 +1,11 @@
 'use client';
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { DeclarationWithRawData } from '../types';
 
 interface UseArchiveSelectionProps {
     paginatedDocs: DeclarationWithRawData[];
+    selectionScope: string;
 }
 
 /**
@@ -21,32 +22,38 @@ interface UseArchiveSelectionProps {
  * - `handleSelectOne` - функція для виділення/зняття виділення однієї
  * - `clearSelection` - функція для очищення виділення
  */
-export function useArchiveSelection({ paginatedDocs }: UseArchiveSelectionProps) {
-    const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+const emptySelection = new Set<string>();
+
+export function useArchiveSelection({ paginatedDocs, selectionScope }: UseArchiveSelectionProps) {
+    const [selection, setSelection] = useState(() => ({ scope: selectionScope, ids: emptySelection }));
+    const selectedIds = selection.scope === selectionScope ? selection.ids : emptySelection;
+    useEffect(() => {
+        setSelection(previous => previous.scope === selectionScope ? previous : { scope: selectionScope, ids: emptySelection });
+    }, [selectionScope]);
 
     const handleSelectAll = useCallback((checked: boolean) => {
         if (checked) {
-            setSelectedIds(new Set(paginatedDocs.map(doc => doc.id)));
+            setSelection({ scope: selectionScope, ids: new Set(paginatedDocs.map(doc => doc.id)) });
         } else {
-            setSelectedIds(new Set());
+            setSelection({ scope: selectionScope, ids: emptySelection });
         }
-    }, [paginatedDocs]);
+    }, [paginatedDocs, selectionScope]);
 
     const handleSelectOne = useCallback((id: string, checked: boolean) => {
-        setSelectedIds(prev => {
-            const newSelected = new Set(prev);
+        setSelection(prev => {
+            const newSelected = new Set(prev.scope === selectionScope ? prev.ids : emptySelection);
             if (checked) {
                 newSelected.add(id);
             } else {
                 newSelected.delete(id);
             }
-            return newSelected;
+            return { scope: selectionScope, ids: newSelected };
         });
-    }, []);
+    }, [selectionScope]);
 
     const clearSelection = useCallback(() => {
-        setSelectedIds(new Set());
-    }, []);
+        setSelection(previous => previous.scope === selectionScope ? { scope: selectionScope, ids: emptySelection } : previous);
+    }, [selectionScope]);
 
     return {
         selectedIds,

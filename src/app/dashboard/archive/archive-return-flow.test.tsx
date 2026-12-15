@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
     download: vi.fn(),
     excelPreference: vi.fn(),
     deletePeriod: vi.fn(),
+    deleteOne: vi.fn(),
+    deleteRows: vi.fn(),
     refresh: vi.fn(),
 }));
 
@@ -40,7 +42,7 @@ vi.mock('@/actions/declarations', () => ({
     getDeclarationsPaginated: mocks.page,
     getArchiveStatistics: vi.fn(),
     getArchiveAutocompleteSuggestions: mocks.suggestions,
-    deleteDeclaration: vi.fn(), deleteDeclarationsByIds: vi.fn(), deleteDeclarationsByPeriod: mocks.deletePeriod,
+    deleteDeclaration: mocks.deleteOne, deleteDeclarationsByIds: mocks.deleteRows, deleteDeclarationsByPeriod: mocks.deletePeriod,
 }));
 vi.mock('@/actions/excel-preferences', () => ({ getExcelPreference: mocks.excelPreference }));
 vi.mock('@/actions/company-settings', () => ({
@@ -403,4 +405,50 @@ it('does not offer deletion by period while viewing more than one company', asyn
     await waitFor(() => expect(mocks.page.mock.lastCall?.[6]).toEqual(companies.map(c => c.id)));
     for (const button of screen.getAllByRole('button', { name: 'Видалити за період' })) expect(button).toBeDisabled();
     expect(mocks.deletePeriod).not.toHaveBeenCalled();
+});
+
+it('names the row company and blocks mixed-company deletion from the same page', async () => {
+    vi.stubGlobal('matchMedia', vi.fn((media: string) => ({
+        matches: false, media, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    })));
+    const companies = [
+        { id: record.companyId, edrpou: '00000000', name: 'Компанія А', role: 'OWNER' },
+        { id: 'fixture-client', edrpou: '00000001', name: 'Компанія Б', role: 'MEMBER' },
+    ];
+    const foreign = { ...record, id: 'other-row', companyId: companies[1].id, mrn: '26UA209000000987D0', xmlData: null };
+    localStorage.setItem('companyFilter', JSON.stringify({ mode: 'all', selectedCompanyIds: companies.map(c => c.id) }));
+    mocks.companies.mockResolvedValue({ success: true, companies });
+    mocks.page.mockResolvedValue({ declarations: [record, foreign], total: 2, totalPages: 1 });
+    mocks.deleteOne.mockResolvedValue({ success: true });
+    mocks.deleteRows.mockResolvedValue({ success: true, count: 1 });
+    const approve = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    render(<Archive declarations={[record]} activeCompanyId={record.companyId} archiveFormPilot archiveFormRollout />);
+    const foreignDeletes = await screen.findAllByRole('button', { name: 'Видалити ' + foreign.mrn });
+    await waitFor(() => expect(foreignDeletes[0]).toBeEnabled());
+    fireEvent.click(foreignDeletes[0]);
+    expect(approve).toHaveBeenLastCalledWith(expect.stringContaining('Компанія Б'));
+    expect(mocks.deleteOne).not.toHaveBeenCalled();
+
+    const foreignBox = screen.getAllByRole('checkbox', { name: 'Вибрати ' + foreign.mrn })[0];
+    fireEvent.click(foreignBox);
+    fireEvent.click(screen.getAllByRole('checkbox', { name: 'Вибрати ' + sampleMrn })[0]);
+    expect(screen.getByText('Для видалення виберіть декларації однієї компанії.')).toBeVisible();
+    for (const button of screen.getAllByRole('button', { name: 'Видалити вибрані (2)' })) expect(button).toBeDisabled();
+    expect(mocks.deleteRows).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getAllByRole('checkbox', { name: 'Вибрати ' + sampleMrn })[0]);
+    approve.mockReturnValue(true);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Видалити вибрані (1)' })[0]);
+    await waitFor(() => expect(mocks.deleteRows).toHaveBeenCalledWith([foreign.id], foreign.companyId));
+    expect(approve).toHaveBeenLastCalledWith(expect.stringContaining('Компанія Б'));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Видалити вибрані (1)' })).not.toBeInTheDocument());
+
+    // The pending query must not carry checked IDs into a new result set.
+    fireEvent.click(foreignBox);
+    expect(screen.getAllByRole('button', { name: 'Видалити вибрані (1)' }).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Змінити напрямок сортування' }));
+    expect(screen.queryByRole('button', { name: 'Видалити вибрані (1)' })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Видалити ' + foreign.mrn })[0]).toBeEnabled());
+    fireEvent.click(screen.getAllByRole('button', { name: 'Видалити ' + foreign.mrn })[0]);
+    await waitFor(() => expect(mocks.deleteOne).toHaveBeenCalledWith(foreign.id, foreign.companyId));
 });

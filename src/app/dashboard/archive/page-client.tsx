@@ -8,7 +8,6 @@ import ExcelExportPreview from './components/archive-modals/excel-export-preview
 import { Button, Input, cn } from "@/components/ui";
 import { Search, FileSpreadsheet, Settings2, Eye, Trash2, Calendar, ChevronLeft, ChevronRight, ArrowUpDown, ArrowUp, ArrowDown, SlidersHorizontal, X, Download, RotateCcw, Table, LayoutGrid, List } from "lucide-react";
 // No router needed - all state is client-side
-import { deleteDeclaration, deleteDeclarationsByIds, deleteDeclarationsByPeriod } from "@/actions/declarations";
 import { getArchiveStatistics } from "@/actions/declarations";
 import { getDeclarationsPaginated } from "@/actions/declarations";
 import { getArchiveStatsSettings, updateArchiveStatsSettings } from "@/actions/company-settings";
@@ -345,6 +344,9 @@ export default function ArchivePageClient({
         page: currentPage, pageSize: itemsPerPage, sortColumn, sortDirection,
     });
 
+    const rowSelectionScope = JSON.stringify([archiveSelectionKey, activeTab, readReturnQuery()]);
+    const [loadedRowSelectionScope, setLoadedRowSelectionScope] = useState(rowSelectionScope);
+
     const getArchiveDetailAnchor = (id: string) =>
         Array.from(archiveRoot.current?.querySelectorAll<HTMLElement>('[data-archive-detail]') ?? [])
             .find(button => button.dataset.archiveDetail === id && button.getClientRects().length > 0);
@@ -374,7 +376,10 @@ export default function ArchivePageClient({
             !filterCarrier && !filterBank && !filterContractHolder && !filterHSCode && !filterDeclarationType;
         const requested = readReturnQuery();
         if (mayReuseSeed.current && !pendingArchiveScroll.current && pilotLayout && (initialCompanyId ? archiveSelectionKey === archiveCompanySelectionKey(activeCompanyId, [initialCompanyId]) : singleActiveScope) && emptyFilters && backgroundSyncVersion === 0 &&
-            currentPage === 1 && itemsPerPage === 20 && sortColumn === null && sortDirection === 'desc') return;
+            currentPage === 1 && itemsPerPage === 20 && sortColumn === null && sortDirection === 'desc') {
+            setLoadedRowSelectionScope(rowSelectionScope);
+            return;
+        }
         mayReuseSeed.current = false;
         let cancelled = false;
         let firstFrame = 0;
@@ -447,6 +452,7 @@ export default function ArchivePageClient({
                         if (Array.isArray(decls) || archiveFormRollout) {
                             setLoadedDeclarations(Array.isArray(decls) ? decls : []);
                             setLoadedSelectionKey(archiveSelectionKey);
+                            setLoadedRowSelectionScope(rowSelectionScope);
                         }
 
                         if (Number.isFinite(total)) {
@@ -512,6 +518,7 @@ export default function ArchivePageClient({
         sortColumn,
         sortDirection,
         sanitizedSelectedCompanyIds,
+        rowSelectionScope,
     ]);
 
     const companyFilteredDeclarations = useMemo(() => {
@@ -648,7 +655,7 @@ export default function ArchivePageClient({
         sanitizedSelectedCompanyIds,
     ]);
 
-    const paginatedDocs = sortedDocs;
+    const paginatedDocs: DeclarationWithRawData[] = sortedDocs;
     const totalItems = selectionPending ? 0 : serverTotal;
     const totalPages = selectionPending ? 0 : serverTotalPages;
     const startIndex = (currentPage - 1) * itemsPerPage;
@@ -656,13 +663,42 @@ export default function ArchivePageClient({
 
     // No URL syncing - all state is managed client-side
 
-    // Selection management using hook (must be after pagination)
+    // A destructive action must refer to records from this loaded page, not a
+    // previous query or a company stored in the navigation header.
+    const rowsReady = companySelectionReady && !selectionPending && !isRestoringArchive &&
+        !archiveLoadError && !isListLoading && loadedRowSelectionScope === rowSelectionScope;
     const { selectedIds, handleSelectAll, handleSelectOne, clearSelection } = useArchiveSelection({
-        paginatedDocs
+        paginatedDocs: rowsReady ? paginatedDocs : [],
+        selectionScope: rowSelectionScope,
     });
-
-    // Delete management using hook
     const { isDeleting, handleDeleteOne, handleDeleteSelected, handleDeleteByPeriod } = useArchiveDelete();
+    const rowsById = useMemo(() => new Map(paginatedDocs.map(doc => [doc.id, doc])), [paginatedDocs]);
+    const writableCompanies = useMemo(() => new Map(deleteCompanies
+        .filter(c => c.role === 'OWNER' || c.role === 'MEMBER')
+        .map(c => [c.id, c])), [deleteCompanies]);
+    const rowCompany = (id: string) => {
+        const companyId = rowsById.get(id)?.companyId;
+        return rowsReady && companyId ? writableCompanies.get(companyId) : undefined;
+    };
+    const selectedCompanies = new Set([...selectedIds].map(id => rowsById.get(id)?.companyId));
+    const selectedCompany = selectedCompanies.size === 1
+        ? rowCompany(selectedIds.values().next().value ?? '') : undefined;
+    const selectedDeleteHint = selectedCompanies.size > 1
+        ? 'Для видалення виберіть декларації однієї компанії.'
+        : 'Вибрані декларації мають бути на цій сторінці й доступні для видалення.';
+    const deleteOne = (id: string, mdNumber: string) => {
+        const company = rowCompany(id);
+        if (company && !isDeleting) void handleDeleteOne(id, mdNumber, company, clearSelection);
+    };
+    const deleteSelected = () => {
+        if (selectedCompany && !isDeleting) void handleDeleteSelected(selectedIds, selectedCompany, clearSelection);
+    };
+    const selectCurrentPage = (checked: boolean) => {
+        if (rowsReady && !isDeleting) handleSelectAll(checked);
+    };
+    const selectCurrentRow = (id: string, checked: boolean) => {
+        if (rowsReady && !isDeleting && rowsById.has(id)) handleSelectOne(id, checked);
+    };
 
     // ============================================
     // OLD CODE - REMOVED (moved to hooks)
@@ -1266,10 +1302,12 @@ export default function ArchivePageClient({
                 </details>
             )}
             {archiveFormPilot && selectedIds.size > 0 && (
-                <Button type="button" variant="outline" className="min-h-11 gap-2 text-red-700 sm:hidden"
-                    onClick={() => handleDeleteSelected(selectedIds, clearSelection)} disabled={isDeleting}>
-                    <Trash2 className="size-4" /> Видалити вибрані ({selectedIds.size})
-                </Button>
+                <div className="sm:hidden">
+                    <Button type="button" variant="outline" className="min-h-11 gap-2 text-red-700"
+                        onClick={deleteSelected} disabled={!selectedCompany || isDeleting}>
+                        <Trash2 className="size-4" /> Видалити вибрані ({selectedIds.size})
+                    </Button>
+                </div>
             )}
 
             {!pilotLayout && activeTab === 'list61' && statsContent}
@@ -1409,8 +1447,8 @@ export default function ArchivePageClient({
                             <Button
                                 variant="outline"
                                 className="gap-2 text-red-600 hover:text-red-700 hover:bg-red-50"
-                                onClick={() => handleDeleteSelected(selectedIds, clearSelection)}
-                                disabled={isDeleting}
+                                onClick={deleteSelected}
+                                disabled={!selectedCompany || isDeleting}
                             >
                                 <Trash2 className="w-4 h-4" />
                                 Видалити вибрані ({selectedIds.size})
@@ -1650,6 +1688,9 @@ export default function ArchivePageClient({
             {archiveLoadError && <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">
                 Не вдалося оновити список. Змініть фільтр або оновіть сторінку.
             </p>}
+            {selectedIds.size > 0 && !selectedCompany && (
+                <p role="status" className="text-sm text-slate-600 dark:text-slate-300">{selectedDeleteHint}</p>
+            )}
             {/* Main List View */}
             <div className="bg-white rounded-lg border border-slate-200">
                 {archiveReturnEnabled && isRestoringArchive ? (
@@ -1660,9 +1701,9 @@ export default function ArchivePageClient({
                     <ResponsivePilotView viewMode={viewMode} docs={paginatedDocs}
                         groups={groupByDate ? paginatedGroupedDocs : null}
                         selectedIds={selectedIds} selectAllRef={selectAllCheckboxRef}
-                        allSelected={allSelected} selectAll={handleSelectAll} selectOne={handleSelectOne}
+                        allSelected={allSelected} selectAll={selectCurrentPage} selectOne={selectCurrentRow}
                         sortColumn={sortColumn} sortDirection={sortDirection} onSort={handleSort}
-                        onDelete={handleDeleteOne} isDeleting={isDeleting} onOpenDetails={onOpenPilotDetails} />
+                        onDelete={deleteOne} canDelete={id => Boolean(rowCompany(id))} isDeleting={isDeleting} onOpenDetails={onOpenPilotDetails} />
                 ) : <>
                 {viewMode === 'table' && (
                     <TableView
@@ -1675,13 +1716,13 @@ export default function ArchivePageClient({
                         selectedIds={selectedIds}
                         selectAllCheckboxRef={selectAllCheckboxRef}
                         allSelected={allSelected}
-                        handleSelectAll={handleSelectAll}
-                        handleSelectOne={handleSelectOne}
+                        handleSelectAll={selectCurrentPage}
+                        handleSelectOne={selectCurrentRow}
                         handleSort={handleSort}
                         sortColumn={sortColumn}
                         sortDirection={sortDirection}
                         onPreview={openPreview}
-                        onDelete={handleDeleteOne}
+                        onDelete={deleteOne} canDelete={id => Boolean(rowCompany(id))}
                         isDeleting={isDeleting}
                         declarations={declarations}
                         searchTerm={searchTerm}
@@ -1698,7 +1739,7 @@ export default function ArchivePageClient({
                         groupByDate={groupByDate}
                         useVirtualization={useVirtualization}
                         selectedIds={selectedIds}
-                        handleSelectOne={handleSelectOne}
+                        handleSelectOne={selectCurrentRow}
                         onPreview={openPreview}
                         declarations={declarations}
                     />
@@ -1715,7 +1756,7 @@ export default function ArchivePageClient({
                         groupByDate={groupByDate}
                         useVirtualization={useVirtualization && !mobileFilterPilot}
                         selectedIds={selectedIds}
-                        handleSelectOne={handleSelectOne}
+                        handleSelectOne={selectCurrentRow}
                         onPreview={openPreview}
                         onOpenDetails={mobileFilterPilot ? onOpenPilotDetails : undefined}
                         declarations={declarations}

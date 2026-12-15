@@ -17,6 +17,7 @@ interface VirtualizedTableViewProps {
     onPreview: (doc: DeclarationWithRawData) => void;
     onDelete: (id: string, mdNumber: string) => void;
     isDeleting: boolean;
+    canDelete?: (id: string) => boolean;
     containerHeight?: number;
     rowHeight?: number;
 }
@@ -33,6 +34,7 @@ export default function VirtualizedTableView({
     onSelectOne,
     onPreview,
     onDelete,
+    canDelete,
     isDeleting,
     containerHeight = 600,
     rowHeight = 60,
@@ -253,7 +255,7 @@ export default function VirtualizedTableView({
                                             e.stopPropagation();
                                             onDelete(doc.id, mdNumber);
                                         }}
-                                        disabled={isDeleting}
+                                        disabled={isDeleting || (canDelete ? !canDelete(doc.id) : false)}
                                         className="gap-1 text-red-600 hover:text-red-700 hover:bg-red-50"
                                     >
                                         <Trash2 className="w-4 h-4" />

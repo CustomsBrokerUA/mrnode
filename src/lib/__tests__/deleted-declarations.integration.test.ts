@@ -92,6 +92,35 @@ describe.runIf(enabled)('deletion markers and selected restore on isolated Postg
         expect(await db.deletedDeclaration.count({ where: { companyId: other, mrn: 'SYNTH-PERIOD-B' } })).toBe(1);
     });
 
+    it('deletes only explicitly named archive rows as member and refuses partial or stale selections', async () => {
+        const { deleteDeclaration, deleteDeclarationsByIds } = await import('@/actions/declarations');
+        const add = (companyId: string, mrn: string) => db.declaration.create({ data: { companyId, mrn, date: oldDate } });
+        const active = await add(company, 'SYNTH-ROW-A');
+        const [one, two, three, hidden] = await Promise.all([
+            add(other, 'SYNTH-ROW-B1'), add(other, 'SYNTH-ROW-B2'), add(other, 'SYNTH-ROW-B3'), add(other, '25TS-ROW-HIDDEN'),
+        ]);
+        await db.userCompany.create({ data: { userId: owner, companyId: other, isActive: true, role: 'VIEWER' } });
+        const membership = { userId_companyId: { userId: owner, companyId: other } };
+        expect(await deleteDeclaration(one.id, '')).toHaveProperty('error');
+        expect(await deleteDeclaration(one.id, company)).toHaveProperty('error');
+        expect(await deleteDeclaration(one.id, other)).toHaveProperty('error');
+        await db.userCompany.update({ where: membership, data: { isActive: false, role: 'MEMBER' } });
+        expect(await deleteDeclarationsByIds([two.id, three.id], other)).toHaveProperty('error');
+        await db.userCompany.update({ where: membership, data: { isActive: true } });
+        expect(await deleteDeclarationsByIds([one.id, active.id], other)).toHaveProperty('error');
+        expect(await deleteDeclarationsByIds([one.id, 'missing-row'], other)).toHaveProperty('error');
+        expect(await deleteDeclarationsByIds([one.id, hidden.id], other)).toHaveProperty('error');
+        expect(await db.deletedDeclaration.count({ where: { companyId: other } })).toBe(0);
+        expect(await db.declaration.count({ where: { companyId: other } })).toBe(4);
+        expect(await deleteDeclaration(one.id, other)).toEqual({ success: true });
+        expect(await deleteDeclarationsByIds([two.id, two.id, three.id], other)).toEqual({ success: true, count: 2 });
+        expect(await db.declaration.count({ where: { id: { in: [active.id, hidden.id] } } })).toBe(2);
+        expect(await db.deletedDeclaration.count({ where: { companyId: other } })).toBe(3);
+        expect(mocks.access).not.toHaveBeenCalled();
+        expect(mocks.details).not.toHaveBeenCalled();
+        expect(mocks.list).not.toHaveBeenCalled();
+    });
+
     it('keeps automatic list identity company-local, avoids normalized duplicates and does not merge conflicts', async () => {
         const {loadBackgroundSyncList}=await import('../background-sync-customs');
         const existing=await db.declaration.create({data:{companyId:company,customsId:'  MIXED_GUID  ',mrn:' synth-a ',

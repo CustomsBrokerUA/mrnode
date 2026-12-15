@@ -27,6 +27,7 @@ interface TableViewProps {
     onPreview: (doc: DeclarationWithRawData) => void;
     onDelete: (id: string, mdNumber: string) => void;
     isDeleting: boolean;
+    canDelete?: (id: string) => boolean;
     declarations: (DeclarationWithRawData | Declaration)[];
     searchTerm: string;
 }
@@ -52,6 +53,7 @@ export default function TableView({
     sortDirection,
     onPreview,
     onDelete,
+    canDelete,
     isDeleting,
     declarations,
     searchTerm,
@@ -242,7 +244,7 @@ export default function TableView({
                                 e.stopPropagation();
                                 onDelete(doc.id, mdNumber);
                             }}
-                            disabled={isDeleting}
+                            disabled={isDeleting || (canDelete ? !canDelete(doc.id) : false)}
                             className="gap-1 text-red-600 hover:text-red-700 hover:bg-red-50"
                         >
                             <Trash2 className="w-4 h-4" />
@@ -458,6 +460,7 @@ export default function TableView({
                                     onSelectOne={handleSelectOne}
                                     onPreview={onPreview}
                                     onDelete={onDelete}
+                                    canDelete={canDelete}
                                     isDeleting={isDeleting}
                                     containerHeight={600} // Will be calculated dynamically inside component
                                     rowHeight={60}

@@ -23,6 +23,7 @@ type Props = {
     onDelete: (id: string, number: string) => void;
     onOpenDetails?: (id: string) => void;
     isDeleting: boolean;
+    canDelete?: (id: string) => boolean;
 };
 
 const number = new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 2 });
@@ -57,7 +58,7 @@ export function pilotArchiveRow(doc: DeclarationWithRawData) {
 }
 
 export default function ResponsivePilotView(props: Props) {
-    const { docs, groups, selectedIds, selectOne, onDelete, isDeleting } = props;
+    const { docs, groups, selectedIds, selectOne, onDelete, isDeleting, canDelete } = props;
     const entries = groups ?? [{ group: 'all', label: '', docs }];
     const sort = columns.some(([key]) => key === props.sortColumn) ? props.sortColumn! : 'registeredDate';
     const selected = (doc: DeclarationWithRawData, md: string) => (
@@ -67,7 +68,7 @@ export default function ResponsivePilotView(props: Props) {
     const actions = (doc: DeclarationWithRawData, md: string) => (
         <div className={styles.actions}>
             <Link href={`/dashboard/archive/${encodeURIComponent(doc.id)}`} prefetch={false} onNavigate={() => props.onOpenDetails?.(doc.id)}>Деталі</Link>
-            <button type="button" onClick={() => onDelete(doc.id, md)} disabled={isDeleting}
+            <button type="button" onClick={() => onDelete(doc.id, md)} disabled={isDeleting || (canDelete ? !canDelete(doc.id) : false)}
                 aria-label={`Видалити ${md}`} title="Видалити">
                 <Trash2 size={16} aria-hidden="true" />
             </button>
