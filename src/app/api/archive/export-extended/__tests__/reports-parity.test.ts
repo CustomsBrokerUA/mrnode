@@ -5,9 +5,11 @@ import { getDeclarationsPaginated, getArchiveStatistics } from '@/actions/declar
 import { getDashboardAnalytics } from '@/actions/analytics';
 import { clearAllStatisticsCache } from '@/lib/statistics-cache';
 import { GET } from '../route';
+import { archivePageFixture } from './archive-page-fixture';
 
 const m = vi.hoisted(() => ({
     pilot: vi.fn(),
+    archivePage: vi.fn(),
     companySettings: vi.fn(),
     declaration: { count: vi.fn(), findMany: vi.fn(), groupBy: vi.fn(async () => []) },
     summary: { aggregate: vi.fn(), groupBy: vi.fn(async () => []) },
@@ -22,6 +24,10 @@ vi.mock('@/auth', () => ({ auth: async () => ({ user: { email: 'test@example.inv
 vi.mock('@/lib/company-access', () => ({
     getActiveCompanyWithAccess: async () => ({ success: true, companyId: 'test-company' }),
     filterAllowedCompanyIds: async (ids: string[]) => ids.filter(x => ['test-company', 'other-company'].includes(x)),
+}));
+vi.mock('@/lib/multi-company-archive', async importOriginal => ({
+    ...await importOriginal<typeof import('@/lib/multi-company-archive')>(),
+    readCompanyScopedArchivePage: m.archivePage,
 }));
 vi.mock('@/lib/nbu-api', () => ({ getUSDExchangeRateForDate: async () => 40 }));
 vi.mock('@/lib/db', () => ({ db: {
@@ -56,7 +62,8 @@ function row(id: string, day: number, curr: string, invoice: number, parts: numb
     };
 }
 function useRows(rows: ReturnType<typeof row>[]) {
-    const select = (where: any) => rows.filter(row=>match(row,where));
+    m.archivePage.mockImplementation(archivePageFixture(rows));
+    const select = (where: any) => rows.filter(row=>match(row,where?.id?.in ? {id: where.id, companyId: where.companyId} : where));
     m.declaration.count.mockImplementation(async ({ where }) => select(where).length);
     m.declaration.findMany.mockImplementation(async ({ where, take, skip=0, cursor }) => {
         const chosen = select(where);
