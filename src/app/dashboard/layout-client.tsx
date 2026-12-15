@@ -35,6 +35,7 @@ const sidebarItems = [
     { icon: FileText, label: "Архів МД", href: "/dashboard/archive" },
     { icon: RefreshCw, label: "Синхронізація", href: "/dashboard/sync" },
     { icon: Settings, label: "Налаштування", href: "/dashboard/settings" },
+    { icon: Building2, label: "Мої компанії", href: "/dashboard/companies" },
 ];
 
 type UserProfile = {
@@ -341,7 +342,7 @@ export default function DashboardLayoutClient({
                     {/* Navigation */}
                     <nav className="flex-1 py-6 px-3 space-y-1 overflow-y-auto">
                         {effectiveSidebarItems.map((item) => {
-                            const isActive = pathname === item.href;
+                            const isActive = pathname === item.href || item.href === '/dashboard/companies' && pathname.startsWith(item.href + '/');
                             return (
                                 <Link
                                     key={item.href}
@@ -451,11 +452,6 @@ export default function DashboardLayoutClient({
                                     disabled={isSyncButtonLoading} onClick={() => { setMobileMenuOpen(false); void handleQuickSync(); }}>
                                     <RefreshCw size={19} aria-hidden="true" /> Синхронізувати з останнього завантаження
                                 </button></li>}
-                                <li><Link href="/dashboard/companies" className={mobileStyles.sheetRow}
-                                    aria-current={pathname.startsWith('/dashboard/companies') ? 'page' : undefined}
-                                    onClick={() => setMobileMenuOpen(false)}>
-                                    <Building2 size={19} aria-hidden="true" /> Мої компанії
-                                </Link></li>
                                 <li><button type="button" className={mobileStyles.sheetRow}
                                     onClick={() => { setMobileMenuOpen(false); setIsExchangeRatesModalOpen(true); }}>
                                     <TrendingUp size={19} aria-hidden="true" /> Курси валют

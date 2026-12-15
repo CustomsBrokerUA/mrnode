@@ -4,17 +4,19 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import CompanyFilter from './company-filter';
 
+const fixture = vi.hoisted(() => ({ count: 2 }));
 vi.mock('@/actions/companies', () => ({
     getUserCompanies: async () => ({
         success: true,
         companies: [
             { id: 'a', name: 'Довга назва активної компанії', edrpou: '00001111' },
             { id: 'b', name: 'Друга компанія', edrpou: '00002222' },
-        ],
+        ].slice(0, fixture.count),
     }),
 }));
 beforeEach(() => {
     localStorage.clear();
+    fixture.count = 2;
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -57,4 +59,13 @@ it('starts from the notification company without replacing the saved selection',
     render(<CompanyFilter activeCompanyId="a" initialCompanyId="b" onFilterChange={change} waitForCompanyList />);
     await waitFor(() => expect(change).toHaveBeenCalledExactlyOnceWith(['b']));
     expect(localStorage.getItem('companyFilter')).toBe(stored);
+});
+
+it('selects the sole permitted company automatically without a chooser or stale ID', async () => {
+    fixture.count = 1;
+    const change = vi.fn();
+    localStorage.setItem('companyFilter', JSON.stringify({ mode: 'selected', selectedCompanyIds: ['stale-b'] }));
+    render(<CompanyFilter activeCompanyId="stale-a" onFilterChange={change} waitForCompanyList enableMobileSheet />);
+    await waitFor(() => expect(change).toHaveBeenCalledExactlyOnceWith(['a']));
+    expect(screen.queryByRole('button', { name: /Фільтр компаній:/ })).not.toBeInTheDocument();
 });
