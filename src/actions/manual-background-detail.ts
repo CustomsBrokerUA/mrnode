@@ -22,11 +22,15 @@ async function scope() {
     if (!user?.id || !user.email || user.email === 'test@gmail.com') return null;
     return { userId: user.id, rollout };
 }
-async function activeCompany(tx: Prisma.TransactionClient, userId: string, rollout: Prisma.CompanyWhereInput, companyId?: string) {
+async function allowedCompany(
+    tx: Prisma.TransactionClient, userId: string, rollout: Prisma.CompanyWhereInput,
+    companyId?: string, explicit = false,
+) {
     return tx.company.findFirst({ where: { AND:[ rollout, {
-        id: companyId, isActive: true, deletedAt: null, activeUsers: { some: { id: userId } },
+        id: companyId, isActive: true, deletedAt: null,
+        ...(!explicit && { activeUsers: { some: { id: userId } } }),
         userCompanies: { some: { userId, isActive: true, role: { in: MANUAL_DETAIL_ROLES } } },
-    }] }, select: { id: true, syncSettings: true, ...manualCredentialSelect } });
+    }] }, select: { id: true, name: true, syncSettings: true, ...manualCredentialSelect } });
 }
 function ranges(now: Date) {
     const floor = getBackgroundSyncHistoryFloor(now);
@@ -35,17 +39,19 @@ function ranges(now: Date) {
 }
 const showEe = (x: unknown) => !!x && typeof x === 'object' && (x as {showEeDeclarations?:unknown}).showEeDeclarations === true;
 
-export async function listMissingAutomaticDetails(mrn = "") {
-    if (typeof mrn !== "string" || mrn.length > 128) return null;
+export async function listMissingAutomaticDetails(mrn = "", selectedCompanyId?: string) {
+    if (typeof mrn !== "string" || mrn.length > 128 ||
+        (selectedCompanyId !== undefined && !validId(selectedCompanyId))) return null;
     const needle = mrn.trim().toUpperCase();
     const access = await scope();
     if (!access) return null;
     try {
         const now = new Date();
         return await db.$transaction(async tx => {
-            const company = await activeCompany(tx,access.userId,access.rollout);
+            const explicit = selectedCompanyId !== undefined;
+            const company = await allowedCompany(tx, access.userId, access.rollout, selectedCompanyId, explicit);
             if (!company) return null;
-            if (!hasManualDetailCredentialProof(company,now)) return { companyId: company.id, items: [], needsToken: true };
+            if (!hasManualDetailCredentialProof(company,now)) return { companyId: company.id, companyName: company.name, items: [], needsToken: true };
             const {floor,today} = ranges(now);
             const candidates = await tx.$queryRaw<Array<{id:string;mrn:string|null;xmlData:string|null}>>(Prisma.sql`
                 WITH ambiguous_guid AS MATERIALIZED (
@@ -68,19 +74,20 @@ export async function listMissingAutomaticDetails(mrn = "") {
                     AND NOT EXISTS (SELECT 1 FROM "DeletedDeclaration" x WHERE x."companyId"=d."companyId"
                         AND (x."customsId"=lower(trim(d."customsId")) OR x.mrn=upper(trim(d.mrn))))
                     AND EXISTS (SELECT 1 FROM "UserCompany" uc JOIN "User" u ON u.id=uc."userId"
-                        JOIN "Company" c ON c.id=uc."companyId" WHERE u.id=${access.userId} AND u."activeCompanyId"=c.id
+                        JOIN "Company" c ON c.id=uc."companyId" WHERE u.id=${access.userId}
+                        ${explicit ? Prisma.empty : Prisma.sql`AND u."activeCompanyId"=c.id`}
                         AND c.id=d."companyId" AND c."isActive" AND c."deletedAt" IS NULL
                         AND uc."isActive" AND uc.role IN ('OWNER','MEMBER'))
                 ORDER BY d.date DESC,d.id ASC LIMIT ${pageLimit}
             `);
-            return { companyId: company.id, needsToken: false, items: candidates.filter(c=>definitelyMissingDetail(c.xmlData))
+            return { companyId: company.id, companyName: company.name, needsToken: false, items: candidates.filter(c=>definitelyMissingDetail(c.xmlData))
                 .map(({id,mrn})=>({id,mrn})) };
         });
     } catch { return null; }
 }
 
-export async function queueSingleAutomaticDetail(companyId: string, declarationId: string) {
-    if (!validId(companyId) || !validId(declarationId)) return notAvailable;
+export async function queueSingleAutomaticDetail(companyId: string, declarationId: string, mode?: 'selected') {
+    if (!validId(companyId) || !validId(declarationId) || (mode !== undefined && mode !== 'selected')) return notAvailable;
     const access = await scope();
     if (!access) return notAvailable;
     try {
@@ -89,7 +96,7 @@ export async function queueSingleAutomaticDetail(companyId: string, declarationI
             const now = new Date();
             const rollout = getBackgroundSyncCompanyWhere(now);
             if (!manualDetailEnabled() || !rollout) return notAvailable;
-            const company = await activeCompany(tx,access.userId,rollout,companyId);
+            const company = await allowedCompany(tx, access.userId, rollout, companyId, mode === 'selected');
             if (!company) return notAvailable;
             if (!hasManualDetailCredentialProof(company,now)) return {ok:false,message:'Спочатку перевірте доступ компанії до митниці.'} as const;
             const {floor,today} = ranges(now);
