@@ -13,7 +13,8 @@ import { getRecentNoticeDays } from './new-declaration-notices';
 import { readManualDetailProof } from './manual-background-detail';
 import { countUnverifiedDays, getBackgroundSyncRecheckState, rememberBackgroundSyncListKind, selectBackgroundSyncList } from './background-sync-planner';
 import {
-    BACKGROUND_SYNC_POLL_INTERVAL_MS, getBackgroundSyncHistoryFloor, getBackgroundSyncRetryDecision,
+    BACKGROUND_SYNC_POLL_INTERVAL_MS, BACKGROUND_SYNC_PRESENCE_TTL_MS,
+    getBackgroundSyncHistoryFloor, getBackgroundSyncRetryDecision,
     getBackgroundSyncToday, isBackgroundSyncOnline,
 } from './background-sync-policy';
 
@@ -44,7 +45,18 @@ export async function recordBackgroundSyncPresence(companyId: string, token: str
         data: [{ companyId, credentialVersion: version, lastSeenAt: now, nextRunAt: now }],
         skipDuplicates: true,
     });
-    // Competing dashboard tabs cannot rewind the last-seen timestamp or skip Retry-After.
+    // Wake a sleeping planner on the offline-to-online transition only. This
+    // moves the evaluation, not the per-company list budget, the global gate
+    // (including Retry-After), or the individual day/detail retry times.
+    await db.backgroundSyncState.updateMany({
+        where: {
+            companyId, credentialVersion: version, blockedReason: null, pausedAt: null,
+            lastSeenAt: { lte: new Date(now.getTime() - BACKGROUND_SYNC_PRESENCE_TTL_MS) },
+            nextRunAt: { gt: now },
+        },
+        data: { lastSeenAt: now, nextRunAt: now },
+    });
+    // Competing dashboard tabs cannot rewind presence.
     await db.backgroundSyncState.updateMany({ where: { companyId, lastSeenAt: { lt: now } }, data: { lastSeenAt: now } });
     const reset = await db.backgroundSyncState.updateMany({
         where: { companyId, credentialVersion: { not: version } },
@@ -56,7 +68,7 @@ export async function recordBackgroundSyncPresence(companyId: string, token: str
     });
     if (!reset.count) {
         await db.backgroundSyncState.updateMany({
-            where: { companyId, blockedReason: null, nextRunAt: null },
+            where: { companyId, blockedReason: null, pausedAt: null, nextRunAt: null },
             data: { nextRunAt: now },
         });
     }
@@ -428,17 +440,26 @@ export async function runBackgroundSyncTick() {
             where: { companyId, priorityDay: { gte: floor }, retryAt: { gt: started } }, orderBy: { retryAt: 'asc' },
         });
         const nextRecheck = getBackgroundSyncRecheckState(started, days).nextAt;
+        const wasOnline = isBackgroundSyncOnline(run.lastSeenAt, started);
+        const todayRetryAt = days.find(row => row.day === today)?.retryAt?.getTime() ?? 0;
         const times = [
             ...(list ? [nextListAt.getTime()] : []),
             ...(nextRecheck && nextRecheck > started ? [Math.max(nextRecheck.getTime(), nextListAt.getTime())] : []),
             ...days.filter((row) => row.retryAt && row.retryAt > started).map((row) => row.retryAt!.getTime()),
             ...(deferredDetail ? [deferredDetail.retryAt.getTime()] : []),
-            ...(isBackgroundSyncOnline(run.lastSeenAt, started) ? [
-                Math.max(nextListAt.getTime(), (run.lastRecentAt?.getTime() ?? started.getTime()) + BACKGROUND_SYNC_POLL_INTERVAL_MS),
+            ...(wasOnline ? [
+                Math.max(nextListAt.getTime(), todayRetryAt,
+                    (run.lastRecentAt?.getTime() ?? started.getTime()) + BACKGROUND_SYNC_POLL_INTERVAL_MS),
             ] : []),
         ];
-        await checkpoint((tx) => tx.backgroundSyncState.update({
-            where: { companyId }, data: { nextRunAt: times.length ? new Date(Math.max(started.getTime() + TICK_MS, Math.min(...times))) : null },
+        await checkpoint((tx) => tx.backgroundSyncState.updateMany({
+            // If a tab returned while the offline plan was being computed,
+            // leave checkpoint's immediate wake intact and plan again.
+            where: {
+                companyId,
+                ...(!wasOnline ? { lastSeenAt: { lte: new Date(started.getTime() - BACKGROUND_SYNC_PRESENCE_TTL_MS) } } : {}),
+            },
+            data: { nextRunAt: times.length ? new Date(Math.max(started.getTime() + TICK_MS, Math.min(...times))) : null },
         }));
     } finally {
         clearInterval(timer);

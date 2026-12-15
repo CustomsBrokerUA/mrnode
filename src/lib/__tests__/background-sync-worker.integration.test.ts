@@ -418,6 +418,87 @@ describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
         });
     });
 
+    it('wakes a sleeping company on return, respects both list limits, then downloads the new detail', async () => {
+        const now = new Date();
+        const far = new Date('2026-12-06T18:34:00Z');
+        const listBudget = new Date('2026-12-06T12:15:00Z');
+        const providerBudget = new Date('2026-12-06T12:20:00Z');
+        await worker.recordBackgroundSyncPresence(companyId, fakeToken, new Date('2026-12-06T11:29:00Z'));
+        await db.backgroundSyncState.update({
+            where: { companyId }, data: { nextRunAt: far, nextListAt: listBudget },
+        });
+        await db.backgroundSyncGate.create({ data: { id: 'customs', nextRequestAt: providerBudget } });
+        await storeGuids(['RETURN-GUID']);
+        gateway.list.mockResolvedValue({ ok: true, guids: ['RETURN-GUID'], counts: { ...zeroCounts, added: 1 } });
+        gateway.detail.mockResolvedValue({ ok: true, outcome: 'stored' });
+
+        await Promise.all([
+            worker.recordBackgroundSyncPresence(companyId, fakeToken),
+            worker.recordBackgroundSyncPresence(companyId, fakeToken),
+        ]);
+        expect(await db.backgroundSyncState.findUniqueOrThrow({ where: { companyId } }))
+            .toMatchObject({ nextRunAt: now, nextListAt: listBudget, lastSeenAt: now });
+        expect(await worker.getBackgroundSyncStatus(companyId)).toMatchObject({ nextCheckNotBefore: providerBudget });
+        await worker.runBackgroundSyncTick();
+        expect(gateway.list).not.toHaveBeenCalled();
+        expect(gateway.detail).not.toHaveBeenCalled();
+
+        vi.setSystemTime(providerBudget);
+        await Promise.all([worker.runBackgroundSyncTick(), worker.runBackgroundSyncTick()]);
+        expect(gateway.list).toHaveBeenCalledExactlyOnceWith(companyId, '2026-11-30', '2026-12-06', []);
+        expect(await db.backgroundSyncDetail.count({ where: { companyId } })).toBe(1);
+        vi.setSystemTime(new Date('2026-12-06T12:20:01Z'));
+        await worker.runBackgroundSyncTick();
+        expect(gateway.list).toHaveBeenCalledTimes(1);
+        expect(gateway.detail).toHaveBeenCalledExactlyOnceWith(companyId, 'RETURN-GUID');
+        expect(await db.backgroundSyncDetail.count({ where: { companyId } })).toBe(0);
+    });
+
+    it('downloads a due detail before the list budget unlocks, without touching a deferred detail', async () => {
+        const now = new Date();
+        const far = new Date('2026-12-06T18:34:00Z');
+        const listBudget = new Date('2026-12-06T12:15:00Z');
+        await worker.recordBackgroundSyncPresence(companyId, fakeToken, new Date('2026-12-06T11:00:00Z'));
+        await db.backgroundSyncState.update({ where: { companyId }, data: { nextRunAt: far, nextListAt: listBudget } });
+        await db.backgroundSyncDetail.createMany({ data: [
+            { companyId, guid: 'DUE-DETAIL', priorityDay: '2026-12-06', retryAt: now },
+            { companyId, guid: 'DEFERRED-DETAIL', priorityDay: '2026-12-06', retryAt: far },
+        ] });
+        gateway.detail.mockResolvedValue({ ok: true, outcome: 'stored' });
+        await worker.recordBackgroundSyncPresence(companyId, fakeToken);
+        await worker.runBackgroundSyncTick();
+        expect(gateway.detail).toHaveBeenCalledExactlyOnceWith(companyId, 'DUE-DETAIL');
+        expect(gateway.list).not.toHaveBeenCalled();
+        expect(await db.backgroundSyncDetail.findMany({ where: { companyId } }))
+            .toMatchObject([{ guid: 'DEFERRED-DETAIL', retryAt: far }]);
+        expect(await db.backgroundSyncState.findUniqueOrThrow({ where: { companyId } }))
+            .toMatchObject({ nextListAt: listBudget });
+    });
+
+    it('does not pull wakes forward on ordinary heartbeats or for paused or blocked companies', async () => {
+        const far = new Date('2026-12-06T18:34:00Z');
+        const offline = new Date('2026-12-06T11:00:00Z');
+        await worker.recordBackgroundSyncPresence(companyId, fakeToken);
+        await db.backgroundSyncState.update({ where: { companyId }, data: { nextRunAt: far } });
+        vi.setSystemTime(new Date('2026-12-06T12:05:00Z'));
+        await worker.recordBackgroundSyncPresence(companyId, fakeToken);
+        expect(await db.backgroundSyncState.findUniqueOrThrow({ where: { companyId } }))
+            .toMatchObject({ nextRunAt: far, lastSeenAt: new Date() });
+
+        for (const state of [
+            { pausedAt: offline, blockedReason: null },
+            { pausedAt: null, blockedReason: 'CUSTOMS_ACCESS' },
+        ]) {
+            await db.backgroundSyncState.update({ where: { companyId }, data: { ...state, lastSeenAt: offline } });
+            await worker.recordBackgroundSyncPresence(companyId, fakeToken);
+            await worker.runBackgroundSyncTick();
+            expect(await db.backgroundSyncState.findUniqueOrThrow({ where: { companyId } }))
+                .toMatchObject({ ...state, nextRunAt: far });
+        }
+        expect(gateway.list).not.toHaveBeenCalled();
+        expect(gateway.detail).not.toHaveBeenCalled();
+    });
+
     it('uses persisted backoff after throttling, then checkpoints an empty successful range', async () => {
         gateway.list.mockResolvedValueOnce({ ok: false, failure: { status: 429, code: 'RATE_LIMIT', retryAfter: 1200 } })
             .mockResolvedValueOnce({ ok: true, guids: [], counts: zeroCounts });
