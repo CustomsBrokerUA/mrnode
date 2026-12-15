@@ -9,6 +9,7 @@ export type InboxNotification = {
     createdAt: string;
     dismissedAt: string | null;
     status: NotificationStatus;
+    archiveHref?: string;
 };
 
 export type NotificationInbox = {

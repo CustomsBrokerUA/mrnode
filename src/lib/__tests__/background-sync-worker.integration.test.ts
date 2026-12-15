@@ -308,7 +308,7 @@ describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
         gateway.list.mockResolvedValue({ ok: true, guids: [], counts: zeroCounts });
         await worker.recordBackgroundSyncPresence(companyId, fakeToken);
         await worker.runBackgroundSyncTick();
-        expect(gateway.list).toHaveBeenCalledExactlyOnceWith(companyId, '2026-11-30', '2026-12-06');
+        expect(gateway.list).toHaveBeenCalledExactlyOnceWith(companyId, '2026-11-30', '2026-12-06', []);
         expect(await db.backgroundSyncState.findUnique({ where: { companyId: otherCompanyId } })).toEqual(otherBefore);
         expect(await worker.getBackgroundSyncStatus(otherCompanyId)).toEqual({ enabled: false });
         expect(await db.backgroundSyncDay.count({ where: { companyId: otherCompanyId } })).toBe(0);
@@ -322,13 +322,13 @@ describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
         gateway.list.mockResolvedValue({ ok: true, guids: [], counts: zeroCounts });
 
         await Promise.all([worker.runBackgroundSyncTick(), worker.runBackgroundSyncTick()]);
-        expect(gateway.list).toHaveBeenCalledExactlyOnceWith(companyId, '2026-11-30', '2026-12-06');
+        expect(gateway.list).toHaveBeenCalledExactlyOnceWith(companyId, '2026-11-30', '2026-12-06', []);
         expect(await db.backgroundSyncDay.count({ where: { companyId: otherCompanyId } })).toBe(0);
 
         vi.setSystemTime(new Date('2026-12-06T12:00:02Z'));
         await Promise.all([worker.runBackgroundSyncTick(), worker.runBackgroundSyncTick()]);
         expect(gateway.list).toHaveBeenCalledTimes(2);
-        expect(gateway.list).toHaveBeenLastCalledWith(otherCompanyId, '2026-11-30', '2026-12-06');
+        expect(gateway.list).toHaveBeenLastCalledWith(otherCompanyId, '2026-11-30', '2026-12-06', []);
         for (const id of [companyId, otherCompanyId]) {
             expect(await db.backgroundSyncDay.count({ where: { companyId: id, verifiedAt: { not: null } } })).toBe(7);
             expect(await db.backgroundSyncActivity.count({ where: { companyId: id } })).toBe(1);
@@ -346,7 +346,7 @@ describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
         await worker.runBackgroundSyncTick();
         vi.setSystemTime(new Date('2026-12-06T12:19:59Z'));
         await worker.runBackgroundSyncTick();
-        expect(gateway.list).toHaveBeenCalledExactlyOnceWith(companyId, '2026-11-30', '2026-12-06');
+        expect(gateway.list).toHaveBeenCalledExactlyOnceWith(companyId, '2026-11-30', '2026-12-06', []);
         expect(await db.backgroundSyncDay.count({ where: { verifiedAt: { not: null } } })).toBe(0);
 
         vi.setSystemTime(new Date('2026-12-06T12:20:01Z'));
@@ -397,7 +397,7 @@ describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
         ]);
         expect(gateway.list).not.toHaveBeenCalled();
         await Promise.all([worker.runBackgroundSyncTick(), worker.runBackgroundSyncTick()]);
-        expect(gateway.list).toHaveBeenCalledExactlyOnceWith(companyId, '2026-11-30', '2026-12-06');
+        expect(gateway.list).toHaveBeenCalledExactlyOnceWith(companyId, '2026-11-30', '2026-12-06', []);
         expect(await db.backgroundSyncDay.count({ where: { companyId, verifiedAt: { not: null } } })).toBe(7);
         expect(await db.backgroundSyncDetail.count({ where: { companyId } })).toBe(1);
         await db.backgroundSyncGate.update({
@@ -460,7 +460,7 @@ describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
             .mockResolvedValueOnce({ ok: true, guids: ['SYNTH-LATE-GUID'], counts: { ...zeroCounts, received: 1, added: 1 } });
         const before = await worker.getBackgroundSyncStatus(companyId);
         await worker.runBackgroundSyncTick();
-        expect(gateway.list).toHaveBeenCalledExactlyOnceWith(companyId, olderDay, olderDay);
+        expect(gateway.list).toHaveBeenCalledExactlyOnceWith(companyId, olderDay, olderDay, []);
         const where = { companyId_day: { companyId, day: olderDay } };
         expect(await db.backgroundSyncDay.findUnique({ where })).toMatchObject({
             verifiedAt: priorVerifiedAt, closed: true, attempts: 1, retryAt: new Date('2026-12-06T12:01:00Z'),
@@ -476,7 +476,7 @@ describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
         expect(gateway.list).toHaveBeenCalledTimes(2);
         vi.setSystemTime(new Date('2026-12-06T12:30:02Z'));
         await worker.runBackgroundSyncTick();
-        expect(gateway.list).toHaveBeenNthCalledWith(3, companyId, olderDay, olderDay);
+        expect(gateway.list).toHaveBeenNthCalledWith(3, companyId, olderDay, olderDay, []);
         expect(await db.backgroundSyncDay.findUnique({ where })).toMatchObject({
             verifiedAt: new Date('2026-12-06T12:30:02Z'), closed: true, attempts: 0, retryAt: null,
         });
@@ -555,7 +555,7 @@ describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
         expect(await db.backgroundSyncState.count()).toBe(2);
         gateway.list.mockResolvedValue({ ok: true, guids: [], counts: zeroCounts });
         await worker.runBackgroundSyncTick();
-        expect(gateway.list).toHaveBeenCalledExactlyOnceWith(companyId, '2026-11-30', '2026-12-06');
+        expect(gateway.list).toHaveBeenCalledExactlyOnceWith(companyId, '2026-11-30', '2026-12-06', []);
         await db.company.update({ where: { id: otherCompanyId }, data: { customsToken: null } });
         vi.setSystemTime(new Date('2026-12-06T12:00:02Z'));
         await worker.runBackgroundSyncTick();
@@ -578,7 +578,7 @@ describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
             ] });
             gateway.list.mockResolvedValue({ ok: true, guids: [], counts: zeroCounts });
             await worker.runBackgroundSyncTick();
-            expect(gateway.list).toHaveBeenCalledExactlyOnceWith(otherCompanyId, '2026-11-30', '2026-12-06');
+            expect(gateway.list).toHaveBeenCalledExactlyOnceWith(otherCompanyId, '2026-11-30', '2026-12-06', []);
             expect(gateway.detail).not.toHaveBeenCalled();
             expect(await db.backgroundSyncState.findUnique({ where: { companyId } })).toBeTruthy();
             expect(await worker.getBackgroundSyncStatus(companyId)).toEqual({ enabled: false });
@@ -606,7 +606,7 @@ describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
         expect(await db.backgroundSyncState.count()).toBe(1);
         gateway.list.mockResolvedValue({ ok: true, guids: [], counts: zeroCounts });
         await worker.runBackgroundSyncTick();
-        expect(gateway.list).toHaveBeenCalledExactlyOnceWith(companyId, '2026-11-30', '2026-12-06');
+        expect(gateway.list).toHaveBeenCalledExactlyOnceWith(companyId, '2026-11-30', '2026-12-06', []);
 
         await db.company.update({ where: { id: companyId }, data: { syncSettings: { autoSyncEnabled: false } } });
         vi.setSystemTime(new Date('2026-12-06T12:20:00Z'));

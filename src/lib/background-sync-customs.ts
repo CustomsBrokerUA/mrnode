@@ -1,5 +1,6 @@
 import 'server-only';
 
+import { appendNewDeclarationNotice, isNoticeEligibleDeclaration } from '@/lib/new-declaration-notices';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import type { BackgroundSyncOrigin } from '@/lib/background-sync-diagnostics';
 import { CustomsService, type CustomsFailure } from '@/lib/customs-api';
@@ -93,7 +94,7 @@ async function getService(companyId: string, manual?: ManualDetailProof): Promis
 }
 
 // Civil ranges contain no timezone-dependent instants on the wire.
-export async function loadBackgroundSyncList(companyId: string, fromDay: string, toDay: string): Promise<ListResult> {
+export async function loadBackgroundSyncList(companyId: string, fromDay: string, toDay: string, noticeDays: readonly string[] = []): Promise<ListResult> {
     const dateFrom = dayDate(fromDay);
     const dateTo = dayDate(toDay);
     if (!dateFrom || !dateTo || fromDay > toDay || dateTo.getTime() - dateFrom.getTime() >= 45 * 86_400_000) {
@@ -208,6 +209,10 @@ export async function loadBackgroundSyncList(companyId: string, fromDay: string,
                         }),
                     },
                 });
+                if (noticeDays.includes(submittedDate.toISOString().slice(0, 10)) &&
+                    isNoticeEligibleDeclaration(status, mrn, text(source.ccd_type))) {
+                    await appendNewDeclarationNotice(tx, companyId, new Date());
+                }
                 return { added: true, detailNeeded: true, queueGuid };
             });
             if (!saved.applied) {

@@ -9,6 +9,7 @@ import {
     type BackgroundSyncAttemptKind, type BackgroundSyncAttemptResult,
 } from './background-sync-diagnostics';
 import { getBackgroundSyncCompanyWhere } from './background-sync-config';
+import { getRecentNoticeDays } from './new-declaration-notices';
 import { readManualDetailProof } from './manual-background-detail';
 import { countUnverifiedDays, getBackgroundSyncRecheckState, rememberBackgroundSyncListKind, selectBackgroundSyncList } from './background-sync-planner';
 import {
@@ -345,7 +346,8 @@ export async function runBackgroundSyncTick() {
             const dateFrom = list.days[list.days.length - 1];
             const { loadBackgroundSyncList } = await import('./background-sync-customs');
             if (!await isBackgroundSyncCompanyEnabled(companyId)) return;
-            const result = await loadBackgroundSyncList(companyId, dateFrom, dateTo);
+            const noticeDays = getRecentNoticeDays(list.kind, today, run.lastRecentAt, days);
+            const result = await loadBackgroundSyncList(companyId, dateFrom, dateTo, noticeDays);
             const finished = new Date();
             if (result.ok) {
                 await checkpoint(async (tx) => {
