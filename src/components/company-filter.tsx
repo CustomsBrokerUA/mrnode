@@ -110,7 +110,8 @@ export default function CompanyFilter({ onFilterChange, activeCompanyId, enableM
             filterMode === 'selected' ? selectedCompanyIds : [];
         const allowed = new Set(companies.map(company => company.id));
         const valid = selected.filter(value => allowed.has(value));
-        const next = valid.length ? valid : activeCompanyId ? [activeCompanyId] : [];
+        const next = companiesLoaded && companies.length === 1 ? [companies[0].id]
+            : valid.length ? valid : activeCompanyId ? [activeCompanyId] : [];
         const key = JSON.stringify(next);
         if (lastEmitted.current === key) return;
         lastEmitted.current = key;

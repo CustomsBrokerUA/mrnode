@@ -7,6 +7,7 @@ const mock = vi.hoisted(() => ({
     path: '/dashboard/archive',
     current: 'fop',
     mobile: true,
+    companyCount: 2,
     width: undefined as number | undefined,
     router: { push: vi.fn(), refresh: vi.fn() },
     sync: vi.fn(),
@@ -21,7 +22,7 @@ vi.mock('@/actions/companies', () => ({
         companies: [
             { id: 'fop', name: 'Довга пілотна назва ФОП', isActiveCompany: mock.current === 'fop', edrpou: '0000000001', role: 'OWNER', declarationsCount: 1 },
             { id: 'outside', name: 'Інша компанія', isActiveCompany: mock.current === 'outside', edrpou: '0000000002', role: 'OWNER', declarationsCount: 0 },
-        ],
+        ].slice(0, mock.companyCount),
     }),
     setActiveCompany: mock.switchCompany,
     acceptInvitation: vi.fn(),
@@ -57,6 +58,7 @@ beforeEach(() => {
     mock.path = '/dashboard/archive';
     mock.current = 'fop';
     mock.mobile = true;
+    mock.companyCount = 2;
     mock.width = undefined;
     vi.clearAllMocks();
     mock.switchCompany.mockImplementation(async (companyId: string) => {
@@ -151,6 +153,28 @@ describe('mobile workspace scope and controls', () => {
         render(<Page mobileCabinetRollout automaticSyncOnly />);
         expect(await screen.findByRole('heading', { name: 'Панель керування' })).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Меню кабінету' })).toBeNull();
+    });
+
+    it.each([375, 1280])('shows the only company as text rather than a switcher at %spx', async (width) => {
+        mock.companyCount = 1;
+        mock.width = width;
+        render(<Page mobileCabinetRollout automaticSyncOnly />);
+        const header = screen.getByRole('banner');
+        const company = await within(header).findByText('Довга пілотна назва ФОП');
+        expect(company.closest('button')).toBeNull();
+        expect(within(header).queryByRole('button', { name: /Активна компанія/ })).not.toBeInTheDocument();
+        if (width < 768) fireEvent.click(within(header).getByRole('button', { name: 'Меню кабінету' }));
+        expect(screen.getByRole('link', { name: 'Мої компанії' })).toHaveAttribute('href', '/dashboard/companies');
+        expect(mock.switchCompany).not.toHaveBeenCalled();
+    });
+
+    it('offers a direct company-management action rather than an empty mobile selector', async () => {
+        mock.companyCount = 0;
+        mock.width = 375;
+        render(<Page mobileCabinetRollout automaticSyncOnly />);
+        fireEvent.click(await screen.findByRole('button', { name: 'Додати компанію' }));
+        expect(mock.router.push).toHaveBeenCalledWith('/dashboard/companies');
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
 
     it('keeps the mobile menu after switching companies and preserves the legacy manual-sync entry', async () => {

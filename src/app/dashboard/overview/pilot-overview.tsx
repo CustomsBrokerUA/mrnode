@@ -84,7 +84,6 @@ export default function PilotOverview({snapshot}:{snapshot:ScopedOverviewSnapsho
             {snapshot.canSelectCompanies && <div className={css.headActions}>
                 <CompanyFilter onFilterChange={changeCompanies} activeCompanyId={snapshot.companyId}
                     enableMobileSheet waitForCompanyList storageKey="dashboardOverviewCompanyFilter" />
-                <small className={css.muted}>Фільтр огляду не змінює активну компанію.</small>
             </div>}
         </header>
         {current?.completionNotice && <CompletionNotice counts={current.completionNotice} completionDates={current.completionDates === true} activeOnly={current.companyIds.length === 1 && current.companyIds[0] === current.companyId} />}
