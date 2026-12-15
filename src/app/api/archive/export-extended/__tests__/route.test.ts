@@ -4,16 +4,22 @@ import ExcelJS from 'exceljs';
 import { getDeclarationsPaginated } from '@/actions/declarations';
 import { setArchivePartyQueryParams } from '@/lib/archive-party-filters';
 import { GET } from '../route';
+import { archivePageFixture } from './archive-page-fixture';
 
 const mocks = vi.hoisted(() => ({
     findMany: vi.fn(),
     count: vi.fn(),
     getRate: vi.fn(),
+    archivePage: vi.fn(),
 }));
 vi.mock('@/auth', () => ({ auth: async () => ({ user: { email: 'test@example.invalid' } }) }));
 vi.mock('@/lib/company-access', () => ({
     getActiveCompanyWithAccess: async () => ({ success: true, companyId: 'synthetic-company' }),
     filterAllowedCompanyIds: async (ids: string[]) => ids.filter((id) => id === 'synthetic-company'),
+}));
+vi.mock('@/lib/multi-company-archive', async importOriginal => ({
+    ...await importOriginal<typeof import('@/lib/multi-company-archive')>(),
+    readCompanyScopedArchivePage: mocks.archivePage,
 }));
 vi.mock('@/lib/nbu-api', () => ({ getUSDExchangeRateForDate: mocks.getRate }));
 vi.mock('@/lib/db', () => ({
@@ -48,8 +54,14 @@ function declaration(num: number, representativeName: string, carrierName: strin
 }
 
 function useSyntheticDatabase(records: ReturnType<typeof declaration>[]) {
-    const select = (where: Where) => {
-        const company = where.companyId ?? where.AND?.find((condition) => condition.companyId)?.companyId;
+    mocks.archivePage.mockImplementation(archivePageFixture(records));
+    const select = (where: Omit<Where, 'companyId'> & { id?: { in: string[] }; companyId?: { in: string[] } | string }) => {
+        if (where.id?.in) {
+            const ids = new Set(where.id.in);
+            const companyIds = typeof where.companyId === 'object' ? where.companyId.in : [where.companyId];
+            return records.filter(row => ids.has(row.id) && companyIds.includes(row.companyId));
+        }
+        const company = typeof where.companyId === 'string' ? where.companyId : where.AND?.find((condition) => condition.companyId)?.companyId;
         const predicates = where.AND?.flatMap(({ summary }) => Object.entries(summary ?? {})) ?? [];
         return records.filter((record) =>
             record.companyId === company && predicates.every(([key, { contains, mode }]) => {
@@ -61,7 +73,7 @@ function useSyntheticDatabase(records: ReturnType<typeof declaration>[]) {
     mocks.findMany.mockImplementation(async ({ where, take, skip = 0, cursor }) => {
         const rows = select(where);
         const start = cursor ? rows.findIndex((row) => row.id === cursor.id) + skip : skip;
-        return rows.slice(start, start + take);
+        return rows.slice(start, take === undefined ? undefined : start + take);
     });
     mocks.count.mockImplementation(async ({ where }) => select(where).length);
 }

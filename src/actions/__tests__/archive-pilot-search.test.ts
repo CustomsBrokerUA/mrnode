@@ -105,7 +105,7 @@ describe('archive paginated search', () => {
         const outside = makeRow('other-company-match', { companyId: 'outside', summary: { senderName: 'Компанія ВІРНИЙ' } });
         useSyntheticDatabase([...newer, target, outside]);
 
-        const result = await getDeclarationsPaginated(1, 20, { searchTerm: '  вірний  ' }, null, 'desc', 'list61',
+        const result = await getDeclarationsPaginated(1, 20, { searchTerm: '  вірний  ' }, 'mdNumber', 'desc', 'list61',
             ['company-a', 'outside']);
 
         expect(result.total).toBe(1);
@@ -132,7 +132,7 @@ describe('archive paginated search', () => {
         const filters = { searchTerm: 'synthetic-match', bank: 'банк один', representative: 'представник', carrier: 'перевізник' };
         const pages = [];
         for (let page = 1; page <= 4; page++) {
-            pages.push(await getDeclarationsPaginated(page, 200, filters, 'registeredDate', 'desc', 'list61',
+            pages.push(await getDeclarationsPaginated(page, 200, filters, 'type', 'desc', 'list61',
                 ['company-a', 'outside']));
         }
         expect(pages.map(({ totalPages, total, declarations }) => [totalPages, total, declarations.length]))
@@ -140,7 +140,7 @@ describe('archive paginated search', () => {
         expect(pages.flatMap(({ declarations }) => declarations.map(({ id }) => id))).toEqual(ids);
         expect(mocks.findMany.mock.calls.every(([query]) => query.select.xmlData === false)).toBe(true);
         expect(mocks.findMany.mock.calls.every(([query]) =>
-            JSON.stringify(query.orderBy) === JSON.stringify([{ summary: { registeredDate: 'desc' } }, { date: 'desc' }, { id: 'asc' }]),
+            JSON.stringify(query.orderBy) === JSON.stringify([{ summary: { declarationType: 'desc' } }, { id: 'asc' }]),
         )).toBe(true);
     });
 
