@@ -96,7 +96,8 @@
 .bar i{position:absolute;left:50%;width:100%;max-width:49px;min-height:3px;transform:translateX(-50%);background:var(--chart-fill);border-radius:.22rem .22rem 0 0;pointer-events:none}
 .gap{background:repeating-linear-gradient(135deg,var(--chart-gap-a) 0 3px,var(--chart-gap-b) 3px 5px)}
 .bar.partial i,.legend i.partial{background:repeating-linear-gradient(135deg,var(--chart-partial) 0 3px,var(--chart-partial-stripe) 3px 5px)}
-.bar:not(.partial):hover i,.bar:not(.partial):focus-visible i{background:var(--chart-hover)}
+.bar.unverified i,.legend i.unverified{background:transparent;border:1px dashed var(--chart-fill)}
+.bar:not(.partial):not(.unverified):hover i,.bar:not(.partial):not(.unverified):focus-visible i{background:var(--chart-hover)}
 .bar:focus-visible{z-index:1;outline-offset:1px}
 .ticks{display:grid;min-height:1.2rem;margin-top:.35rem;color:var(--muted);font-size:.73rem;line-height:1.1}
 .ticks span{white-space:nowrap}
