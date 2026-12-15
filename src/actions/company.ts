@@ -13,17 +13,21 @@ const UpdateCustomsTokenSchema = z.object({
 /**
  * Update company customs token
  */
-export async function updateCustomsToken(formData: FormData, expectedCompanyId?: string, ownerOnly = false) {
+export async function updateCustomsToken(formData: FormData, expectedCompanyId?: string, ownerOnly = false, mode?: "selected") {
     const session = await auth();
 
-    if (!session || !session.user || !session.user.email) {
+    if (!session || !session.user || !session.user.email || session.user.email === "test@gmail.com") {
         return { error: "Неавторизований доступ" };
     }
 
     try {
         // Використовувати activeCompanyId замість user.company
-        const { getActiveCompanyWithAccess } = await import("@/lib/company-access");
-        const access = await getActiveCompanyWithAccess();
+        const explicit = mode === "selected";
+        if (mode !== undefined && (!explicit || typeof expectedCompanyId !== "string" || !/^[\w-]{1,128}$/.test(expectedCompanyId) || !session.user.id)) {
+            return { error: "Компанія недоступна." };
+        }
+        const accessHelpers = await import("@/lib/company-access");
+        const access = explicit ? await accessHelpers.checkCompanyAccess(expectedCompanyId!) : await accessHelpers.getActiveCompanyWithAccess();
         
         if (!access.success || !access.companyId) {
             return { error: "Активна компанія не встановлена або недоступна" };
@@ -59,7 +63,7 @@ export async function updateCustomsToken(formData: FormData, expectedCompanyId?:
                 id: access.companyId,
                 ...(expectedCompanyId ? { isActive: true, deletedAt: null, userCompanies: { some: {
                     userId: session.user.id!, isActive: true, role: ownerOnly ? 'OWNER' : { in: ['OWNER', 'MEMBER'] },
-                    user: { activeCompanyId: expectedCompanyId },
+                    ...(!explicit && { user: { activeCompanyId: expectedCompanyId } }),
                 } } } : {}),
             },
             data: {
@@ -71,8 +75,8 @@ export async function updateCustomsToken(formData: FormData, expectedCompanyId?:
         return { success: true, message: "Токен митниці успішно оновлено" };
 
     } catch (error: any) {
+        if (expectedCompanyId) return { error: "Не вдалося оновити токен. Перевірте доступ до вибраної компанії." };
         console.error("Error updating customs token:", error);
-        if (expectedCompanyId) return { error: "Не вдалося оновити токен. Перевірте активну компанію." };
         return { error: "Помилка оновлення токену: " + (error.message || "Невідома помилка") };
     }
 }
@@ -80,7 +84,7 @@ export async function updateCustomsToken(formData: FormData, expectedCompanyId?:
 /**
  * Get company info (for settings page)
  */
-export async function getCompanyInfo() {
+export async function getCompanyInfo(selectedCompanyId?: string) {
     const session = await auth();
 
     if (!session || !session.user || !session.user.email) {
@@ -89,15 +93,19 @@ export async function getCompanyInfo() {
 
     try {
         // Використовувати activeCompanyId замість user.company
-        const { getActiveCompanyWithAccess } = await import("@/lib/company-access");
-        const access = await getActiveCompanyWithAccess();
+        const accessHelpers = await import("@/lib/company-access");
+        const explicit = selectedCompanyId !== undefined;
+        if (explicit && (typeof selectedCompanyId !== "string" || !/^[\w-]{1,128}$/.test(selectedCompanyId) || !session.user.id)) return null;
+        const access = explicit ? await accessHelpers.checkCompanyAccess(selectedCompanyId) : await accessHelpers.getActiveCompanyWithAccess();
         
         if (!access.success || !access.companyId) {
             return null;
         }
 
         const company = await db.company.findUnique({
-            where: { id: access.companyId },
+            where: { id: access.companyId, ...(explicit && { isActive: true, deletedAt: null,
+                userCompanies: { some: { userId: session.user.id!, isActive: true, role: access.role } },
+            }) },
             select: {
                 id: true,
                 name: true,

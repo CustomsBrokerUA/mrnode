@@ -66,6 +66,9 @@ export default function SettingsPageClient({
     userProfile,
     companyInfo,
     area = 'account',
+    companyOptions = [],
+    explicitCompanyScope = false,
+    requestedCompany = false,
     showExportSettings = false,
     excelPreference = null,
     hasLocalPassword = true,
@@ -75,6 +78,9 @@ export default function SettingsPageClient({
     userProfile: UserProfile;
     companyInfo: CompanyInfo;
     area?: SettingsArea;
+    companyOptions?: { id: string; name: string; edrpou: string }[];
+    explicitCompanyScope?: boolean;
+    requestedCompany?: boolean;
     showExportSettings?: boolean;
     excelPreference?: ExcelPreferenceState | null;
     hasLocalPassword?: boolean;
@@ -256,7 +262,7 @@ export default function SettingsPageClient({
     React.useEffect(() => {
         if (area !== 'company' || !companyId) return;
         let active = true;
-        getSyncSettings(companyId).then(result => {
+        (explicitCompanyScope ? getSyncSettings(companyId, 'selected') : getSyncSettings(companyId)).then(result => {
             if (active) {
                 setSyncSettings(result.success && result.settings ? result.settings : null);
                 setSyncCompanyId(companyId);
@@ -268,10 +274,10 @@ export default function SettingsPageClient({
             }
         });
         return () => { active = false; };
-    }, [area, companyId]);
+    }, [area, companyId, explicitCompanyScope]);
 
     const loadSyncSettings = async () => {
-        const result = await getSyncSettings(companyId);
+        const result = await (explicitCompanyScope ? getSyncSettings(companyId, 'selected') : getSyncSettings(companyId));
         if (result.success && result.settings) {
             setSyncSettings(result.settings);
         }
@@ -387,7 +393,7 @@ export default function SettingsPageClient({
             formData.append('customsToken', customsToken.trim());
 
             if (!companyId) return;
-            const result = await updateCustomsToken(formData, companyId);
+            const result = await (explicitCompanyScope ? updateCustomsToken(formData, companyId, false, 'selected') : updateCustomsToken(formData, companyId));
 
             if (result?.error) {
                 setTokenMessage({ type: 'error', text: result.error });
@@ -405,7 +411,7 @@ export default function SettingsPageClient({
         <div className="space-y-6 max-w-4xl mx-auto">
             <div>
                 <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">Налаштування</h1>
-                <p className="text-slate-500 dark:text-slate-400">Особисті налаштування та правила активної компанії</p>
+                <p className="text-slate-500 dark:text-slate-400">Особисті налаштування та параметри компаній</p>
             </div>
 
             <nav aria-label="Розділи налаштувань" className="grid grid-cols-3 gap-2">
@@ -1132,10 +1138,25 @@ export default function SettingsPageClient({
             {area === 'company' && <section aria-label="Компанія" className="min-w-0 space-y-4">
                 <div className="flex flex-wrap gap-x-2">
                     <Link href="/dashboard/companies" className={secondaryLinkClass}>Мої компанії</Link>
-                    {companyInfo && <Link href="/dashboard/sync" className={secondaryLinkClass}>Стан синхронізації</Link>}
+                    {companyInfo && !explicitCompanyScope && <Link href="/dashboard/sync" className={secondaryLinkClass}>Стан синхронізації</Link>}
                 </div>
+                {companyOptions.length > 1 && <div className="space-y-2">
+                    <label htmlFor="settings-company" className="block text-sm font-medium">Компанія для налаштувань</label>
+                    <select id="settings-company" className="block min-h-11 w-full min-w-0 max-w-md rounded-lg border border-slate-300 bg-white px-3 text-sm dark:border-slate-600 dark:bg-slate-900"
+                        value={companyId ?? ''} onChange={event => {
+                            const id = event.target.value;
+                            if (id) router.push(`/dashboard/settings?section=company&company=${encodeURIComponent(id)}`);
+                        }}>
+                        {!companyId && <option value="" disabled>Виберіть компанію</option>}
+                        {companyOptions.map(option => <option key={option.id} value={option.id}>{option.name} · {option.edrpou}</option>)}
+                    </select>
+                </div>}
                 {!companyInfo && <Card><CardContent className="pt-6 text-sm">
-                    Немає активної компанії. Оберіть або додайте її в розділі «Мої компанії».
+                    {requestedCompany ? 'Вибрана компанія недоступна. Перевірте доступ або виберіть іншу.'
+                        : 'Немає доступної компанії. Додайте її в розділі «Мої компанії».'}
+                    {requestedCompany && companyOptions.length === 1 && <Link href="/dashboard/settings?section=company" className={secondaryLinkClass}>
+                        Відкрити {companyOptions[0].name}
+                    </Link>}
                 </CardContent></Card>}
             {/* Company Settings */}
             {companyInfo && (
@@ -1143,7 +1164,7 @@ export default function SettingsPageClient({
                     <CardHeader>
                         <CardTitle className="flex items-center gap-2">
                             <Building2 className="w-5 h-5" />
-                            Активна компанія
+                            Компанія
                         </CardTitle>
                         <CardDescription>Ці параметри стосуються лише цієї компанії.
                             {companyInfo.role && <> Ваша роль: {({ OWNER: 'власник', MEMBER: 'учасник', VIEWER: 'переглядач' })[companyInfo.role]}.</>}
@@ -1206,6 +1227,7 @@ export default function SettingsPageClient({
                         </CardDescription>
                     </CardHeader>
                     <CardContent>
+                        <p className="mb-3 break-words text-sm"><strong>Компанія:</strong> {companyInfo.name}</p>
                         <form onSubmit={handleTokenSubmit} className="space-y-4">
                             <div className="space-y-2">
                                 <div className="flex items-center gap-2">
@@ -1284,7 +1306,7 @@ export default function SettingsPageClient({
                             <RefreshCw className="w-5 h-5" />
                             Налаштування синхронізації
                         </CardTitle>
-                        <CardDescription>Параметри діють для активної компанії. Стан завантаження й останні оновлення є в розділі «Синхронізація».</CardDescription>
+                        <CardDescription>Параметри діють для компанії «{companyInfo.name}».</CardDescription>
                     </CardHeader>
                     <CardContent>
                         {!canEditSync ? (
@@ -1300,7 +1322,7 @@ export default function SettingsPageClient({
                             const formData = new FormData(e.currentTarget);
                             startTransitionSync(async () => {
                                 if (!companyId) return;
-                                const result = await updateSyncSettings(formData, companyId);
+                                const result = await (explicitCompanyScope ? updateSyncSettings(formData, companyId, 'selected') : updateSyncSettings(formData, companyId));
                                 if (result?.error) {
                                     setSyncMessage({ type: 'error', text: result.error });
                                 } else if (result?.success) {

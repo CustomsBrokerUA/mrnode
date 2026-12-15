@@ -4,8 +4,10 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import SettingsPageClient from './page-client';
 import { saveExcelPreference } from '@/actions/excel-preferences';
 import { getSyncSettings, updateSyncSettings } from '@/actions/company-settings';
+import { updateCustomsToken } from '@/actions/company';
 
-vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+const routing=vi.hoisted(() => ({ push:vi.fn(),refresh:vi.fn() }));
+vi.mock('next/navigation', () => ({ useRouter: () => routing }));
 vi.mock('@/actions/user', () => ({ updateUserProfile: vi.fn(), changeUserPassword: vi.fn() }));
 vi.mock('@/actions/company', () => ({ updateCustomsToken: vi.fn() }));
 vi.mock('@/actions/excel-preferences', () => ({ saveExcelPreference: vi.fn() }));
@@ -29,6 +31,41 @@ beforeEach(() => {
 });
 
 describe('settings user entry point', () => {
+    it('limits the settings selector to company settings and submits only the named company', async () => {
+        const a={...company,role:'OWNER' as const};
+        const b={...a,id:'fixture-b',name:'Друга тестова компанія',edrpou:'01020305'};
+        vi.mocked(updateCustomsToken).mockResolvedValue({success:true,message:'Оновлено'});
+        const {rerender}=render(<SettingsPageClient key="personal" area="account" userProfile={profile} companyInfo={null}
+            explicitCompanyScope companyOptions={[a,b]}/>);
+        expect(screen.queryByRole('combobox',{name:'Компанія для налаштувань'})).not.toBeInTheDocument();
+        expect(getSyncSettings).not.toHaveBeenCalled();
+        await act(async()=>rerender(<SettingsPageClient key="a" area="company" userProfile={profile} companyInfo={a}
+            explicitCompanyScope companyOptions={[a,b]}/>));
+        const selector=screen.getByRole('combobox',{name:'Компанія для налаштувань'});
+        expect(selector).toHaveValue(a.id);
+        fireEvent.change(screen.getByPlaceholderText('Введіть новий токен'),{target:{value:'local-fake-old'}});
+        fireEvent.change(selector,{target:{value:b.id}});
+        expect(routing.push).toHaveBeenCalledWith('/dashboard/settings?section=company&company=fixture-b');
+        await act(async()=>rerender(<SettingsPageClient key="b" area="company" userProfile={profile} companyInfo={b}
+            explicitCompanyScope companyOptions={[a,b]}/>));
+        expect(screen.getByPlaceholderText('Введіть новий токен')).toHaveValue('');
+        expect(screen.getByText('Компанія:',{exact:true}).closest('p')).toHaveTextContent('Друга тестова компанія');
+        fireEvent.change(screen.getByPlaceholderText('Введіть новий токен'),{target:{value:'local-fake-new'}});
+        await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Оновити токен'})));
+        expect(updateCustomsToken).toHaveBeenCalledWith(expect.any(FormData),'fixture-b',false,'selected');
+        expect(getSyncSettings).toHaveBeenLastCalledWith('fixture-b','selected');
+        await act(async()=>fireEvent.click(await screen.findByRole('button',{name:'Зберегти налаштування'})));
+        expect(updateSyncSettings).toHaveBeenCalledWith(expect.any(FormData),'fixture-b','selected');
+    });
+
+    it('shows no dropdown for a sole accessible company or edit button for a viewer', async () => {
+        render(<SettingsPageClient area="company" userProfile={profile} companyInfo={{...company, role:'VIEWER'}}
+            explicitCompanyScope companyOptions={[company]}/>);
+        expect(await screen.findByText(/Змінювати його може власник/)).toBeVisible();
+        expect(screen.queryByRole('combobox',{name:'Компанія для налаштувань'})).not.toBeInTheDocument();
+        expect(screen.queryByRole('button',{name:'Оновити токен'})).not.toBeInTheDocument();
+    });
+
     it('opens account and Google together and does not fetch company sync settings there', () => {
         render(<SettingsPageClient userProfile={profile} companyInfo={{ ...company, role: 'OWNER' }} googleSection={<h3>Вхід через Google</h3>} />);
         const nav = screen.getByRole('navigation', { name: 'Розділи налаштувань' });

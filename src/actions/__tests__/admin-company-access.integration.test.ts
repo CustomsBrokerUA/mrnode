@@ -5,6 +5,7 @@ import { DEMO_EMAIL } from '@/lib/google-auth-policy';
 const auth = vi.hoisted(() => vi.fn());
 vi.mock('@/auth', () => ({ auth }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+vi.mock('@/lib/crypto', () => ({ encrypt: async () => 'encrypted-fake-token-B' }));
 const url = new URL(process.env.DATABASE_URL || 'postgresql://127.0.0.1:1/disabled');
 const enabled = process.env.MRNODE_ADMIN_ACCESS_TEST_DB === '1' &&
   url.hostname === '127.0.0.1' && url.pathname === '/mrnode_admin_access_test';
@@ -43,6 +44,40 @@ describe.runIf(enabled)('admin access and company selection on isolated PostgreS
     ] });
   });
   afterAll(async () => { if (db) await db.$disconnect(); });
+
+  it('updates only the explicitly selected company with current role and no active-company mutation', async () => {
+    const { getCompanyInfo, updateCustomsToken } = await import('@/actions/company');
+    const { getSyncSettings, updateSyncSettings } = await import('@/actions/company-settings');
+    await db.company.update({where:{id:first.id},data:{customsToken:'encrypted-fake-token-A',syncSettings:{requestDelay:2}}});
+    await db.company.update({where:{id:second.id},data:{customsToken:null,syncSettings:{requestDelay:4}}});
+    await db.userCompany.create({data:{userId:member.id,companyId:second.id,role:'OWNER'}});
+    auth.mockResolvedValue({user:member});
+    const form=new FormData();form.set('customsToken','never-a-real-token');form.set('requestDelay','7');
+    try {
+      expect(await getCompanyInfo(second.id)).toMatchObject({id:second.id,role:'OWNER',hasToken:false});
+      expect(await getSyncSettings(second.id,'selected')).toMatchObject({success:true,settings:{requestDelay:4}});
+      expect(await updateCustomsToken(form,second.id,false,'selected')).toMatchObject({success:true});
+      expect(await updateSyncSettings(form,second.id,'selected')).toMatchObject({success:true});
+      expect(await active(member.id)).toMatchObject({activeCompanyId:first.id});
+      expect(await db.company.findUniqueOrThrow({where:{id:first.id}})).toMatchObject({
+        customsToken:'encrypted-fake-token-A',syncSettings:{requestDelay:2},
+      });
+      const saved=await db.company.findUniqueOrThrow({where:{id:second.id}});
+      expect(saved).toMatchObject({customsToken:'encrypted-fake-token-B',syncSettings:{requestDelay:7}});
+      expect(await getCompanyInfo(second.id)).not.toHaveProperty('customsToken');
+      await db.userCompany.update({where:{userId_companyId:{userId:member.id,companyId:second.id}},data:{role:'VIEWER'}});
+      expect(await updateCustomsToken(form,second.id,false,'selected')).toHaveProperty('error');
+      expect(await updateSyncSettings(form,second.id,'selected')).toMatchObject({success:false});
+      await db.userCompany.update({where:{userId_companyId:{userId:member.id,companyId:second.id}},data:{isActive:false}});
+      expect(await getCompanyInfo(second.id)).toBeNull();
+      expect(await getSyncSettings(second.id,'selected')).toMatchObject({success:false});
+      expect(await updateCustomsToken(form,second.id,false,'selected')).toHaveProperty('error');
+      expect(await updateSyncSettings(form,second.id,'selected')).toMatchObject({success:false});
+      expect(await db.company.findUniqueOrThrow({where:{id:second.id}})).toEqual(saved);
+    } finally {
+      await db.company.updateMany({where:{id:{in:[first.id,second.id]}},data:{customsToken:null,syncSettings:{}}});
+    }
+  });
 
   it('grants and logs access without changing the selected company or downgrading an existing role', async () => {
     const request = { userEmail: member.email, companyEdrpou: second.edrpou };
