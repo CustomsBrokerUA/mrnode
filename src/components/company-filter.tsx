@@ -21,6 +21,7 @@ interface Company {
     id: string;
     name: string;
     edrpou: string;
+    role?: string;
 }
 
 interface CompanyFilterProps {
@@ -30,9 +31,10 @@ interface CompanyFilterProps {
     waitForCompanyList?: boolean;
     storageKey?: string;
     initialCompanyId?: string;
+    onCompaniesLoaded?: (companies: Company[]) => void;
 }
 
-export default function CompanyFilter({ onFilterChange, activeCompanyId, enableMobileSheet = false, waitForCompanyList = false, storageKey = 'companyFilter', initialCompanyId }: CompanyFilterProps) {
+export default function CompanyFilter({ onFilterChange, activeCompanyId, enableMobileSheet = false, waitForCompanyList = false, storageKey = 'companyFilter', initialCompanyId, onCompaniesLoaded }: CompanyFilterProps) {
     const [companies, setCompanies] = useState<Company[]>([]);
     const [companiesLoaded, setCompaniesLoaded] = useState(false);
     const [selectedCompanyIds, setSelectedCompanyIds] = useState<string[]>([]);
@@ -45,8 +47,10 @@ export default function CompanyFilter({ onFilterChange, activeCompanyId, enableM
     const narrow = useSyncExternalStore(subscribe, getNarrow, getServerNarrow);
     const useSheet = enableMobileSheet && narrow;
     const notify = useRef(onFilterChange);
+    const notifyCompanies = useRef(onCompaniesLoaded);
     const lastEmitted = useRef<string | null>(null);
     useEffect(() => { notify.current = onFilterChange; }, [onFilterChange]);
+    useEffect(() => { notifyCompanies.current = onCompaniesLoaded; }, [onCompaniesLoaded]);
     const effectiveSelected = filterMode === 'active' ? (activeCompanyId ? [activeCompanyId] : [])
         : filterMode === 'all' ? companies.map(company => company.id) : selectedCompanyIds;
 
@@ -55,8 +59,9 @@ export default function CompanyFilter({ onFilterChange, activeCompanyId, enableM
         let mounted = true;
         getUserCompanies(false).then(result => {
             if (!mounted || !result.success || !result.companies) return;
-            const available = result.companies.map(({ id, name, edrpou }) => ({ id, name, edrpou }));
+            const available = result.companies.map(({ id, name, edrpou, role }) => ({ id, name, edrpou, role }));
             setCompanies(available);
+            notifyCompanies.current?.(available);
             if (initialCompanyId) {
                 const allowed = available.some(company => company.id === initialCompanyId);
                 setSelectedCompanyIds(allowed ? [initialCompanyId] : []);

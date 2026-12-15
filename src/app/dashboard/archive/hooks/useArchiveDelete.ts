@@ -72,6 +72,7 @@ export function useArchiveDelete() {
     const handleDeleteByPeriod = useCallback(async (
         dateFrom: string,
         dateTo: string,
+        company: { id: string; name: string },
         onSuccess?: () => void
     ) => {
         if (!dateFrom || !dateTo) {
@@ -87,13 +88,13 @@ export function useArchiveDelete() {
             return;
         }
 
-        if (!confirm(`Ви впевнені, що хочете видалити всі декларації з ${dateFrom} по ${dateTo}? Цю дію неможливо скасувати.`)) {
+        if (!confirm(`Ви впевнені, що хочете видалити всі декларації компанії «${company.name}» з ${dateFrom} по ${dateTo}? Цю дію неможливо скасувати.`)) {
             return;
         }
 
         setIsDeleting(true);
         try {
-            const result = await deleteDeclarationsByPeriod(from, to);
+            const result = await deleteDeclarationsByPeriod(from, to, company.id);
             if (result.error) {
                 alert(`Помилка: ${result.error}`);
             } else {

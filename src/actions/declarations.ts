@@ -1657,7 +1657,7 @@ export async function getPeriodsLoadingStatus(periodDays: number = 7) {
     }
 }
 
-export async function deleteDeclarationsByPeriod(dateFrom: Date, dateTo: Date) {
+export async function deleteDeclarationsByPeriod(dateFrom: Date, dateTo: Date, companyId: string) {
     const session = await auth();
 
     if (!session || !session.user || !session.user.email) {
@@ -1666,13 +1666,22 @@ export async function deleteDeclarationsByPeriod(dateFrom: Date, dateTo: Date) {
 
     let companyScopeKey: string | null = null;
     let userScopeKey: string | null = null;
+    let ownsCompanyLock = false;
+    let ownsUserLock = false;
 
     try {
-        const { requireActiveCompanyAccess } = await import("@/lib/company-access");
-        const access = await requireActiveCompanyAccess(['OWNER', 'MEMBER']);
+        if (typeof companyId !== 'string' || !companyId.trim()) {
+            return { error: "Оберіть одну компанію для видалення за період." };
+        }
+        if (!(dateFrom instanceof Date) || !(dateTo instanceof Date)
+            || !Number.isFinite(dateFrom.getTime()) || !Number.isFinite(dateTo.getTime()) || dateFrom > dateTo) {
+            return { error: "Вкажіть коректний період." };
+        }
+        const { checkCompanyAccess } = await import("@/lib/company-access");
+        const access = await checkCompanyAccess(companyId);
 
-        if (!access.success || !access.companyId) {
-            return { error: access.error || "Активна компанія не встановлена" };
+        if (!access.success || !access.companyId || (access.role !== 'OWNER' && access.role !== 'MEMBER')) {
+            return { error: "Недостатньо прав для видалення в цій компанії." };
         }
 
         const userId = session.user.id
@@ -1712,6 +1721,7 @@ export async function deleteDeclarationsByPeriod(dateFrom: Date, dateTo: Date) {
             return { error: "Операція видалення вже виконується. Спробуйте пізніше." };
         }
 
+        ownsCompanyLock = true;
         const lock2 = await acquireOperationLock({
             scopeKey: userScopeKey,
             operation: 'DELETE_DECLARATIONS',
@@ -1721,7 +1731,6 @@ export async function deleteDeclarationsByPeriod(dateFrom: Date, dateTo: Date) {
         });
 
         if (!lock2.ok) {
-            await releaseOperationLock(companyScopeKey);
             const blocked = await startOperationLog({
                 operation: 'DELETE_DECLARATIONS',
                 companyId: access.companyId,
@@ -1736,6 +1745,7 @@ export async function deleteDeclarationsByPeriod(dateFrom: Date, dateTo: Date) {
             return { error: "Операція видалення вже виконується. Спробуйте пізніше." };
         }
 
+        ownsUserLock = true;
         const op = await startOperationLog({
             operation: 'DELETE_DECLARATIONS',
             companyId: access.companyId,
@@ -1760,7 +1770,10 @@ export async function deleteDeclarationsByPeriod(dateFrom: Date, dateTo: Date) {
             await finishOperationLog({ id: op.id, status: 'blocked', details: 'Linked declaration group' });
             return { error: (await import('@/lib/local-alias-mutation-guard')).aliasMutationBlocked };
         }
-        if (!result.found) return { error: "Недостатньо прав для видалення." };
+        if (!result.found) {
+            await finishOperationLog({ id: op.id, status: 'blocked', details: 'Company access no longer permits deletion' });
+            return { error: "Недостатньо прав для видалення." };
+        }
 
         await finishOperationLog({
             id: op.id,
@@ -1787,8 +1800,8 @@ export async function deleteDeclarationsByPeriod(dateFrom: Date, dateTo: Date) {
         try {
             if (userScopeKey || companyScopeKey) {
                 const { releaseOperationLock } = await import("@/lib/operations");
-                if (userScopeKey) await releaseOperationLock(userScopeKey);
-                if (companyScopeKey) await releaseOperationLock(companyScopeKey);
+                if (ownsUserLock && userScopeKey) await releaseOperationLock(userScopeKey);
+                if (ownsCompanyLock && companyScopeKey) await releaseOperationLock(companyScopeKey);
             }
         } catch {
             // ignore
