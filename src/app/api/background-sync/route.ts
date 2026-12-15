@@ -1,5 +1,5 @@
 import { auth } from '@/auth';
-import { getActiveCompanyWithAccess } from '@/lib/company-access';
+import { checkCompanyAccess, getActiveCompanyWithAccess } from '@/lib/company-access';
 import { db } from '@/lib/db';
 import { getBackgroundSyncStatusCompanyWhere } from '@/lib/background-sync-config';
 import { isTokenBasedBackgroundSync } from '@/lib/background-sync-mode';
@@ -13,10 +13,14 @@ const MRNODE_PUBLIC_ORIGIN = 'https://mrnode.brokerua.com';
 const respond = (data: unknown, status = 200) =>
     Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 
-async function handle(announcePresence: boolean) {
+async function handle(announcePresence: boolean, selectedCompanyId?: string) {
     if (!getBackgroundSyncStatusCompanyWhere()) return respond({ enabled: false });
-    const access = await getActiveCompanyWithAccess();
-    if (!access.success || !access.companyId || !access.role) return respond({ enabled: true, status: 'idle' }, 401);
+    const access = selectedCompanyId
+        ? await checkCompanyAccess(selectedCompanyId)
+        : await getActiveCompanyWithAccess();
+    if (!access.success || !access.companyId || !access.role || (selectedCompanyId && access.companyId !== selectedCompanyId)) {
+        return respond({ enabled: true, status: 'idle' }, selectedCompanyId ? 403 : 401);
+    }
     const companyId = access.companyId;
     const scope = getBackgroundSyncStatusCompanyWhere();
     if (!scope) return respond({ enabled: false });
@@ -44,14 +48,22 @@ async function handle(announcePresence: boolean) {
                 { customsToken: { not: '' } },
             ] } }),
         ]);
+        // A selected company never falls back to the account-wide active one.
+        if (selectedCompanyId && !(await checkCompanyAccess(selectedCompanyId)).success) {
+            return respond({ enabled: true, status: 'idle' }, 403);
+        }
         if (!tokenCount && isTokenBasedBackgroundSync()) return respond({ enabled: true, status: 'blocked' });
         return respond(status.enabled && !tokenCount ? { ...status, status: 'blocked' } : status);
     }
     return respond(await getBackgroundSyncStatus(companyId));
 }
 
-export async function GET() {
-    return handle(false);
+export async function GET(request?: Request) {
+    const values = request ? new URL(request.url).searchParams.getAll('companyId') : [];
+    if (values.length > 1 || (values.length === 1 && !/^[a-zA-Z0-9_-]{1,128}$/.test(values[0]))) {
+        return respond({ enabled: true, status: 'idle' }, 400);
+    }
+    return handle(false, values[0]);
 }
 
 function getRenderExternalOrigin(): string | null {
@@ -75,5 +87,6 @@ export async function POST(request: Request) {
             origin !== getRenderExternalOrigin() && origin !== MRNODE_PUBLIC_ORIGIN)) {
         return respond({ enabled: true, status: 'idle' }, 403);
     }
+    if (new URL(request.url).searchParams.has('companyId')) return respond({ enabled: true, status: 'idle' }, 400);
     return handle(true);
 }

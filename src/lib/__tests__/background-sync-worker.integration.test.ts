@@ -60,6 +60,50 @@ describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
         await db.$disconnect();
     });
 
+    it('reads a non-active company journal without switching account context and denies access after revocation', async () => {
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_IDS', companyId + ',' + otherCompanyId);
+        const userId = 'synthetic-sync-journal-viewer';
+        await db.company.create({ data: {
+            id: otherCompanyId, name: 'Synthetic second company', edrpou: '90012100', customsToken: fakeToken,
+        } });
+        await db.user.create({ data: { id: userId, email: 'sync-journal-fixture@invalid.example', activeCompanyId: companyId } });
+        try {
+            await db.userCompany.createMany({ data: [
+                { userId, companyId, role: 'OWNER' },
+                { userId, companyId: otherCompanyId, role: 'VIEWER' },
+            ] });
+            gateway.auth.mockResolvedValue({ user: { id: userId } });
+            await worker.recordBackgroundSyncPresence(otherCompanyId, fakeToken);
+            await db.backgroundSyncActivity.create({ data: {
+                companyId: otherCompanyId, fromDay: '2026-12-05', toDay: '2026-12-06', checkedAt: new Date(),
+                received: 97, added: 1, updated: 96, skippedDeleted: 0,
+            } });
+            const { GET } = await import('@/app/api/background-sync/route');
+            const read = () => GET(new Request('https://example.invalid/api/background-sync?companyId=' + otherCompanyId));
+            const { getSyncCompanyOptions } = await import('@/app/dashboard/sync/company-options');
+            expect((await getSyncCompanyOptions()).map(row => row.id).sort()).toEqual([companyId, otherCompanyId].sort());
+            const before = await db.backgroundSyncState.findUniqueOrThrow({ where: { companyId: otherCompanyId } });
+            const response = await read();
+            expect(response.status).toBe(200);
+            expect(await response.json()).toMatchObject({ activity: [{ received: 97 }] });
+            expect(await db.user.findUniqueOrThrow({ where: { id: userId } })).toMatchObject({ activeCompanyId: companyId });
+            expect(await db.backgroundSyncState.findUniqueOrThrow({ where: { companyId: otherCompanyId } })).toEqual(before);
+            expect(gateway.list).not.toHaveBeenCalled();
+            expect(gateway.detail).not.toHaveBeenCalled();
+
+            await db.userCompany.update({
+                where: { userId_companyId: { userId, companyId: otherCompanyId } }, data: { isActive: false },
+            });
+            const forbidden = await read();
+            expect(forbidden.status).toBe(403);
+            expect(await forbidden.json()).not.toHaveProperty('activity');
+            expect(await getSyncCompanyOptions()).toMatchObject([{ id: companyId }]);
+        } finally {
+            await db.userCompany.deleteMany({ where: { userId } });
+            await db.user.delete({ where: { id: userId } });
+        }
+    });
+
     it('searches active companies including those without a run, and filters failures on PostgreSQL', async () => {
         const { readBackgroundHealth, normalizeBackgroundHealthQuery } = await import('@/app/dashboard/admin/sync/background-health-data');
         await db.company.update({ where: { id: companyId }, data: { name: 'Тест пошуку 50% Альфа' } });

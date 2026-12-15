@@ -86,10 +86,15 @@ function parseGate(value: unknown): Gate | null {
     };
 }
 
-export function useSyncSummary() {
-    const [gate, setGate] = useState<Gate>({ mode: 'checking' });
+const checking: Gate = { mode: 'checking' };
+
+export function useSyncSummary(companyId = '') {
+    const [result, setResult] = useState<{ companyId: string; gate: Gate }>({ companyId, gate: checking });
 
     useEffect(() => {
+        const endpoint = companyId ? `/api/background-sync?companyId=${encodeURIComponent(companyId)}` : '/api/background-sync';
+        const setGate = (next: Gate) => setResult({ companyId, gate: next });
+        setGate(checking);
         let active = true;
         let switching = false;
         let pending: AbortController | undefined;
@@ -102,9 +107,10 @@ export function useSyncSummary() {
         }
 
         function markUnavailable() {
-            setGate((previous) => previous.mode === 'automatic'
-                ? { ...previous, stale: true }
-                : { mode: 'unavailable' });
+            setResult((previous) => ({ companyId,
+                gate: !companyId && previous.companyId === companyId && previous.gate.mode === 'automatic'
+                    ? { ...previous.gate, stale: true } : { mode: 'unavailable' },
+            }));
         }
 
         async function refresh() {
@@ -117,12 +123,12 @@ export function useSyncSummary() {
                 cancel();
             }, 8_000);
             try {
-                const response = await fetch('/api/background-sync', {
+                const response = await fetch(endpoint, {
                     cache: 'no-store', credentials: 'same-origin', signal: request.signal,
                 });
                 const next = response.ok ? parseGate(await response.json()) : null;
                 if (current()) {
-                    if (response.status === 401 || response.status === 403) setGate({ mode: 'unavailable' });
+                    if (response.status === 401 || response.status === 403 || (companyId && next?.mode === 'manual')) setGate({ mode: 'unavailable' });
                     else if (next) setGate(next);
                     else markUnavailable();
                 }
@@ -172,41 +178,42 @@ export function useSyncSummary() {
             window.removeEventListener(BACKGROUND_SYNC_UPDATED_EVENT, refresh);
             document.removeEventListener('visibilitychange', refresh);
         };
-    }, []);
-    return gate;
+    }, [companyId]);
+    return result.companyId === companyId ? result.gate : checking;
 }
 
-function SyncHeading() {
+function SyncHeading({ scoped = false }: { scoped?: boolean }) {
     return (
         <div className="flex flex-wrap items-start justify-between gap-3">
             <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">Синхронізація</h1>
-            <Link href="/dashboard/archive" className="text-sm text-brand-blue underline underline-offset-4 dark:text-slate-200">
+            {!scoped && <Link href="/dashboard/archive" className="text-sm text-brand-blue underline underline-offset-4 dark:text-slate-200">
                 Відкрити архів декларацій
-            </Link>
+            </Link>}
         </div>
     );
 }
 
-export function SyncUnavailable({ loading }: { loading: boolean }) {
+export function SyncUnavailable({ loading, scoped = false }: { loading: boolean; scoped?: boolean }) {
     return (
         <div className="space-y-4">
-            <SyncHeading />
+            <SyncHeading scoped={scoped} />
             <p role="status" className="text-slate-500">{loading ? 'Перевіряємо стан синхронізації…'
+                : scoped ? 'Стан синхронізації вибраної компанії недоступний. Можна вибрати іншу.'
                 : 'Стан синхронізації поки недоступний. Спробуємо перевірити його автоматично.'}</p>
         </div>
     );
 }
 
-export function AutomaticSyncDashboard({ snapshot, stale }: { snapshot: Snapshot; stale: boolean }) {
+export function AutomaticSyncDashboard({ snapshot, stale, scoped = false }: { snapshot: Snapshot; stale: boolean; scoped?: boolean }) {
     return (
         <>
-            <SyncHeading />
+            <SyncHeading scoped={scoped} />
             <Card>
                 <CardHeader><CardTitle>Стан синхронізації</CardTitle></CardHeader>
                 <CardContent className="space-y-4">
                     <p role="status">{stale ? 'Не вдалося перевірити поточний стан. Показуємо останні доступні дані.'
                         : statusCopy[snapshot.status]}</p>
-                    {snapshot.status === 'blocked' && !stale && (
+                    {snapshot.status === 'blocked' && !stale && !scoped && (
                         <Link href="/dashboard/settings?section=company" className="underline underline-offset-4">Відкрити налаштування</Link>
                     )}
                     <dl className="grid gap-4 sm:grid-cols-3">
