@@ -6,6 +6,7 @@ import { FileText, ShieldCheck, Wallet, X } from 'lucide-react';
 import CompanyFilter from '@/components/company-filter';
 import { getPilotOverview, getPilotOverviewDeclarations, getPilotOverviewPayments, type ScopedOverviewSnapshot } from '@/actions/pilot-overview';
 import { buildOverview, type OverviewPoint, type OverviewPreset, type OverviewRange } from '@/lib/pilot-overview-model';
+import { archiveCompanyHref } from '@/lib/archive-company-link';
 import css from './overview.module.css';
 
 const fmt = new Intl.NumberFormat('uk-UA');
@@ -255,7 +256,7 @@ function OverviewContent({snapshot}:{snapshot:ScopedOverviewSnapshot}) {
                 </div>
             </section>
             <div className={css.bottom}>
-                <section className={css.card}><p className={css.kicker}>Для щоденної роботи</p><h2>Оформлені декларації</h2><p className={css.muted}>Список за період використовує ті самі дати, що й графік. В архіві діють окремі фільтри.</p><div className={css.buttons}><button className={css.primary} type="button" onClick={()=>open(model.range,'Декларації за період')}>Список за період</button><Link className={css.outline} href="/dashboard/archive">Весь архів</Link></div></section>
+                <section className={css.card}><p className={css.kicker}>Для щоденної роботи</p><h2>Оформлені декларації</h2><p className={css.muted}>Список за період використовує ті самі дати, що й графік. В архіві діють окремі фільтри.</p><div className={css.buttons}><button className={css.primary} type="button" onClick={()=>open(model.range,'Декларації за період')}>Список за період</button><Link className={css.outline} href={snapshot.canSelectCompanies ? archiveCompanyHref(snapshot.companyIds) : "/dashboard/archive"}>Весь архів</Link></div></section>
                 <section className={css.card}><p className={css.kicker}>Якість даних</p><h2>Покриття історії</h2><p className={css.muted}>{snapshot.completionDates ? 'Перевірка надходження декларацій не підтверджує повноту даних за датою оформлення. Відсутність записів не означає 0 оформлень.' : model.unknown?model.unknown+' з '+model.points.length+(model.monthly?' міс.':' дн.')+' ще не повністю звірено. Відсутність даних не означає 0 оформлень.':'Дати вибраного періоду звірено.'}</p>{snapshot.lastCheckedAt&&<p className={css.muted}>{snapshot.completionDates ? 'Остання перевірка списку МД:' : 'Остання успішна перевірка:'} {new Intl.DateTimeFormat('uk-UA',{ timeZone:'Europe/Kyiv',dateStyle:'short',timeStyle:'short' }).format(new Date(snapshot.lastCheckedAt))}.</p>}</section>
             </div>
         </>:<section className={css.card} aria-label="Фінансова звірка">

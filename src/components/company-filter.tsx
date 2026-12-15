@@ -30,16 +30,16 @@ interface CompanyFilterProps {
     enableMobileSheet?: boolean;
     waitForCompanyList?: boolean;
     storageKey?: string;
-    initialCompanyId?: string;
+    initialCompanyIds?: readonly string[];
     onCompaniesLoaded?: (companies: Company[]) => void;
 }
 
-export default function CompanyFilter({ onFilterChange, activeCompanyId, enableMobileSheet = false, waitForCompanyList = false, storageKey = 'companyFilter', initialCompanyId, onCompaniesLoaded }: CompanyFilterProps) {
+export default function CompanyFilter({ onFilterChange, activeCompanyId, enableMobileSheet = false, waitForCompanyList = false, storageKey = 'companyFilter', initialCompanyIds, onCompaniesLoaded }: CompanyFilterProps) {
     const [companies, setCompanies] = useState<Company[]>([]);
     const [companiesLoaded, setCompaniesLoaded] = useState(false);
     const [selectedCompanyIds, setSelectedCompanyIds] = useState<string[]>([]);
     const [isOpen, setIsOpen] = useState(false);
-    const [filterMode, setFilterMode] = useState<'active' | 'selected' | 'all'>('active');
+    const [filterMode, setFilterMode] = useState<'active' | 'selected' | 'all' | 'unavailable'>('active');
     const dropdownRef = useRef<HTMLDivElement>(null);
     const panelRef = useRef<HTMLDivElement>(null);
     const closeRef = useRef<HTMLButtonElement>(null);
@@ -62,10 +62,11 @@ export default function CompanyFilter({ onFilterChange, activeCompanyId, enableM
             const available = result.companies.map(({ id, name, edrpou, role }) => ({ id, name, edrpou, role }));
             setCompanies(available);
             notifyCompanies.current?.(available);
-            if (initialCompanyId) {
-                const allowed = available.some(company => company.id === initialCompanyId);
-                setSelectedCompanyIds(allowed ? [initialCompanyId] : []);
-                setFilterMode(allowed ? 'selected' : 'active');
+            if (initialCompanyIds?.length) {
+                const allowed = new Set(available.map(company => company.id));
+                const valid = initialCompanyIds.every(id => allowed.has(id));
+                setSelectedCompanyIds(valid ? [...initialCompanyIds] : []);
+                setFilterMode(valid ? 'selected' : 'unavailable');
                 setCompaniesLoaded(true);
                 return;
             }
@@ -87,7 +88,7 @@ export default function CompanyFilter({ onFilterChange, activeCompanyId, enableM
             setCompaniesLoaded(true);
         }).catch(() => {});
         return () => { mounted = false; };
-    }, [storageKey, initialCompanyId]);
+    }, [storageKey, initialCompanyIds]);
 
     useEffect(() => {
         if (!isOpen || useSheet) return;
@@ -110,18 +111,18 @@ export default function CompanyFilter({ onFilterChange, activeCompanyId, enableM
     }, [isOpen, useSheet]);
 
     useEffect(() => {
-        if (waitForCompanyList && !companiesLoaded) return;
+        if ((waitForCompanyList || initialCompanyIds?.length) && !companiesLoaded) return;
         const selected = filterMode === 'all' ? companies.map(company => company.id) :
             filterMode === 'selected' ? selectedCompanyIds : [];
         const allowed = new Set(companies.map(company => company.id));
         const valid = selected.filter(value => allowed.has(value));
-        const next = companiesLoaded && companies.length === 1 ? [companies[0].id]
+        const next = filterMode === 'unavailable' ? [] : companiesLoaded && companies.length === 1 ? [companies[0].id]
             : valid.length ? valid : activeCompanyId ? [activeCompanyId] : [];
         const key = JSON.stringify(next);
         if (lastEmitted.current === key) return;
         lastEmitted.current = key;
         notify.current(next);
-    }, [activeCompanyId, companies, companiesLoaded, filterMode, selectedCompanyIds, waitForCompanyList]);
+    }, [activeCompanyId, companies, companiesLoaded, filterMode, selectedCompanyIds, waitForCompanyList, initialCompanyIds]);
 
     const saveFilterToStorage = (ids: string[], mode: 'active' | 'selected' | 'all') => {
         try {

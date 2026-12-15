@@ -1,0 +1,59 @@
+// @vitest-environment node
+import React from 'react';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { archiveCompanyHref, readArchiveCompanyLink } from '@/lib/archive-company-link';
+import ArchivePage from './page';
+
+const fixtures = vi.hoisted(() => ({
+    allow: vi.fn(), rows: vi.fn(), notice: vi.fn(), legacy: vi.fn(),
+}));
+vi.mock('server-only', () => ({}));
+vi.mock('@/lib/archive-form-pilot-access', () => ({getArchiveFormContext: async () => ({companyId:'header-only'})}));
+vi.mock('@/lib/archive-form-pilot', () => ({isArchiveFormRolloutEnabled: () => true}));
+vi.mock('@/auth', () => ({auth: async () => ({user: {id:'a-user', email:'fixture@example.test'}})}));
+vi.mock('@/lib/company-access', () => ({filterAllowedCompanyIds: fixtures.allow}));
+vi.mock('@/actions/notifications', () => ({getNoticeArchiveCompany: fixtures.notice}));
+vi.mock('@/actions/declarations', () => ({getDeclarations:fixtures.legacy, getDeclarationsPaginated: fixtures.rows}));
+vi.mock('./page-client', () => ({default: () => null}));
+
+async function content(query: {company?: string | string[]; notice?: string}) {
+    const page = await ArchivePage({searchParams: Promise.resolve(query)});
+    const child = React.Children.only(page.props.children);
+    return await child.type(child.props);
+}
+
+beforeEach(() => {
+    vi.resetAllMocks();
+    fixtures.allow.mockImplementation(async (ids: string[]) => ids);
+    fixtures.rows.mockResolvedValue({declarations:[], total: 0,totalPages:0});
+});
+
+it('links and seeds the same exact companies rather than the header company', async () => {
+    expect(archiveCompanyHref(['scope-b','scope-c','scope-b'])).toBe('/dashboard/archive?company=scope-b&company=scope-c');
+    expect(readArchiveCompanyLink(['scope-b','scope-c'])).toEqual(['scope-b','scope-c']);
+    const page = await content({company:['scope-b','scope-c']});
+    expect(fixtures.rows).toHaveBeenCalledExactlyOnceWith(1,20,{},null,'desc','list61',['scope-b','scope-c'],true);
+    expect(page.props.initialCompanyIds).toEqual(['scope-b','scope-c']);
+    expect(page.props.activeCompanyId).toBe('header-only');
+});
+
+it('does not fetch another company for a malformed, revoked, or ambiguous link', async () => {
+    fixtures.allow.mockResolvedValue(['scope-b']);
+    await content({company:['scope-b','revoked']});
+    await content({company:''});
+    await content({notice:'old'});
+    fixtures.notice.mockResolvedValue('scope-b');
+    await content({company:'scope-b',notice:'ambiguous'});
+    expect(fixtures.rows).not.toHaveBeenCalled();
+    expect(fixtures.legacy).not.toHaveBeenCalled();
+});
+
+it('keeps allowed notification links and leaves the ordinary archive unchanged', async () => {
+    fixtures.notice.mockResolvedValue('notice-company');
+    const page = await content({notice:'fixture-notice'});
+    expect(page.props.initialCompanyIds).toEqual(['notice-company']);
+    expect(fixtures.rows).toHaveBeenLastCalledWith(1,20,{},null,'desc','list61',['notice-company'],true);
+    const ordinary = await content({});
+    expect(ordinary.props.initialCompanyIds).toBeUndefined();
+    expect(fixtures.rows).toHaveBeenLastCalledWith(1,20,{},null,'desc','list61',['header-only'],false);
+});

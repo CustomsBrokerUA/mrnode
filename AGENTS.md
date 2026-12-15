@@ -6,7 +6,7 @@
 | --- | --- |
 | Архів, пошук, дублікати | `src/actions/declarations.ts` → [підказки для архіву](AI_CONTEXT.md). Видалення за період бере одну компанію з фільтра, окреме МД — компанію рядка, вибрані МД — одну спільну компанію поточної сторінки. Підтвердження називає компанію; сервер повторно звіряє роль і не підставляє компанію з шапки. |
 | Декларація на екрані / PDF / час | [підказки для архіву](AI_CONTEXT.md), блок «Бланк і час». |
-| Звіти, календар, дашборд | `src/app/dashboard/page.tsx` → `src/lib/report-periods.ts`, `src/actions/pilot-overview.ts` або `src/actions/analytics.ts`. |
+| Звіти, календар, дашборд | `src/app/dashboard/page.tsx` → `src/lib/report-periods.ts`, `src/actions/pilot-overview.ts` або `src/actions/analytics.ts`. «Весь архів» переносить поточні компанії через параметри `company`; архів повторно звіряє доступ і не підставляє іншу компанію. |
 | Excel | `src/app/dashboard/archive/export-utils.ts` → `src/app/api/archive/export-extended/route.ts`. У новому архіві кнопка недоступна до завантаження списку дозволених компаній. |
 | Синхронізація й пропуски | `src/lib/background-sync-worker.ts` → `src/lib/background-sync-planner.ts`, `src/lib/background-sync-customs.ts`; екран: `src/app/dashboard/sync/page.tsx`. Стан, журнал, довантаження однієї МД та відновлення використовують явно вибрану компанію. Підтвердження відновлення називає ціль; не підставляй іншу компанію замість неї. Повернення онлайн будить чергу, але не змінює ліміти митниці чи строки повторів; перевір список і довантаження деталей на синтетичному PostgreSQL. |
 | Видалення й відновлення МД | `src/actions/deleted-declarations.ts` → `src/lib/declaration-restore-worker.ts`. |

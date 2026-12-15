@@ -58,7 +58,7 @@ interface ArchivePageClientProps {
     archiveFormPilot?: boolean;
     archiveFormRollout?: boolean;
     archiveReturnUserId?: string;
-    initialCompanyId?: string;
+    initialCompanyIds?: string[];
 }
 
 export default function ArchivePageClient({
@@ -68,7 +68,7 @@ export default function ArchivePageClient({
     archiveFormPilot = false,
     archiveFormRollout = false,
     archiveReturnUserId = '',
-    initialCompanyId,
+    initialCompanyIds,
     activeCompanyId = ''
 }: ArchivePageClientProps) {
     // Safety check: ensure declarations is always an array
@@ -129,7 +129,7 @@ export default function ArchivePageClient({
     const [filterHSCode, setFilterHSCode] = useState<string>('');
     const [filterDeclarationType, setFilterDeclarationType] = useState<string>('');
     const [showFilters, setShowFilters] = useState(false);
-    const [selectedCompanyIds, setSelectedCompanyIds] = useState<string[]>(() => initialCompanyId ? [initialCompanyId] : []);
+    const [selectedCompanyIds, setSelectedCompanyIds] = useState<string[]>(() => initialCompanyIds ?? []);
     const companySelectionRef = useRef(archiveCompanySelectionKey(activeCompanyId, selectedCompanyIds));
     const [companySelectionReady, setCompanySelectionReady] = useState(false);
     const archiveRoot = useRef<HTMLDivElement>(null);
@@ -144,6 +144,9 @@ export default function ArchivePageClient({
 
     const defaultSelectionKey = archiveCompanySelectionKey(activeCompanyId, []);
     const archiveSelectionKey = archiveCompanySelectionKey(activeCompanyId, sanitizedSelectedCompanyIds);
+    const [linkedScopeRevoked, setLinkedScopeRevoked] = useState(false);
+    const companyLinkUnavailable = linkedScopeRevoked ||
+        Boolean(initialCompanyIds?.length && companySelectionReady && !sanitizedSelectedCompanyIds.length);
     const singleActiveScope = archiveSelectionKey === defaultSelectionKey;
     const modernArchive = archiveFormPilot && activeTab === 'list61';
     // The published archive and preview follow the selection; the original
@@ -371,11 +374,12 @@ export default function ArchivePageClient({
     const mayReuseSeed = useRef(archiveFormPilot);
     const [archiveLoadError, setArchiveLoadError] = useState(false);
     useEffect(() => {
+        if (companyLinkUnavailable) return;
         const emptyFilters = !searchTerm && !filterDateFrom && !filterDateTo && !filterCustomsOffice &&
             filterCurrency === 'all' && !filterConsignor && !filterConsignee && !filterRepresentative &&
             !filterCarrier && !filterBank && !filterContractHolder && !filterHSCode && !filterDeclarationType;
         const requested = readReturnQuery();
-        if (mayReuseSeed.current && !pendingArchiveScroll.current && pilotLayout && (initialCompanyId ? archiveSelectionKey === archiveCompanySelectionKey(activeCompanyId, [initialCompanyId]) : singleActiveScope) && emptyFilters && backgroundSyncVersion === 0 &&
+        if (mayReuseSeed.current && !pendingArchiveScroll.current && pilotLayout && (initialCompanyIds ? archiveSelectionKey === archiveCompanySelectionKey(activeCompanyId, initialCompanyIds) : singleActiveScope) && emptyFilters && backgroundSyncVersion === 0 &&
             currentPage === 1 && itemsPerPage === 20 && sortColumn === null && sortDirection === 'desc') {
             setLoadedRowSelectionScope(rowSelectionScope);
             return;
@@ -411,10 +415,16 @@ export default function ArchivePageClient({
                         sortColumn,
                         sortDirection,
                         activeTab,
-                        sanitizedSelectedCompanyIds.length > 0 ? sanitizedSelectedCompanyIds : undefined
+                        sanitizedSelectedCompanyIds.length > 0 ? sanitizedSelectedCompanyIds : undefined,
+                        ...((initialCompanyIds?.length ? [true] : []) as [boolean?])
                     );
 
                     if (!cancelled) {
+                        if (result && 'scopeUnavailable' in result && result.scopeUnavailable) {
+                            setLinkedScopeRevoked(true);
+                            setLoadedDeclarations([]);
+                            return;
+                        }
                         const decls = (result as any)?.declarations;
                         const total = Number((result as any)?.total);
                         const totalPages = Number((result as any)?.totalPages);
@@ -494,7 +504,8 @@ export default function ArchivePageClient({
     }, [
         pilotLayout,
         archiveFormRollout,
-        initialCompanyId,
+        initialCompanyIds,
+        companyLinkUnavailable,
         archiveSelectionKey,
         singleActiveScope,
         archiveReturnEnabled,
@@ -1132,6 +1143,14 @@ export default function ArchivePageClient({
         ? Math.min(100, Math.round((Math.max(0, extendedExportProgress.receivedBytes) / extendedExportProgress.totalBytes) * 100))
         : undefined;
 
+    if (companyLinkUnavailable) return (
+        <div className="space-y-3">
+            <h1 className="text-2xl font-bold">Архів декларацій</h1>
+            <p role="alert">Компанії з посилання більше не доступні. Оберіть компанії в архіві.</p>
+            <Link className="underline" href="/dashboard/archive">Відкрити архів і вибрати компанії</Link>
+        </div>
+    );
+
     return (
         <div className="space-y-6 max-w-7xl mx-auto" ref={archiveRoot}>
             {excelPreviewQuery !== null && excelPreviewEnabled && (
@@ -1227,7 +1246,7 @@ export default function ArchivePageClient({
                 </div>
                 <div className="flex items-center gap-2">
                     <CompanyFilter
-                        initialCompanyId={initialCompanyId}
+                        initialCompanyIds={initialCompanyIds}
                         enableMobileSheet={archiveFormPilot}
                         waitForCompanyList={archiveFormPilot}
                         onCompaniesLoaded={setDeleteCompanies}

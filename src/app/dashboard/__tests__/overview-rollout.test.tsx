@@ -123,15 +123,17 @@ describe('dashboard overview controls', () => {
     it('loads the non-active or combined scope without changing the active-company identifier', async () => {
         const other = {id:'other-company',name:'Інша компанія'};
         actions.getPilotOverview
-            .mockResolvedValueOnce({...fixture, companyIds:[other.id], companies:[other]})
-            .mockResolvedValueOnce({...fixture, companyIds:[fixture.companyId,other.id], companies:[...fixture.companies,other]});
+            .mockResolvedValueOnce({...fixture, canSelectCompanies:true, companyIds:[other.id], companies:[other]})
+            .mockResolvedValueOnce({...fixture, canSelectCompanies:true, companyIds:[fixture.companyId,other.id], companies:[...fixture.companies,other]});
         render(<PilotOverview snapshot={{...fixture,canSelectCompanies:true}} />);
         fireEvent.click(screen.getByRole('button',{name:'Інша'}));
         expect(screen.queryByText(/Компанії в огляді: Поточна компанія/)).not.toBeInTheDocument();
         await screen.findByText('Компанії в огляді: Інша компанія.');
         expect(actions.getPilotOverview).toHaveBeenLastCalledWith([other.id],fixture.companyId);
+        expect(screen.getByRole('link', {name:'Весь архів'})).toHaveAttribute('href','/dashboard/archive?company=other-company');
         fireEvent.click(screen.getByRole('button',{name:'Всі'}));
         await screen.findByText('Компанії в огляді: Поточна компанія, Інша компанія.');
+        expect(screen.getByRole('link', {name:'Весь архів'})).toHaveAttribute('href','/dashboard/archive?company=fixture-company&company=other-company');
         fireEvent.click(screen.getByRole('button',{name:'Порахувати платежі'}));
         await waitFor(() => expect(actions.getPilotOverviewPayments).toHaveBeenLastCalledWith(
             {from:'2026-01-31',to:'2026-02-28'},fixture.companyId,[fixture.companyId,other.id],
@@ -141,8 +143,8 @@ describe('dashboard overview controls', () => {
     it('keeps eligible account advice above active, non-active and combined views and honors dismissal', async () => {
         const other = {id:'other-company',name:'Інша компанія'};
         actions.getPilotOverview
-            .mockResolvedValueOnce({...fixture, companyIds:[other.id], companies:[other]})
-            .mockResolvedValueOnce({...fixture, companyIds:[fixture.companyId,other.id], companies:[...fixture.companies,other]})
+            .mockResolvedValueOnce({...fixture, canSelectCompanies:true, companyIds:[other.id], companies:[other]})
+            .mockResolvedValueOnce({...fixture, canSelectCompanies:true, companyIds:[fixture.companyId,other.id], companies:[...fixture.companies,other]})
             .mockResolvedValueOnce(fixture);
         const dismissalKey = 'a'.repeat(64);
         window.localStorage.removeItem('mrnode:account-security-card:' + dismissalKey);

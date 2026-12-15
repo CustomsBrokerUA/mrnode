@@ -1,3 +1,6 @@
+import Link from "next/link";
+import { filterAllowedCompanyIds } from "@/lib/company-access";
+import { readArchiveCompanyLink } from "@/lib/archive-company-link";
 import { Suspense } from "react";
 import { getDeclarations, getDeclarationsPaginated } from "@/actions/declarations";
 import { getNoticeArchiveCompany } from "@/actions/notifications";
@@ -9,17 +12,40 @@ import ArchiveLoading from "./loading";
 
 export const dynamic = 'force-dynamic';
 
-async function ArchiveContent({ notice }: { notice?: unknown }) {
+function UnavailableArchiveLink() {
+    return <div className="space-y-3">
+        <h1 className="text-2xl font-bold">Архів декларацій</h1>
+        <p role="alert">Не вдалося відкрити архів для компаній із цього посилання. Перевірте доступ або оберіть компанії в архіві.</p>
+        <Link className="underline" href="/dashboard/archive">Відкрити архів і вибрати компанії</Link>
+    </div>;
+}
+
+async function ArchiveContent({ notice, company }: { notice?: string | string[]; company?: string | string[] }) {
     const rollout = isArchiveFormRolloutEnabled();
-    const [pilot, session, noticeCompanyId] = await Promise.all([
-        getArchiveFormContext(), auth(), rollout && notice ? getNoticeArchiveCompany(notice) : null,
-    ]);
+    const hasExplicitScope = rollout && (notice !== undefined || company !== undefined);
+    const [pilot, session] = await Promise.all([getArchiveFormContext(), auth()]);
+    if (hasExplicitScope && (!pilot || !session?.user?.email)) return <UnavailableArchiveLink />;
     if (pilot) {
-        const firstPage = await getDeclarationsPaginated(1, 20, {}, null, 'desc', 'list61', [noticeCompanyId ?? pilot.companyId]);
+        let initialCompanyIds: string[] | undefined;
+        if (hasExplicitScope) {
+            if (notice !== undefined) {
+                const id = await getNoticeArchiveCompany(notice);
+                if (!id || company !== undefined) return <UnavailableArchiveLink />;
+                initialCompanyIds = [id];
+            } else {
+                const linkedIds = readArchiveCompanyLink(company);
+                if (!linkedIds?.length) return <UnavailableArchiveLink />;
+                initialCompanyIds = linkedIds;
+            }
+            const allowed = new Set(await filterAllowedCompanyIds(initialCompanyIds));
+            if (!initialCompanyIds.every(id => allowed.has(id))) return <UnavailableArchiveLink />;
+        }
+        const firstPage = await getDeclarationsPaginated(1, 20, {}, null, 'desc', 'list61', initialCompanyIds ?? [pilot.companyId], hasExplicitScope);
+        if ('scopeUnavailable' in firstPage && firstPage.scopeUnavailable) return <UnavailableArchiveLink />;
         const userId = session?.user?.id || '';
-        return <ArchivePageClient key={`${userId}:${pilot.companyId}:${noticeCompanyId ?? ''}`} declarations={firstPage.declarations}
+        return <ArchivePageClient key={JSON.stringify([userId, pilot.companyId, initialCompanyIds])} declarations={firstPage.declarations}
             activeCompanyId={pilot.companyId} archiveReturnUserId={userId} archiveFormPilot
-            archiveFormRollout={rollout} initialCompanyId={noticeCompanyId ?? undefined} total={firstPage.total} totalPages={firstPage.totalPages} />;
+            archiveFormRollout={rollout} initialCompanyIds={initialCompanyIds} total={firstPage.total} totalPages={firstPage.totalPages} />;
     }
     const activeCompanyId = session?.user?.activeCompanyId || '';
     const declarations = await getDeclarations();
@@ -27,12 +53,12 @@ async function ArchiveContent({ notice }: { notice?: unknown }) {
 }
 
 export default async function ArchivePage({ searchParams }: {
-    searchParams?: Promise<{notice?: string | string[]}>;
+    searchParams?: Promise<{notice?: string | string[]; company?: string | string[]}>;
 } = {}) {
-    const {notice} = await searchParams ?? {};
+    const {notice, company} = await searchParams ?? {};
     return (
         <Suspense fallback={<ArchiveLoading />}>
-            <ArchiveContent notice={notice} />
+            <ArchiveContent notice={notice} company={company} />
         </Suspense>
     );
 }

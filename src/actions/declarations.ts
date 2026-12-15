@@ -136,7 +136,8 @@ export async function getDeclarationsPaginated(
     sortColumn: string | null = null,
     sortDirection: 'asc' | 'desc' = 'desc',
     activeTab: 'list60' | 'list61' = 'list60',
-    companyIds?: string[]
+    companyIds?: string[],
+    requireExactCompanies = false
 ) {
     const session = await auth();
 
@@ -179,6 +180,9 @@ export async function getDeclarationsPaginated(
     if (companyIds && companyIds.length > 0) {
         const allowedIds = await filterAllowedCompanyIds(companyIds);
 
+        if (requireExactCompanies && new Set(allowedIds).size !== new Set(companyIds).size) {
+            return { declarations: [], total: 0, page, pageSize, totalPages: 0, scopeUnavailable: true as const };
+        }
         if (allowedIds.length === 0) {
             return { declarations: [], total: 0, page, pageSize, totalPages: 0 };
         }
