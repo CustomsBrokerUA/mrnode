@@ -40,6 +40,7 @@ export default function CompanySelector({ mobileSheet = false, onActiveCompanyRe
           role: c.role as 'OWNER' | 'MEMBER' | 'VIEWER'
         }));
         setCompanies(validCompanies);
+        if (validCompanies.length < 2) setIsOpen(false);
         const active = validCompanies.find((c: any) => c.isActiveCompany);
         setActiveCompanyState(active || validCompanies[0] || null);
         onActiveCompanyResolved?.(active?.id ?? null);
@@ -139,6 +140,21 @@ export default function CompanySelector({ mobileSheet = false, onActiveCompanyRe
     }
   };
 
+  // A single membership is context, not a choice. Keep the label so
+  // company-scoped operations still show their destination during migration.
+  if (companies.length === 1 && activeCompany) {
+    if (mobileSheet) {
+      return <div className={mobileStyles.companyContext} title={activeCompany.name}>
+        <small>Компанія</small>
+        <strong>{activeCompany.name}</strong>
+      </div>;
+    }
+    return <div className="flex min-w-0 items-center gap-2 px-3 py-2" title={activeCompany.name}>
+      <Building2 aria-hidden="true" className="h-4 w-4 shrink-0 text-brand-blue dark:text-brand-teal" />
+      <span className="max-w-[180px] truncate text-sm font-medium text-slate-800 dark:text-white">{activeCompany.name}</span>
+    </div>;
+  }
+
   if (mobileSheet) {
     const close = () => setIsOpen(false);
     const manage = () => {
@@ -148,14 +164,16 @@ export default function CompanySelector({ mobileSheet = false, onActiveCompanyRe
     return (
       <div className="min-w-0">
         <button type="button" className={`${mobileStyles.control} ${mobileStyles.companyControl}`}
-          aria-label={`Активна компанія: ${activeCompany?.name || 'не вибрано'}`}
-          aria-haspopup="dialog" aria-expanded={isOpen} onClick={handleToggleDropdown}
+          aria-label={companies.length ? `Активна компанія: ${activeCompany?.name || 'не вибрано'}` : isLoading ? 'Завантажуємо компанії' : 'Додати компанію'}
+          aria-haspopup={companies.length > 1 ? 'dialog' : undefined}
+          aria-expanded={companies.length > 1 ? isOpen : undefined}
+          onClick={companies.length ? handleToggleDropdown : manage}
           disabled={isLoading && !activeCompany && !companies.length}>
           <span className="min-w-0">
-            <small>Активна компанія</small>
-            <strong>{activeCompany?.name || (isLoading ? 'Завантажуємо…' : 'Не вибрано')}</strong>
+            <small>{companies.length ? 'Активна компанія' : 'Компанія'}</small>
+            <strong>{activeCompany?.name || (isLoading ? 'Завантажуємо…' : 'Додати компанію')}</strong>
           </span>
-          <ChevronDown size={17} aria-hidden="true" />
+          {companies.length > 1 ? <ChevronDown size={17} aria-hidden="true" /> : <Plus size={17} aria-hidden="true" />}
         </button>
         <MobileWorkspaceSheet
           open={isOpen} onClose={close} title="Активна компанія"

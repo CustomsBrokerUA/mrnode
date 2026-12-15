@@ -31,6 +31,11 @@
 .companyControl small { color: #c4d7e9; font-size: .71rem; }
 .companyControl strong { min-inline-size: 0; font-size: .86rem; }
 .companyControl svg { align-self: center; }
+.companyContext { min-inline-size: 0; min-block-size: 44px; display: grid; align-content: center; padding: 3px 8px; }
+.companyContext small, .companyContext strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.companyContext small { color: #c4d7e9; font-size: .71rem; }
+.companyContext strong { font-size: .86rem; }
+
 .noticeDot { position: absolute; top: 7px; right: 7px; inline-size: .5rem; block-size: .5rem; border-radius: 50%; background: #ffb39a; }
 .sheet {
     position: fixed;
