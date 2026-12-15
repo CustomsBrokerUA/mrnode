@@ -416,11 +416,11 @@ export default function ArchivePageClient({
                         sortDirection,
                         activeTab,
                         sanitizedSelectedCompanyIds.length > 0 ? sanitizedSelectedCompanyIds : undefined,
-                        Boolean(initialCompanyIds?.length)
+                        ...((initialCompanyIds?.length ? [true] : []) as [boolean?])
                     );
 
                     if (!cancelled) {
-                        if ('scopeUnavailable' in result && result.scopeUnavailable) {
+                        if (result && 'scopeUnavailable' in result && result.scopeUnavailable) {
                             setLinkedScopeRevoked(true);
                             setLoadedDeclarations([]);
                             return;
