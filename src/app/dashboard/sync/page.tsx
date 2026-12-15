@@ -48,11 +48,8 @@ export default function SyncPage() {
         <div className="max-w-5xl mx-auto space-y-8">
             {controls}
             {main}
-            {scoped && <p className="text-sm text-slate-500">
-                Щоб довантажити деталі або відновити декларації, виберіть «Активна компанія».
-            </p>}
-            {!scoped && gate.mode === "automatic" && !gate.stale && <ManualAutomaticDetail />}
-            {!scoped && (gate.mode === "automatic" || gate.mode === "manual") && <DeletedDeclarations />}
+            {gate.mode === "automatic" && !gate.stale && <ManualAutomaticDetail selectedCompanyId={companyId || undefined} />}
+            {((gate.mode === "automatic" && (!scoped || !gate.stale)) || (gate.mode === "manual" && !scoped)) && <DeletedDeclarations selectedCompanyId={companyId || undefined} />}
         </div>
     );
 }
