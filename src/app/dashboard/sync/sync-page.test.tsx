@@ -2,6 +2,10 @@ import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SyncPage from './page';
+import { ScopedBackgroundSync } from '@/components/company-background-sync';
+
+const { search } = vi.hoisted(() => ({ search: vi.fn() }));
+vi.mock('next/navigation', () => ({ useSearchParams: search }));
 import { BACKGROUND_SYNC_UPDATED_EVENT } from '@/components/background-sync-indicator';
 
 const { list, restore, missingDetails, queueDetail, companyOptions } = vi.hoisted(() => ({ list: vi.fn(), restore: vi.fn(), missingDetails: vi.fn(), queueDetail:vi.fn(), companyOptions:vi.fn() }));
@@ -32,6 +36,7 @@ beforeEach(() => {
     list.mockResolvedValue({ success: true, items: [], canRestore: true });
     missingDetails.mockResolvedValue(null);
     companyOptions.mockResolvedValue([]);
+    search.mockReturnValue(new URLSearchParams());
 });
 
 afterEach(() => {
@@ -42,6 +47,62 @@ afterEach(() => {
 });
 
 describe('Sync page', () => {
+    const scoped = () => <ScopedBackgroundSync.Provider value="header-company"><SyncPage /></ScopedBackgroundSync.Provider>;
+    const options = [
+        { id: 'a', name: 'Тест А', edrpou: '01234567' },
+        { id: 'b', name: 'Тест Б', edrpou: '01234568' },
+    ];
+
+    it('waits for local choice with several companies and keeps the selected company in links', async () => {
+        companyOptions.mockResolvedValue(options);
+        fetchStatus.mockImplementation(async (_url, init) => Response.json(init.method === 'POST' ? { enabled: true, status: 'idle' } : { ...active, status: 'blocked' }));
+        render(scoped());
+        const picker = await screen.findByRole('combobox');
+        expect(picker).toHaveValue('');
+        expect(fetchStatus).not.toHaveBeenCalled();
+        expect(list).not.toHaveBeenCalled();
+        fireEvent.change(picker, { target: { value: 'b' } });
+        expect(await screen.findByRole('link', { name: 'Відкрити архів декларацій' })).toHaveAttribute('href', '/dashboard/archive?company=b');
+        expect(screen.getByRole('link', { name: 'Відкрити налаштування' })).toHaveAttribute('href', '/dashboard/settings?section=company&company=b');
+        expect(fetchStatus.mock.calls.every(([url]) => url === '/api/background-sync?companyId=b')).toBe(true);
+    });
+
+    it('automatically names the sole company without a picker or a header fallback', async () => {
+        companyOptions.mockResolvedValue(options.slice(1));
+        fetchStatus.mockImplementation(async () => Response.json(active));
+        render(scoped());
+        expect(await screen.findByText('Тест Б')).toBeVisible();
+        expect(await screen.findByText('Стан синхронізації')).toBeVisible();
+        expect(screen.queryByRole('combobox', { name: 'Компанія для перегляду синхронізації' })).not.toBeInTheDocument();
+        expect(fetchStatus.mock.calls.every(([url]) => url === '/api/background-sync?companyId=b')).toBe(true);
+    });
+
+    it('shows company management without fetching status when there are no companies', async () => {
+        render(scoped());
+        expect(await screen.findByRole('link', { name: 'Мої компанії' })).toHaveAttribute('href', '/dashboard/companies');
+        expect(fetchStatus).not.toHaveBeenCalled();
+        expect(list).not.toHaveBeenCalled();
+    });
+
+    it('pins direct links to the intended company and never falls back after revoked access', async () => {
+        companyOptions.mockResolvedValue(options.slice(0,1));
+        search.mockReturnValue(new URLSearchParams('company=b'));
+        fetchStatus.mockImplementation(async () => Response.json({}, { status: 403 }));
+        render(scoped());
+        expect(await screen.findByRole('link', { name: 'Відкрити список компаній' })).toHaveAttribute('href', '/dashboard/sync');
+        expect(fetchStatus.mock.calls.map(([url]) => url)).toEqual(['/api/background-sync?companyId=b']);
+        expect(list).not.toHaveBeenCalled();
+        expect(missingDetails).not.toHaveBeenCalled();
+    });
+
+    it.each(['company=', 'company=a&company=b', 'company=%2F'])('stops on an invalid direct link: %s', async (query) => {
+        search.mockReturnValue(new URLSearchParams(query));
+        render(scoped());
+        expect(screen.getByRole('link', { name: 'Відкрити список компаній' })).toBeVisible();
+        expect(fetchStatus).not.toHaveBeenCalled();
+        expect(list).not.toHaveBeenCalled();
+    });
+
     it('renders the real automatic check journal and archive link without manual controls', async () => {
         fetchStatus.mockResolvedValue(Response.json({
             ...active, lastSuccessfulCheckAt: '2026-12-06T10:00:00Z',

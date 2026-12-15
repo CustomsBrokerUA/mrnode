@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useTransition } from "react";
+import { syncCompanyHref } from "@/lib/sync-company-link";
 import Link from "next/link";
 import type { CompanyRole } from "@/lib/company-access";
 import { useRouter } from "next/navigation";
@@ -1138,7 +1139,7 @@ export default function SettingsPageClient({
             {area === 'company' && <section aria-label="Компанія" className="min-w-0 space-y-4">
                 <div className="flex flex-wrap gap-x-2">
                     <Link href="/dashboard/companies" className={secondaryLinkClass}>Мої компанії</Link>
-                    {companyInfo && !explicitCompanyScope && <Link href="/dashboard/sync" className={secondaryLinkClass}>Стан синхронізації</Link>}
+                    {companyInfo && (automaticSyncOnly || !explicitCompanyScope) && <Link href={syncCompanyHref(automaticSyncOnly ? companyId : undefined)} className={secondaryLinkClass}>Стан синхронізації</Link>}
                 </div>
                 {companyOptions.length > 1 && <div className="space-y-2">
                     <label htmlFor="settings-company" className="block text-sm font-medium">Компанія для налаштувань</label>
