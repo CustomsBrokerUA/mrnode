@@ -63,22 +63,25 @@ const record = {
     summary: null, companyId: 'fixture-company',
 };
 
-function Flow() {
+function Flow({ linked = false }: { linked?: boolean } = {}) {
     const [details, setDetails] = useState(false);
     const priorEntry = useRef<unknown>(null);
+    const priorUrl = useRef(archivePath);
     mocks.navigate.mockImplementation(href => {
         priorEntry.current = history.state;
+        priorUrl.current = location.pathname + location.search;
         history.pushState({}, '', href);
         setDetails(true);
     });
     mocks.back.mockImplementation(() => {
-        history.replaceState(priorEntry.current, '', archivePath);
+        history.replaceState(priorEntry.current, '', priorUrl.current);
         setDetails(false);
     });
     return <main>{details
         ? <Details declaration={record} formPilot pdfPilot />
         : <Archive declarations={[record]} total={45} totalPages={3} activeCompanyId="fixture-company"
-            archiveFormPilot archiveReturnUserId="fixture-owner" />}
+            archiveFormPilot archiveReturnUserId="fixture-owner" archiveFormRollout={linked}
+            initialCompanyIds={linked ? ['fixture-company'] : undefined} />}
     </main>;
 }
 
@@ -191,6 +194,50 @@ it.each(['active', 'all', 'all-preview', 'changed'] as const)('handles mobile ar
 
     fireEvent.change(search(), { target: { value: 'new search' } });
     await waitFor(() => listQuery(1, { ...query, searchTerm: 'new search' }));
+}, 15000);
+
+it.each([false, true])('restores the manual two-company selection after a notification link (revoked: %s)', async revoked => {
+    history.replaceState({}, '', archivePath + '?notice=synthetic');
+    vi.stubGlobal('matchMedia', vi.fn((media: string) => ({
+        matches: false, media, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    })));
+    const active = { id: 'fixture-company', edrpou: '00000000', name: 'Демо' };
+    const other = { id: 'fixture-client', edrpou: '00000001', name: 'Клієнт' };
+    mocks.companies.mockResolvedValue({ success: true, companies: [active, other] });
+    mocks.page.mockResolvedValue({ declarations: [record], total: 1, totalPages: 1 });
+    render(<Flow linked />);
+    const picker = await screen.findByRole('button', { name: /Вибрано: 1/ });
+    fireEvent.click(picker);
+    const option = await screen.findByText('Клієнт');
+    fireEvent.click(option.closest('label') ?? option);
+    await waitFor(() => expect(mocks.page.mock.lastCall?.[6]).toEqual([active.id, other.id]));
+    const search = screen.getByRole('textbox', { name: 'Пошук декларацій' });
+    fireEvent.change(search, { target: { value: 'manual-selection' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Змінити напрямок сортування' }));
+    await waitFor(() => {
+        expect(mocks.page.mock.lastCall?.[2]?.searchTerm).toBe('manual-selection');
+        expect(mocks.page.mock.lastCall?.slice(3, 5)).toEqual(['registeredDate','asc']);
+    });
+    fireEvent.click(screen.getAllByRole('link', { name: 'Деталі' })[0]);
+    expect(location.pathname).toBe(archivePath + '/fixture');
+
+    if (revoked) mocks.companies.mockResolvedValue({ success: true, companies: [active] });
+    const before = mocks.page.mock.calls.length;
+    fireEvent.click(await screen.findByRole('button', { name: 'До архіву' }));
+    expect(location.search).toBe('?notice=synthetic');
+    if (revoked) {
+        expect(await screen.findByRole('link', { name: 'Відкрити архів і вибрати компанії' })).toBeVisible();
+        expect(mocks.page.mock.calls.slice(before)).toEqual([]);
+    } else {
+        expect(await screen.findByRole('button', { name: /Вибрано: 2/ })).toBeVisible();
+        await waitFor(() => expect(mocks.page.mock.lastCall).toEqual([
+            1, 20, expect.objectContaining({ searchTerm: 'manual-selection' }), 'registeredDate', 'asc', 'list61', [active.id, other.id], true,
+        ]));
+        expect(mocks.page.mock.calls.slice(before).every(call => call[6]?.length === 2)).toBe(true);
+        fireEvent.click(screen.getByRole('button', { name: /Вибрано: 2/ }));
+        fireEvent.click(await screen.findByRole('button', { name: /Клієнт/ }));
+        await waitFor(() => expect(mocks.page.mock.lastCall?.[6]).toEqual([active.id]));
+    }
 }, 15000);
 
 it('keeps the mobile archive filters and scopes suggestions to the selected companies', async () => {

@@ -46,7 +46,7 @@ function periodFilter(column: Prisma.Sql, { from, to }: Period) {
     ], ' AND ')})`;
 }
 
-function selection(scope: MultiCompanyArchiveScope, filters: MultiCompanyArchiveFilters, period: Period, overviewGuard?: Prisma.Sql, completionDates = false) {
+function selection(scope: MultiCompanyArchiveScope, filters: MultiCompanyArchiveFilters, period: Period, overviewGuard?: Prisma.Sql, completionDates = false, deduplicate = true) {
     const conditions = [
         Prisma.sql`d."companyId" = ANY(${scope.companyIds}::text[])`,
         Prisma.sql`c."deletedAt" IS NULL`,
@@ -88,7 +88,7 @@ function selection(scope: MultiCompanyArchiveScope, filters: MultiCompanyArchive
             OR ds."declarationType" ILIKE ${value}
         )`);
     }
-    return Prisma.sql`
+    const candidates = Prisma.sql`
         WITH candidates AS MATERIALIZED (
             SELECT d."id", d."companyId", d."date", d."updatedAt", d."status", d."mrn", d."customsId",
                 CASE WHEN upper(btrim(d."mrn")) NOT IN ('', '-', '---', 'N/A')
@@ -104,7 +104,10 @@ function selection(scope: MultiCompanyArchiveScope, filters: MultiCompanyArchive
             JOIN "Company" c ON c."id" = d."companyId"
             LEFT JOIN "DeclarationSummary" ds ON ds."declarationId" = d."id"
             WHERE ${Prisma.join(conditions, ' AND ')}
-        ),
+        )`;
+    // Keep the existing one-company archive rows; only combine overlapping MRNs across company scopes.
+    if (!deduplicate) return Prisma.sql`${candidates}, selected AS (SELECT * FROM candidates)`;
+    return Prisma.sql`${candidates},
         repeated AS (
             SELECT mrn_key FROM candidates WHERE mrn_key IS NOT NULL
             GROUP BY mrn_key HAVING count(*) > 1
@@ -146,7 +149,7 @@ export function multiCompanyHydrationFilter(scope: MultiCompanyArchiveScope): Pr
     };
 }
 
-export async function readMultiCompanyArchivePage(
+export async function readCompanyScopedArchivePage(
     scope: MultiCompanyArchiveScope, filters: MultiCompanyArchiveFilters, fixedCalendar: boolean,
     sortColumn: string | null, sortDirection: 'asc' | 'desc', skip: number, pageSize: number,
 ) {
@@ -161,7 +164,7 @@ export async function readMultiCompanyArchivePage(
     const orderField = Object.hasOwn(field, effectiveSort) ? field[effectiveSort] : Prisma.sql`"date"`;
     const second = effectiveSort === 'registeredDate' ? Prisma.sql`, "date" ${direction}` : Prisma.empty;
     const [result] = await db.$queryRaw<{ total: number; ids: string[] }[]>(Prisma.sql`
-        ${selection(scope, filters, archivePeriod(filters, fixedCalendar))}
+        ${selection(scope, filters, archivePeriod(filters, fixedCalendar), undefined, false, scope.companyIds.length > 1)}
         SELECT (SELECT count(*)::int FROM selected) AS total,
             ARRAY(SELECT "id" FROM selected ORDER BY ${orderField} ${direction}${second}, "id" ASC
                   OFFSET ${skip} LIMIT ${pageSize}) AS ids

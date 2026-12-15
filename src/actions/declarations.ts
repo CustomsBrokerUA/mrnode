@@ -8,7 +8,7 @@ import { getArchiveDayBound } from "@/lib/report-periods";
 import { getArchivePartySummaryFilters } from "@/lib/archive-party-filters";
 import { archiveVisibleDeclaration, archiveVisibleSql } from "@/lib/archive-visibility";
 import { Prisma } from "@prisma/client";
-import { multiCompanyHydrationFilter, readMultiCompanyArchivePage, readMultiCompanyArchiveStatistics } from "@/lib/multi-company-archive";
+import { multiCompanyHydrationFilter, readCompanyScopedArchivePage, readMultiCompanyArchiveStatistics } from "@/lib/multi-company-archive";
 import { revalidatePath } from "next/cache";
 import iconv from "iconv-lite";
 import crypto from "crypto";
@@ -416,16 +416,17 @@ export async function getDeclarationsPaginated(
             }
         } : false,
     } satisfies Prisma.DeclarationSelect;
-    const multi = new Set(targetCompanyIds).size > 1
+    const companyScoped = new Set(targetCompanyIds).size > 1 ||
+        (activeTab === 'list61' && (sortColumn === null || sortColumn === 'registeredDate'))
         ? { companyIds: targetCompanyIds, activeCompanyId: effectiveCompanyId, email: session.user.email, showEeDeclarations, localAliasExcluded:pilot }
         : null;
     let total: number;
     let declarations;
-    if (multi) {
-        const result = await readMultiCompanyArchivePage(multi, filters, fixedCalendar, sortColumn, sortDirection, skip, pageSize);
+    if (companyScoped) {
+        const result = await readCompanyScopedArchivePage(companyScoped, filters, fixedCalendar, sortColumn, sortDirection, skip, pageSize);
         total = result.total;
         const rows = result.ids.length > 0 ? await db.declaration.findMany({
-            where: { ...multiCompanyHydrationFilter(multi), id: { in: result.ids } }, select,
+            where: { ...multiCompanyHydrationFilter(companyScoped), id: { in: result.ids } }, select,
         }) : [];
         const byId = new Map(rows.map(row => [row.id, row]));
         declarations = result.ids.flatMap(id => byId.has(id) ? [byId.get(id)!] : []);

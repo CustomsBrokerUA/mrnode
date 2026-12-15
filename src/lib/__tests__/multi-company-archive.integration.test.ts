@@ -133,6 +133,32 @@ describe.runIf(enabled)('combined archive and reports on isolated PostgreSQL', (
         }
     });
 
+    it('sorts one company by displayed time within the same day and uses the stored date only if missing', async () => {
+        const entries = [
+            ['one-late', '2026-11-20T09:00:00Z', '2026-11-20T17:25:51Z'],
+            ['one-early', '2026-11-20T18:00:00Z', '2026-11-20T11:59:43Z'],
+            ['one-fallback', '2026-11-20T14:00:00Z', null],
+        ] as const;
+        for (const [id, date, registered] of entries) await db.declaration.create({ data: {
+            id, companyId: own, mrn: 'TIME-ONLY-' + id, date: new Date(date),
+            ...(registered ? { summary: { create: { registeredDate: new Date(registered) } } } : {}),
+        } });
+        try {
+            const read = async (column: string | null, direction: 'asc' | 'desc') => {
+                const results = await Promise.all([1, 2].map(n => list(n, 2,
+                    { searchTerm: 'TIME-ONLY-' }, column, direction, 'list61', [own])));
+                expect(results.map(r => r.total)).toEqual([3, 3]);
+                return results.flatMap(r => r.declarations.map(row => row.id));
+            };
+            const desc = ['one-late', 'one-fallback', 'one-early'];
+            expect(await read(null, 'desc')).toEqual(desc);
+            expect(await read('registeredDate', 'asc')).toEqual([...desc].reverse());
+            expect(await read('registeredDate', 'desc')).toEqual(desc);
+        } finally {
+            await db.declaration.deleteMany({ where: { id: { in: entries.map(entry => entry[0]) } } });
+        }
+    });
+
     it('makes archive/report sums and XLSX agree, without collapsing separate goods', async () => {
         expect(await statistics(dates, 'list61', scope)).toMatchObject({
             total: 3, totalCustomsValue: 600, totalInvoiceValue: 600, totalItems: 4, byStatus: { CLEARED: 3 },

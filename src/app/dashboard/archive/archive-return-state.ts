@@ -62,6 +62,16 @@ export function hasArchiveReturnOrigin(browser: Pick<Window, 'location'>) {
         browser.location.pathname.replace(/\/$/, '') === pending.detailPath;
 }
 
+/** Recover the chosen company filter only for the same marked, same-tab history entry.
+ * The archive must revalidate every returned ID before restoring the query.
+ */
+export function readArchiveReturnCompanies(browser: Browser, owner: Pick<ArchiveReturnScope, 'userId' | 'companyId'>): string[] | null {
+    if (!isArchive(browser) || !pending || pending.token !== browser.history.state?.[historyKey] ||
+        pending.scope.userId !== owner.userId || pending.scope.companyId !== owner.companyId ||
+        Date.now() - pending.createdAt > maxAge) return null;
+    return JSON.parse(pending.scope.selectionKey) as string[];
+}
+
 export function takeArchiveReturn(browser: Browser, scope: ArchiveReturnScope | null) {
     if (!isArchive(browser)) return null;
     if (pending && (!scope || !sameScope(pending.scope, scope) || Date.now() - pending.createdAt > maxAge)) {
