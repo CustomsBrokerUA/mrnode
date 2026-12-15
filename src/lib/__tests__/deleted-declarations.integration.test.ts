@@ -4,7 +4,7 @@ import { beforeAll, beforeEach, afterAll, describe, expect, it, vi } from 'vites
 const mocks = vi.hoisted(() => ({ auth: vi.fn(), access: vi.fn(), fullAccess: vi.fn(), details: vi.fn(), list: vi.fn(), summary: vi.fn() }));
 vi.mock('server-only', () => ({}));
 vi.mock('@/auth', () => ({ auth: mocks.auth }));
-vi.mock('@/lib/company-access', () => ({ requireActiveCompanyAccess: mocks.access, requireActiveCompanyFullAccess: mocks.fullAccess, getActiveCompanyFullAccess: mocks.fullAccess }));
+vi.mock('@/lib/company-access', async (original) => ({ ...(await original<typeof import('@/lib/company-access')>()), requireActiveCompanyAccess: mocks.access, requireActiveCompanyFullAccess: mocks.fullAccess, getActiveCompanyFullAccess: mocks.fullAccess }));
 vi.mock('@/lib/customs-api', () => ({ CustomsService: class { getDeclarationDetails = mocks.details; getDeclarationsList = mocks.list; } }));
 vi.mock('@/lib/crypto', () => ({ decrypt: async () => 'fake-test-token' }));
 vi.mock('@/lib/declaration-summary', () => ({ updateDeclarationSummary: mocks.summary }));
@@ -162,6 +162,32 @@ describe.runIf(enabled)('deletion markers and selected restore on isolated Postg
         expect(await syncGuard.writeSyncedDeclaration(company, { customsId: 'ALPHA-GUID' }, repeat)).toEqual({ applied: false });
         expect(repeat).not.toHaveBeenCalled();
         expect(await lib.findDeletedDeclaration(db, other, saved)).toBeNull();
+    });
+
+    it('pins bulk restore to the selected company and rejects revoked access or stale active scope', async () => {
+        const first = '25UA120000012365U7';
+        const second = '25UA120000012365U8';
+        await db.company.update({where:{id:other},data:{customsToken:fakeEncryptedToken}});
+        await db.userCompany.create({data:{userId:owner,companyId:other,isActive:true,role:'MEMBER'}});
+        await marker('scope-a',first,null,company);
+        await marker('scope-b',second,null,other);
+        const filter={basis:'deleted' as const};
+        const scope={companyId:other,mode:'selected' as const};
+        expect(await action.listDeletedDeclarations(undefined,filter,other)).toMatchObject({
+            success:true,company:{id:other,name:'Synthetic B'},items:[{id:'scope-b',mrn:second}],totalCount:1,
+        });
+        expect(await action.queueDeletedDeclarationRestores({ids:['scope-a']},scope)).toMatchObject({success:false});
+        expect(await action.queueDeletedDeclarationRestores({filter},{...scope,mode:'active'})).toMatchObject({success:false});
+        expect(await action.queueDeletedDeclarationRestores({filter},scope)).toEqual({success:true,queued:1,alreadyQueued:0});
+        expect(await db.declarationRestoreJob.findMany({select:{companyId:true,deletionId:true}})).toEqual([{companyId:other,deletionId:'scope-b'}]);
+        expect(await db.user.findUniqueOrThrow({where:{id:owner}})).toMatchObject({activeCompanyId:company});
+        await db.userCompany.update({where:{userId_companyId:{userId:owner,companyId:other}},data:{isActive:false}});
+        expect(await action.listDeletedDeclarations(undefined,filter,other)).toMatchObject({success:false});
+        expect(await action.queueDeletedDeclarationRestores({filter},scope)).toMatchObject({success:false});
+        const { runDeclarationRestoreTick } = await import('../declaration-restore-worker');
+        await runDeclarationRestoreTick();
+        expect(mocks.details).not.toHaveBeenCalled();
+        expect(await db.deletedDeclaration.count()).toBe(2);
     });
 
     it('queues and restores only selected MRNs without a browser; failures keep the marker', async () => {

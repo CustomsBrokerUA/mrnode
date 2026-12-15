@@ -98,6 +98,35 @@ describe('Sync page', () => {
         expect(screen.getByRole('link',{name:'Відкрити архів декларацій'})).toBeVisible();
     });
 
+    it('names the company before bulk restore and discards a confirmation on company switch', async () => {
+        companyOptions.mockResolvedValue([
+            {id:'a',name:'Тест А',edrpou:'01000001'}, {id:'b',name:'Тест Б',edrpou:'01000002'},
+        ]);
+        fetchStatus.mockImplementation(async () => Response.json(active));
+        list.mockImplementation(async (_cursor, _filter, scope) => ({
+            success:true, company:{id:scope??'a',name:scope==='b'?'Тест Б':'Тест А'},
+            items:[item(scope==='b'?2:1)],canRestore:true,eligibleCount:1,totalCount:1,
+        }));
+        restore.mockResolvedValue({success:true,queued:1,alreadyQueued:0});
+        render(<SyncPage />);
+        const chooser=await screen.findByRole('combobox',{name:'Компанія для перегляду синхронізації'});
+        fireEvent.change(chooser,{target:{value:'b'}});
+        fireEvent.click(await screen.findByRole('checkbox',{name:/Вибрати всі за весь час/}));
+        fireEvent.click(screen.getByRole('button',{name:'Відновити вибрані'}));
+        expect(screen.getByRole('region',{name:'Підтвердження відновлення'})).toHaveTextContent(/Тест Б.*всі доступні/);
+        expect(restore).not.toHaveBeenCalled();
+        fireEvent.change(chooser,{target:{value:'a'}});
+        expect(screen.queryByRole('region',{name:'Підтвердження відновлення'})).not.toBeInTheDocument();
+        expect(restore).not.toHaveBeenCalled();
+        await screen.findByRole('checkbox',{name:/SYNTHETIC-MRN-1/});
+        fireEvent.change(chooser,{target:{value:'b'}});
+        fireEvent.click(await screen.findByRole('checkbox',{name:/Вибрати всі за весь час/}));
+        fireEvent.click(screen.getByRole('button',{name:'Відновити вибрані'}));
+        fireEvent.click(screen.getByRole('button',{name:'Додати відновлення до черги'}));
+        expect(await screen.findByText(/Додано до черги: 1/)).toBeVisible();
+        expect(restore).toHaveBeenCalledExactlyOnceWith({filter:{basis:'deleted'}},{companyId:'b',mode:'selected'});
+    });
+
     it('distinguishes a failed attempt, last success and earliest retry in Kyiv time', async () => {
         fetchStatus.mockResolvedValue(Response.json({
             ...active, lastSuccessfulCheckAt: '2026-12-06T10:00:00Z',
