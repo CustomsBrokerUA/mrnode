@@ -1075,6 +1075,10 @@ export default function ArchivePageClient({
                 />
     );
 
+    const excelExportPercent = extendedExportProgress?.totalBytes
+        ? Math.min(100, Math.round((Math.max(0, extendedExportProgress.receivedBytes) / extendedExportProgress.totalBytes) * 100))
+        : undefined;
+
     return (
         <div className="space-y-6 max-w-7xl mx-auto" ref={archiveRoot}>
             {excelPreviewQuery !== null && excelPreviewEnabled && (
@@ -1103,17 +1107,10 @@ export default function ArchivePageClient({
                         </div>
 
                         <div className="mt-4">
-                            <div className="w-full h-2 bg-slate-200 dark:bg-slate-800 rounded">
+                            <div role="progressbar" aria-label="Підготовка файлу Excel" aria-valuenow={excelExportPercent} className="w-full h-2 overflow-hidden bg-slate-200 dark:bg-slate-800 rounded">
                                 <div
-                                    className={`h-2 bg-brand-blue rounded ${extendedExportProgress.totalBytes ? '' : 'animate-shimmer'}`}
-                                    style={{
-                                        width: extendedExportProgress.totalBytes
-                                            ? `${Math.min(
-                                                100,
-                                                Math.round((Math.max(0, extendedExportProgress.receivedBytes) / Math.max(1, extendedExportProgress.totalBytes)) * 100)
-                                            )}%`
-                                            : '35%'
-                                    }}
+                                    className={`h-2 bg-brand-blue rounded ${excelExportPercent === undefined ? 'animate-shimmer' : ''}`}
+                                    style={{ width: excelExportPercent === undefined ? '35%' : `${excelExportPercent}%` }}
                                 />
                             </div>
                             <div className="mt-2 flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
@@ -1121,16 +1118,7 @@ export default function ArchivePageClient({
                                     {formatBytes(extendedExportProgress.receivedBytes)}
                                     {extendedExportProgress.totalBytes ? ` / ${formatBytes(extendedExportProgress.totalBytes)}` : ''}
                                 </span>
-                                {extendedExportProgress.totalBytes ? (
-                                    <span>
-                                        {Math.min(
-                                            100,
-                                            Math.round((Math.max(0, extendedExportProgress.receivedBytes) / Math.max(1, extendedExportProgress.totalBytes)) * 100)
-                                        )}%
-                                    </span>
-                                ) : (
-                                    <span>...</span>
-                                )}
+                                <span>{excelExportPercent === undefined ? '...' : `${excelExportPercent}%`}</span>
                             </div>
                         </div>
 

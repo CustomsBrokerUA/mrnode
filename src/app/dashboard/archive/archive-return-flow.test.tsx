@@ -320,12 +320,14 @@ it('previews and confirms the frozen combined-company selection with the server 
     mocks.excelPreference.mockResolvedValue({ ok: true, storage: 'account', preset: { columns: ['mrn'], order: ['mrn'] } });
     const token = 'a'.repeat(64);
     const requested: URLSearchParams[] = [];
+    let finishDownload!: (response: Response) => void;
+    const pendingDownload = new Promise<Response>(resolve => { finishDownload = resolve; });
     vi.stubGlobal('fetch', vi.fn(async (request: string) => {
         const query = new URL(request, 'http://localhost').searchParams;
         requested.push(query);
         return query.has('preview')
             ? Response.json({ found: 2, ready: 1, skipped: 1, selection: token })
-            : new Response('fixture', { headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' } });
+            : pendingDownload;
     }));
     vi.stubGlobal('URL', class extends URL {
         static createObjectURL = vi.fn(() => 'blob:fixture-download');
@@ -337,7 +339,12 @@ it('previews and confirms the frozen combined-company selection with the server 
     await waitFor(() => expect(mocks.page.mock.lastCall?.[6]).toEqual(ids));
     fireEvent.click(screen.getAllByRole('button', { name: 'Експорт в Excel' })[0]);
     fireEvent.click(await screen.findByRole('button', { name: 'Завантажити XLSX' }));
-    await waitFor(() => expect(requested).toHaveLength(2));
+    const progress = await screen.findByRole('progressbar', { name: 'Підготовка файлу Excel' });
+    expect(progress).toHaveClass('overflow-hidden');
+    expect(progress.firstElementChild).toHaveClass('animate-shimmer');
+    finishDownload(new Response('fixture', { headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' } }));
+    await waitFor(() => expect(screen.queryByRole('progressbar', { name: 'Підготовка файлу Excel' })).not.toBeInTheDocument());
+    expect(requested).toHaveLength(2);
     expect(requested[0].get('companyIds')).toBe(ids.join(','));
     expect(requested[1].get('companyIds')).toBe(ids.join(','));
     expect(requested[1].get('columns')).toBe('mrn');
