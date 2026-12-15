@@ -56,7 +56,7 @@ it('starts from the notification company without replacing the saved selection',
     const stored = JSON.stringify({ mode: 'all' });
     localStorage.setItem('companyFilter', stored);
     const change = vi.fn();
-    render(<CompanyFilter activeCompanyId="a" initialCompanyId="b" onFilterChange={change} waitForCompanyList />);
+    render(<CompanyFilter activeCompanyId="a" initialCompanyIds={["b"]} onFilterChange={change} waitForCompanyList />);
     await waitFor(() => expect(change).toHaveBeenCalledExactlyOnceWith(['b']));
     expect(localStorage.getItem('companyFilter')).toBe(stored);
 });
@@ -67,5 +67,22 @@ it('selects the sole permitted company automatically without a chooser or stale 
     localStorage.setItem('companyFilter', JSON.stringify({ mode: 'selected', selectedCompanyIds: ['stale-b'] }));
     render(<CompanyFilter activeCompanyId="stale-a" onFilterChange={change} waitForCompanyList enableMobileSheet />);
     await waitFor(() => expect(change).toHaveBeenCalledExactlyOnceWith(['a']));
+    expect(screen.queryByRole('button', { name: /Фільтр компаній:/ })).not.toBeInTheDocument();
+});
+
+it('restores the exact multi-company link without overwriting the archive preference', async () => {
+    const stored = JSON.stringify({ mode: 'selected', selectedCompanyIds: ['a'] });
+    localStorage.setItem('companyFilter', stored);
+    const change = vi.fn();
+    render(<CompanyFilter activeCompanyId="a" initialCompanyIds={['b','a']} onFilterChange={change} />);
+    await waitFor(() => expect(change).toHaveBeenCalledExactlyOnceWith(['b','a']));
+    expect(localStorage.getItem('companyFilter')).toBe(stored);
+});
+
+it('does not substitute the active or sole company when a shared selection lost access', async () => {
+    fixture.count = 1;
+    const change = vi.fn();
+    render(<CompanyFilter activeCompanyId="a" initialCompanyIds={['a','b']} onFilterChange={change} />);
+    await waitFor(() => expect(change).toHaveBeenCalledExactlyOnceWith([]));
     expect(screen.queryByRole('button', { name: /Фільтр компаній:/ })).not.toBeInTheDocument();
 });

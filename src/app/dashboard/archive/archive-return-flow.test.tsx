@@ -376,7 +376,7 @@ it('names and submits the explicitly selected company for deletion by period', a
     mocks.deletePeriod.mockResolvedValue({ success: true, count: 0 });
     const approve = vi.spyOn(window, 'confirm').mockReturnValue(true);
     vi.spyOn(window, 'alert').mockImplementation(() => {});
-    render(<Archive declarations={[]} activeCompanyId="fixture-company" initialCompanyId={other.id} archiveFormPilot archiveFormRollout />);
+    render(<Archive declarations={[]} activeCompanyId="fixture-company" initialCompanyIds={[other.id]} archiveFormPilot archiveFormRollout />);
     const open = await screen.findAllByRole('button', { name: 'Видалити за період' });
     await waitFor(() => expect(open[0]).toBeEnabled());
     fireEvent.click(open[0]);
@@ -451,4 +451,19 @@ it('names the row company and blocks mixed-company deletion from the same page',
     await waitFor(() => expect(screen.getAllByRole('button', { name: 'Видалити ' + foreign.mrn })[0]).toBeEnabled());
     fireEvent.click(screen.getAllByRole('button', { name: 'Видалити ' + foreign.mrn })[0]);
     await waitFor(() => expect(mocks.deleteOne).toHaveBeenCalledWith(foreign.id, foreign.companyId));
+});
+
+it('does not replace a linked archive scope revoked before client hydration', async () => {
+    vi.stubGlobal('matchMedia', vi.fn((media: string) => ({
+        matches: false, media, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    })));
+    mocks.companies.mockResolvedValue({success:true, companies: [
+        {id:record.companyId, name:'Доступна компанія', edrpou:'00000000',role:'OWNER'},
+    ]});
+    const linked = ['no-longer-allowed'];
+    render(<Archive declarations={[]} initialCompanyIds={linked} activeCompanyId={record.companyId}
+        archiveFormPilot archiveFormRollout />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Компанії з посилання більше не доступні');
+    expect(screen.getByRole('link',{name:'Відкрити архів і вибрати компанії'})).toHaveAttribute('href','/dashboard/archive');
+    expect(mocks.page).not.toHaveBeenCalled();
 });

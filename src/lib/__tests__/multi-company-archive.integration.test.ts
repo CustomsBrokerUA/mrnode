@@ -207,6 +207,8 @@ describe.runIf(enabled)('combined archive and reports on isolated PostgreSQL', (
         expect(await read('foreign-b')).toHaveProperty('status', 404);
         await db.userCompany.update({ where: { userId_companyId: { userId: user, companyId: client } }, data: { isActive: false } });
         expect((await page()).declarations.map(row => row.id).sort()).toEqual(['own-a', 'own-b']);
+        expect(await list(1,20,dates,null,'desc','list61',[own,client],true))
+            .toMatchObject({ declarations: [], total: 0, scopeUnavailable: true });
         expect(await details('client-b')).toBeNull();
         expect((await list(1, 20, dates, null, 'desc', 'list61', [client])).declarations).toEqual([]);
         vi.stubEnv('MRNODE_ARCHIVE_FORM_ROLLOUT_ENABLED', '1');
