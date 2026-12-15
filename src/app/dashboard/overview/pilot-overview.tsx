@@ -3,6 +3,8 @@
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FileText, ShieldCheck, Wallet, X } from 'lucide-react';
+import { CompanyBackgroundSync } from '@/components/company-background-sync';
+import { BACKGROUND_SYNC_UPDATED_EVENT } from '@/components/background-sync-indicator';
 import CompanyFilter from '@/components/company-filter';
 import { getPilotOverview, getPilotOverviewDeclarations, getPilotOverviewPayments, type ScopedOverviewSnapshot } from '@/actions/pilot-overview';
 import { buildOverview, type OverviewPoint, type OverviewPreset, type OverviewRange } from '@/lib/pilot-overview-model';
@@ -51,10 +53,32 @@ function CompletionNotice({ counts, completionDates, activeOnly }: {
 export default function PilotOverview({snapshot}:{snapshot:ScopedOverviewSnapshot}) {
     const [current,setCurrent]=useState<ScopedOverviewSnapshot | null>(snapshot);
     const [loading,setLoading]=useState(false);
+    const [scopeReady, setScopeReady] = useState(!snapshot.canSelectCompanies);
     const request=useRef(0);
     const requested=useRef(selectionKey(snapshot.companyIds));
 
+    useEffect(() => {
+        if (!scopeReady || current?.companyIds.length !== 1) return;
+        let active = true;
+        const companyIds = current.companyIds;
+        const refresh = () => {
+            const seq = ++request.current;
+            const key = selectionKey(companyIds);
+            void getPilotOverview(companyIds, snapshot.companyId).then(value => {
+                if (active && seq === request.current && requested.current === key) {
+                    setCurrent(value?.companyId === snapshot.companyId && selectionKey(value.companyIds) === key ? value : null);
+                }
+            }).catch(() => {});
+        };
+        window.addEventListener(BACKGROUND_SYNC_UPDATED_EVENT, refresh);
+        return () => {
+            active = false;
+            window.removeEventListener(BACKGROUND_SYNC_UPDATED_EVENT, refresh);
+        };
+    }, [current, scopeReady, snapshot.companyId]);
+
     function changeCompanies(ids: string[]) {
+        setScopeReady(true);
         const key=selectionKey(ids);
         if(key===requested.current) return;
         requested.current=key;
@@ -87,6 +111,7 @@ export default function PilotOverview({snapshot}:{snapshot:ScopedOverviewSnapsho
                     enableMobileSheet waitForCompanyList storageKey="dashboardOverviewCompanyFilter" />
             </div>}
         </header>
+        {scopeReady && current && <CompanyBackgroundSync companyIds={current.companyIds} companyName={current.companies[0]?.name} />}
         {current?.completionNotice && <CompletionNotice counts={current.completionNotice} completionDates={current.completionDates === true} activeOnly={current.companyIds.length === 1 && current.companyIds[0] === current.companyId} />}
         {loading ? <p role="status">Завантаження огляду для вибраних компаній…</p> :
             current ? <OverviewContent key={selectionKey(current.companyIds)} snapshot={current}/> :

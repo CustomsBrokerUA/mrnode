@@ -20,6 +20,9 @@ type SyncSnapshot = {
 
 type Props = {
     onDataReady: () => void;
+    companyId?: string;
+    companyName?: string;
+    hideStatus?: boolean;
     onDisabled?: () => void;
 };
 
@@ -53,7 +56,11 @@ function formatTime(value?: string | null): string | null {
     }).format(time);
 }
 
-export default function BackgroundSyncIndicator({ onDataReady, onDisabled }: Props) {
+export default function BackgroundSyncIndicator(props: Props) {
+    return <SyncIndicator key={props.companyId ?? 'legacy'} {...props} />;
+}
+
+function SyncIndicator({ onDataReady, onDisabled, companyId, companyName, hideStatus }: Props) {
     const [snapshot, setSnapshot] = useState<SyncSnapshot | null>(null);
     const [unreachable, setUnreachable] = useState(false);
     const callbacks = useRef({ onDataReady, onDisabled });
@@ -63,6 +70,7 @@ export default function BackgroundSyncIndicator({ onDataReady, onDisabled }: Pro
     }, [onDataReady, onDisabled]);
 
     useEffect(() => {
+        const endpoint = companyId ? `/api/background-sync?companyId=${encodeURIComponent(companyId)}` : '/api/background-sync';
         let active = true;
         let quiet = false;
         let current: SyncSnapshot | null = null;
@@ -115,14 +123,14 @@ export default function BackgroundSyncIndicator({ onDataReady, onDisabled }: Pro
             const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
             const isCurrent = () => active && generation === requestGeneration && !companySwitching;
             try {
-                const response = await fetch('/api/background-sync', {
+                const response = await fetch(endpoint, {
                     method,
                     cache: 'no-store',
                     credentials: 'same-origin',
                     signal: controller.signal,
                 });
                 if (!isCurrent()) return;
-                if (response.status === 401) {
+                if (response.status === 401 || (companyId && response.status === 403)) {
                     quiet = true;
                     setCurrent(null);
                     setUnreachable(false);
@@ -202,8 +210,10 @@ export default function BackgroundSyncIndicator({ onDataReady, onDisabled }: Pro
         document.addEventListener('visibilitychange', handleVisibility);
         window.addEventListener('online', handleOnline);
         window.addEventListener('offline', handleOffline);
-        window.addEventListener('companySwitchStart', handleSwitchStart);
-        window.addEventListener('companySwitchEnd', handleSwitchEnd);
+        if (!companyId) {
+            window.addEventListener('companySwitchStart', handleSwitchStart);
+            window.addEventListener('companySwitchEnd', handleSwitchEnd);
+        }
         const heartbeat = window.setInterval(presence, PRESENCE_INTERVAL_MS);
         const progress = window.setInterval(() => {
             if (current?.status === 'syncing' || current?.status === 'waiting') void request('GET');
@@ -221,9 +231,9 @@ export default function BackgroundSyncIndicator({ onDataReady, onDisabled }: Pro
             window.clearInterval(progress);
             if (refreshTimer !== undefined) window.clearTimeout(refreshTimer);
         };
-    }, []);
+    }, [companyId]);
 
-    if (!snapshot?.enabled || snapshot.status === 'idle') return null;
+    if (hideStatus || !snapshot?.enabled || snapshot.status === 'idle') return null;
 
     const lastCheck = formatTime(snapshot.lastCompletedAt);
     const details = [
@@ -237,8 +247,8 @@ export default function BackgroundSyncIndicator({ onDataReady, onDisabled }: Pro
         : 'border-slate-200 bg-slate-50 text-slate-700';
 
     return (
-        <div role="status" className={`border-b px-4 py-2 text-xs sm:text-sm ${tone}`}>
-            <span className="font-medium">{notice}</span>
+        <div role="status" className={`${companyId ? "rounded-md border break-words" : "border-b"} px-4 py-2 text-xs sm:text-sm ${tone}`}>
+            <span className="font-medium">{companyName && `${companyName}: `}{notice}</span>
             {details && <span className="ml-2">{details}</span>}
         </div>
     );

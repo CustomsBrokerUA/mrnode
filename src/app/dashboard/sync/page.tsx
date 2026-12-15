@@ -9,6 +9,7 @@ import SyncPeriodsStatusBar from "@/components/sync-periods-status-bar";
 import { ManualAutomaticDetail } from "./manual-automatic-detail";
 import { AutomaticSyncDashboard, SyncUnavailable, useSyncSummary } from "./automatic-sync";
 import DeletedDeclarations from "./deleted-declarations";
+import { CompanyBackgroundSync } from "@/components/company-background-sync";
 import { SyncCompanyPicker } from "./company-picker";
 
 type SyncHistoryItem = {
@@ -46,6 +47,7 @@ export default function SyncPage() {
             : <SyncUnavailable loading={gate.mode === "checking"} scoped={scoped} />;
     return (
         <div className="max-w-5xl mx-auto space-y-8">
+            {gate.mode === "automatic" && !gate.stale && <CompanyBackgroundSync key={companyId} companyIds={companyId ? [companyId] : []} syncPage />}
             {controls}
             {main}
             {gate.mode === "automatic" && !gate.stale && <ManualAutomaticDetail selectedCompanyId={companyId || undefined} />}

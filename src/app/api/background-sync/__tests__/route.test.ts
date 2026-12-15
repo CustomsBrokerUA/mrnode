@@ -307,10 +307,40 @@ it.each(['', 'a&companyId=b', '%20'])('rejects invalid explicit company selectio
     expect(mocks.selectedAccess).not.toHaveBeenCalled();
 });
 
-it('does not allow a selected company in POST to wake either company', async () => {
+
+it.each(['OWNER', 'MEMBER', 'VIEWER'] as const)('keeps explicit POST in one authorized company for %s', async (role) => {
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_ALL_WITH_TOKEN', '1');
+    company.id = 'other-company';
+    mocks.selectedAccess.mockResolvedValue({ success: true, companyId: company.id, role });
     const result = await POST(new Request(endpoint + '?companyId=other-company', { method: 'POST' }));
-    expect(result.status).toBe(400);
+    expect(result.status).toBe(200);
+    expect(await result.json()).toEqual({ enabled: true, status: 'syncing' });
     expect(mocks.access).not.toHaveBeenCalled();
+    expect(mocks.status).toHaveBeenCalledExactlyOnceWith(company.id);
+    if (role === 'VIEWER') {
+        expect(mocks.record).not.toHaveBeenCalled();
+        expect(mocks.find.mock.calls[0][0].select.customsToken).toBe(false);
+    } else {
+        expect(mocks.record).toHaveBeenCalledExactlyOnceWith(company.id, 'test-only');
+    }
+});
+
+it('does not announce presence after revocation or demotion while resolving the explicit company', async () => {
+    company.id = 'other-company';
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_ALL_WITH_TOKEN', '1');
+    const request = new Request(endpoint + '?companyId=other-company', { method: 'POST' });
+    for (const latest of [{ success: false }, { success: true, companyId: company.id, role: 'VIEWER' }]) {
+        mocks.selectedAccess.mockResolvedValueOnce({ success: true, companyId: company.id, role: 'OWNER' }).mockResolvedValueOnce(latest);
+        expect((await POST(request)).status).toBe(403);
+    }
+    expect(mocks.access).not.toHaveBeenCalled();
+    expect(mocks.record).not.toHaveBeenCalled();
+});
+
+it('rejects cross-origin or multiple explicit companies before presence lookups', async () => {
+    expect((await POST(new Request(endpoint + '?companyId=a&companyId=b', { method: 'POST' }))).status).toBe(400);
+    expect((await POST(new Request(endpoint + '?companyId=a', { method: 'POST', headers: { origin: 'https://other.invalid' } }))).status).toBe(403);
     expect(mocks.selectedAccess).not.toHaveBeenCalled();
+    expect(mocks.access).not.toHaveBeenCalled();
     expect(mocks.record).not.toHaveBeenCalled();
 });

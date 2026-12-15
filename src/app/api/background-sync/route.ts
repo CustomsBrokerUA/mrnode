@@ -37,6 +37,12 @@ async function handle(announcePresence: boolean, selectedCompanyId?: string) {
     if (isDemo) return respond({ enabled: true, status: 'idle' });
     if (canAnnounce) {
         if (!company.customsToken) return respond({ enabled: true, status: 'blocked' });
+        if (selectedCompanyId) {
+            const latest = await checkCompanyAccess(companyId);
+            if (!latest.success || latest.companyId !== companyId || (latest.role !== 'OWNER' && latest.role !== 'MEMBER')) {
+                return respond({ enabled: true, status: 'idle' }, 403);
+            }
+        }
         await recordBackgroundSyncPresence(companyId, company.customsToken);
     }
     if (!announcePresence || (isTokenBasedBackgroundSync() && !canAnnounce)) {
@@ -55,15 +61,24 @@ async function handle(announcePresence: boolean, selectedCompanyId?: string) {
         if (!tokenCount && isTokenBasedBackgroundSync()) return respond({ enabled: true, status: 'blocked' });
         return respond(status.enabled && !tokenCount ? { ...status, status: 'blocked' } : status);
     }
-    return respond(await getBackgroundSyncStatus(companyId));
+    const status = await getBackgroundSyncStatus(companyId);
+    if (selectedCompanyId && !(await checkCompanyAccess(companyId)).success) {
+        return respond({ enabled: true, status: 'idle' }, 403);
+    }
+    return respond(status);
+}
+
+function readCompany(request?: Request) {
+    const values = request ? new URL(request.url).searchParams.getAll('companyId') : [];
+    if (values.length > 1 || (values.length === 1 && !/^[a-zA-Z0-9_-]{1,128}$/.test(values[0]))) {
+        return null;
+    }
+    return values[0] as string | undefined;
 }
 
 export async function GET(request?: Request) {
-    const values = request ? new URL(request.url).searchParams.getAll('companyId') : [];
-    if (values.length > 1 || (values.length === 1 && !/^[a-zA-Z0-9_-]{1,128}$/.test(values[0]))) {
-        return respond({ enabled: true, status: 'idle' }, 400);
-    }
-    return handle(false, values[0]);
+    const companyId = readCompany(request);
+    return companyId === null ? respond({ enabled: true, status: 'idle' }, 400) : handle(false, companyId);
 }
 
 function getRenderExternalOrigin(): string | null {
@@ -87,6 +102,6 @@ export async function POST(request: Request) {
             origin !== getRenderExternalOrigin() && origin !== MRNODE_PUBLIC_ORIGIN)) {
         return respond({ enabled: true, status: 'idle' }, 403);
     }
-    if (new URL(request.url).searchParams.has('companyId')) return respond({ enabled: true, status: 'idle' }, 400);
-    return handle(true);
+    const companyId = readCompany(request);
+    return companyId === null ? respond({ enabled: true, status: 'idle' }, 400) : handle(true, companyId);
 }
