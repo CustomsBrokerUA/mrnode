@@ -6,6 +6,7 @@ import { Button } from '@/components/ui';
 import { dismissNotification, getUserNotifications, markNotificationAsRead, respondToNotificationInvitation } from '@/actions/notifications';
 import type { InboxNotification, NotificationInbox, NotificationStatus, NotificationView } from '@/lib/notification-inbox';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { MobileWorkspaceSheet } from '@/app/dashboard/mobile/workspace-sheet';
 import mobileStyles from '@/app/dashboard/mobile/workspace-mobile.module.css';
 import { toast } from 'sonner';
@@ -140,6 +141,10 @@ export default function NotificationsPopover({ mobileSheet = false }: { mobileSh
                     {item.dismissedAt && <p className="mt-1 text-xs">Приховано зі списку вхідних</p>}
                     <time dateTime={item.createdAt} className="mt-1 block text-xs text-slate-500 dark:text-slate-400">{kyivDate.format(new Date(item.createdAt))}</time>
                     <div className="mt-2 flex flex-wrap gap-2">
+                        {item.archiveHref && <Link href={item.archiveHref} onClick={() => setOpen(false)}
+                            className="inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-brand-blue underline">
+                            Відкрити архів
+                        </Link>}
                         {item.status === 'pending' && <>
                             <Button size="sm" type="button" className="min-h-11" disabled={busy} onClick={() => void act(item, 'accept')}>
                                 <Check size={16} aria-hidden="true" /> Прийняти

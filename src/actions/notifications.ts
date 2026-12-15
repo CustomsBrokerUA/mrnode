@@ -5,6 +5,7 @@ import { auth } from '@/auth';
 import { db } from '@/lib/db';
 import { getInvitationPilot, invitationAuthMode } from '@/lib/invitation-pilot';
 import type { InboxNotification, NotificationInbox, NotificationView } from '@/lib/notification-inbox';
+import { currentNoticeMembership, NEW_DECLARATION_NOTICE } from '@/lib/new-declaration-notices';
 import { acceptInvitation, rejectInvitation } from './companies';
 
 const PAGE_SIZE = 20;
@@ -18,7 +19,12 @@ function scopedRows(userId: string, email: string, now: Date, id?: string) {
     const isPilot = pilot ? Prisma.sql`(i."companyId" = ${pilot.companyId} AND lower(i.email) = ${pilot.email})` : Prisma.sql`false`;
     const broadVerification = process.env.MRNODE_INVITE_EMAIL_VERIFICATION_ENABLED === '1';
     return Prisma.sql`
-        SELECT n.id, n.title, n.message, n.read, n."createdAt", n."dismissedAt", i.id AS "invitationId",
+        SELECT n.id,
+            CASE WHEN n.type = ${NEW_DECLARATION_NOTICE}
+                THEN 'Нових оформлених МД: ' || (n.data->>'count') ELSE n.title END AS title,
+            CASE WHEN n.type = ${NEW_DECLARATION_NOTICE} THEN nc.name ELSE n.message END AS message,
+            CASE WHEN n.type = ${NEW_DECLARATION_NOTICE} THEN nc.id END AS "archiveCompanyId",
+            n.read, n."createdAt", n."dismissedAt", i.id AS "invitationId",
             CASE
                 WHEN n.type <> 'COMPANY_INVITE' THEN 'notice'
                 WHEN i.id IS NULL THEN 'unavailable'
@@ -46,11 +52,14 @@ function scopedRows(userId: string, email: string, now: Date, id?: string) {
             ON i.id = COALESCE(by_id.id, by_token.id)
             AND lower(i.email) = ${email} AND (i."targetUserId" IS NULL OR i."targetUserId" = ${userId})
         LEFT JOIN "Company" c ON c.id = i."companyId"
-        WHERE n."userId" = ${userId} ${id ? Prisma.sql`AND n.id = ${id}` : Prisma.empty}
+        LEFT JOIN "Company" nc ON n.type = ${NEW_DECLARATION_NOTICE} AND nc.id = n.data->>'companyId'
+        WHERE n."userId" = ${userId}
+          AND (n.type <> ${NEW_DECLARATION_NOTICE} OR ${currentNoticeMembership(Prisma.sql`n."userId"`, Prisma.sql`nc.id`)})
+          ${id ? Prisma.sql`AND n.id = ${id}` : Prisma.empty}
     `;
 }
 
-type Row = Omit<InboxNotification, 'createdAt' | 'dismissedAt'> & { createdAt: Date; dismissedAt: Date | null };
+type Row = Omit<InboxNotification, 'createdAt' | 'dismissedAt' | 'archiveHref'> & { createdAt: Date; dismissedAt: Date | null; archiveCompanyId: string | null };
 type PageRow = (Row | { id: null }) & { unreadCount: bigint };
 
 export async function getUserNotifications(view: NotificationView = 'inbox', page = 1): Promise<NotificationInbox | { error: string }> {
@@ -68,7 +77,7 @@ export async function getUserNotifications(view: NotificationView = 'inbox', pag
             ), totals AS (
                 SELECT COUNT(*) FILTER (WHERE in_inbox AND NOT read) AS "unreadCount" FROM classified
             ), visible AS (
-                SELECT id, title, message, read, "createdAt", "dismissedAt", status
+                SELECT id, title, message, read, "createdAt", "dismissedAt", status, "archiveCompanyId"
                 FROM classified WHERE in_inbox = ${!history}
                 ORDER BY "createdAt" DESC, id DESC LIMIT ${PAGE_SIZE + 1} OFFSET ${offset}
             )
@@ -79,12 +88,24 @@ export async function getUserNotifications(view: NotificationView = 'inbox', pag
         return {
             unreadCount: Number(rows[0]?.unreadCount ?? 0),
             hasMore: visible.length > PAGE_SIZE,
-            notifications: visible.slice(0, PAGE_SIZE).map(({ id, title, message, read, createdAt, dismissedAt, status }) =>
-                ({ id, title, message, read, createdAt: createdAt.toISOString(), dismissedAt: dismissedAt?.toISOString() ?? null, status })),
+            notifications: visible.slice(0, PAGE_SIZE).map(({ id, title, message, read, createdAt, dismissedAt, status, archiveCompanyId }) =>
+                ({ id, title, message, read, createdAt: createdAt.toISOString(), dismissedAt: dismissedAt?.toISOString() ?? null,
+                    status, ...(archiveCompanyId ? { archiveHref: `/dashboard/archive?notice=${encodeURIComponent(id)}` } : {}) })),
         };
     } catch {
         return { error: fetchError };
     }
+}
+
+export async function getNoticeArchiveCompany(notice: unknown) {
+    if (typeof notice !== 'string' || !/^md-[a-f0-9]{64}$/.test(notice)) return null;
+    const account = (await auth())?.user;
+    if (!account?.id) return null;
+    const [row] = await db.$queryRaw<{ archiveCompanyId: string }[]>(Prisma.sql`
+        SELECT "archiveCompanyId" FROM (${scopedRows(account.id, account.email?.toLowerCase() ?? '', new Date(), notice)}) n
+        WHERE "archiveCompanyId" IS NOT NULL
+    `);
+    return row?.archiveCompanyId ?? null;
 }
 
 export async function markNotificationAsRead(id: string) {

@@ -29,9 +29,10 @@ interface CompanyFilterProps {
     enableMobileSheet?: boolean;
     waitForCompanyList?: boolean;
     storageKey?: string;
+    initialCompanyId?: string;
 }
 
-export default function CompanyFilter({ onFilterChange, activeCompanyId, enableMobileSheet = false, waitForCompanyList = false, storageKey = 'companyFilter' }: CompanyFilterProps) {
+export default function CompanyFilter({ onFilterChange, activeCompanyId, enableMobileSheet = false, waitForCompanyList = false, storageKey = 'companyFilter', initialCompanyId }: CompanyFilterProps) {
     const [companies, setCompanies] = useState<Company[]>([]);
     const [companiesLoaded, setCompaniesLoaded] = useState(false);
     const [selectedCompanyIds, setSelectedCompanyIds] = useState<string[]>([]);
@@ -56,6 +57,13 @@ export default function CompanyFilter({ onFilterChange, activeCompanyId, enableM
             if (!mounted || !result.success || !result.companies) return;
             const available = result.companies.map(({ id, name, edrpou }) => ({ id, name, edrpou }));
             setCompanies(available);
+            if (initialCompanyId) {
+                const allowed = available.some(company => company.id === initialCompanyId);
+                setSelectedCompanyIds(allowed ? [initialCompanyId] : []);
+                setFilterMode(allowed ? 'selected' : 'active');
+                setCompaniesLoaded(true);
+                return;
+            }
             try {
                 const stored = JSON.parse(localStorage.getItem(storageKey) || 'null');
                 if (stored?.mode === 'all') {
@@ -74,7 +82,7 @@ export default function CompanyFilter({ onFilterChange, activeCompanyId, enableM
             setCompaniesLoaded(true);
         }).catch(() => {});
         return () => { mounted = false; };
-    }, [storageKey]);
+    }, [storageKey, initialCompanyId]);
 
     useEffect(() => {
         if (!isOpen || useSheet) return;

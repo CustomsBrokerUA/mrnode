@@ -62,3 +62,15 @@ it('marks read without dismissing and pages with the same badge total', async ()
     expect(await screen.findByText('Друга сторінка')).toBeVisible();
     expect(screen.getByText('Сторінка 2')).toBeVisible();
 });
+
+it.each([false, true])('shows a grouped declaration card with a scoped archive link on mobile=%s', async (mobileSheet) => {
+    const archiveHref = '/dashboard/archive?notice=md-' + 'a'.repeat(64);
+    mock.fetch.mockResolvedValue({ notifications: [{...invite, id:'digest', title:'Нових оформлених МД: 5',
+        message:'Компанія Альфа', status:'notice', archiveHref}], unreadCount:1, hasMore:false });
+    render(<NotificationsPopover mobileSheet={mobileSheet} />);
+    fireEvent.click(await screen.findByRole('button',{ name:'Сповіщення: непрочитаних 1' }));
+    expect(await screen.findByText('Нових оформлених МД: 5')).toBeVisible();
+    expect(screen.getByText('Компанія Альфа')).toBeVisible();
+    expect(screen.getByRole('link',{name:'Відкрити архів'})).toHaveAttribute('href',archiveHref);
+    expect(screen.queryByRole('button',{name:'Прийняти'})).not.toBeInTheDocument();
+});

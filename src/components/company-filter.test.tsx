@@ -49,3 +49,12 @@ it('does not emit an unavailable company from saved selections', async () => {
     await waitFor(() => expect(change).toHaveBeenLastCalledWith(['b']));
     expect(change.mock.calls.flat(2)).not.toContain('stale-id');
 });
+
+it('starts from the notification company without replacing the saved selection', async () => {
+    const stored = JSON.stringify({ mode: 'all' });
+    localStorage.setItem('companyFilter', stored);
+    const change = vi.fn();
+    render(<CompanyFilter activeCompanyId="a" initialCompanyId="b" onFilterChange={change} waitForCompanyList />);
+    await waitFor(() => expect(change).toHaveBeenCalledExactlyOnceWith(['b']));
+    expect(localStorage.getItem('companyFilter')).toBe(stored);
+});

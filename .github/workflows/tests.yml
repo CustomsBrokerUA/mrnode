@@ -108,7 +108,7 @@ jobs:
 
           run_suite audit mrnode_overview_test MRNODE_OVERVIEW_TEST_DB src/actions/__tests__/pilot-overview.integration.test.ts
           run_suite audit mrnode_archive_test MRNODE_ARCHIVE_PILOT_TEST_DB src/lib/__tests__/archive-form-pilot.integration.test.ts
-          run_suite audit mrnode_bg_test MRNODE_BACKGROUND_SYNC_TEST_DB src/lib/__tests__/background-sync-worker.integration.test.ts src/lib/__tests__/deleted-declarations.integration.test.ts
+          run_suite audit mrnode_bg_test MRNODE_BACKGROUND_SYNC_TEST_DB src/lib/__tests__/background-sync-worker.integration.test.ts src/lib/__tests__/deleted-declarations.integration.test.ts src/lib/__tests__/new-declaration-notices.integration.test.ts
           run_suite audit mrnode_restore_worker_test MRNODE_RESTORE_WORKER_TEST_DB src/lib/__tests__/declaration-restore-worker.integration.test.ts
           run_suite audit mrnode_comment_test MRNODE_COMMENT_ACCESS_TEST_DB src/actions/__tests__/comments-access.integration.test.ts
           MRNODE_DUPLICATE_DRY_RUN_TEST_DB=1 AUTH_SECRET=fixture-only-alias-secret-at-least-32 \

@@ -59,6 +59,7 @@ interface ArchivePageClientProps {
     archiveFormPilot?: boolean;
     archiveFormRollout?: boolean;
     archiveReturnUserId?: string;
+    initialCompanyId?: string;
 }
 
 export default function ArchivePageClient({
@@ -68,6 +69,7 @@ export default function ArchivePageClient({
     archiveFormPilot = false,
     archiveFormRollout = false,
     archiveReturnUserId = '',
+    initialCompanyId,
     activeCompanyId = ''
 }: ArchivePageClientProps) {
     // Safety check: ensure declarations is always an array
@@ -127,8 +129,8 @@ export default function ArchivePageClient({
     const [filterHSCode, setFilterHSCode] = useState<string>('');
     const [filterDeclarationType, setFilterDeclarationType] = useState<string>('');
     const [showFilters, setShowFilters] = useState(false);
-    const [selectedCompanyIds, setSelectedCompanyIds] = useState<string[]>([]);
-    const companySelectionRef = useRef(archiveCompanySelectionKey(activeCompanyId, []));
+    const [selectedCompanyIds, setSelectedCompanyIds] = useState<string[]>(() => initialCompanyId ? [initialCompanyId] : []);
+    const companySelectionRef = useRef(archiveCompanySelectionKey(activeCompanyId, selectedCompanyIds));
     const [companySelectionReady, setCompanySelectionReady] = useState(false);
     const archiveRoot = useRef<HTMLDivElement>(null);
     const pendingArchiveScroll = useRef<ArchiveReturnState | null>(null);
@@ -150,7 +152,7 @@ export default function ArchivePageClient({
     const excelPreviewEnabled = modernArchive && (archiveFormRollout || singleActiveScope);
     const mobileFilterPilot = modernArchive && isMobile;
     const archiveReturnEnabled = pilotLayout || mobileFilterPilot;
-    const [loadedSelectionKey, setLoadedSelectionKey] = useState<string | null>(defaultSelectionKey);
+    const [loadedSelectionKey, setLoadedSelectionKey] = useState<string | null>(() => archiveSelectionKey);
     const selectionPending = archiveFormRollout && loadedSelectionKey !== archiveSelectionKey;
     const filterCurrency = mobileFilterPilot ? 'all' : desktopFilterCurrency;
     const mobileFilterValues = useMemo(() => ({
@@ -357,7 +359,7 @@ export default function ArchivePageClient({
             filterCurrency === 'all' && !filterConsignor && !filterConsignee && !filterRepresentative &&
             !filterCarrier && !filterBank && !filterContractHolder && !filterHSCode && !filterDeclarationType;
         const requested = readReturnQuery();
-        if (mayReuseSeed.current && !pendingArchiveScroll.current && pilotLayout && singleActiveScope && emptyFilters && backgroundSyncVersion === 0 &&
+        if (mayReuseSeed.current && !pendingArchiveScroll.current && pilotLayout && (initialCompanyId ? archiveSelectionKey === archiveCompanySelectionKey(activeCompanyId, [initialCompanyId]) : singleActiveScope) && emptyFilters && backgroundSyncVersion === 0 &&
             currentPage === 1 && itemsPerPage === 20 && sortColumn === null && sortDirection === 'desc') return;
         mayReuseSeed.current = false;
         let cancelled = false;
@@ -472,6 +474,7 @@ export default function ArchivePageClient({
     }, [
         pilotLayout,
         archiveFormRollout,
+        initialCompanyId,
         archiveSelectionKey,
         singleActiveScope,
         archiveReturnEnabled,
@@ -1174,6 +1177,7 @@ export default function ArchivePageClient({
                 </div>
                 <div className="flex items-center gap-2">
                     <CompanyFilter
+                        initialCompanyId={initialCompanyId}
                         enableMobileSheet={archiveFormPilot}
                         waitForCompanyList={archiveFormPilot}
                         onFilterChange={(companyIds) => {
