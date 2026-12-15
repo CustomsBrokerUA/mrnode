@@ -33,7 +33,7 @@ it('links and seeds the same exact companies rather than the header company', as
     expect(readArchiveCompanyLink(['scope-b','scope-c'])).toEqual(['scope-b','scope-c']);
     const page = await content({company:['scope-b','scope-c']});
     expect(fixtures.rows).toHaveBeenCalledExactlyOnceWith(1,20,{},null,'desc','list61',['scope-b','scope-c'],true);
-    expect(page.props.initialCompanyIds).toEqual(['scope-b','scope-c'],true);
+    expect(page.props.initialCompanyIds).toEqual(['scope-b','scope-c']);
     expect(page.props.activeCompanyId).toBe('header-only');
 });
 
