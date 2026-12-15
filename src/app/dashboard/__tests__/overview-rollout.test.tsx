@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import PilotOverview from '../overview/pilot-overview';
+import css from '../overview/overview.module.css';
 import { AccountSecurityCard } from '@/components/settings/account-security-card';
 
 const actions = vi.hoisted(() => ({
@@ -88,6 +89,35 @@ describe('dashboard overview controls', () => {
             if (original) Object.defineProperty(proto, 'showModal', original);
             else Reflect.deleteProperty(proto, 'showModal');
         }
+    });
+
+    it('shows observed completion data without striating whole months or implying missing months are zero', () => {
+        const jan={...fixture.days[0],day:'2026-01-01'};
+        const mar={...jan,day:'2026-03-08'};
+        render(<PilotOverview snapshot={{...fixture,completionDates:true,today:mar.day,firstDay:jan.day,days:[jan,mar],verified:[]}} />);
+        expect(screen.getByText(/Повноту даних за цією датою не підтверджено/)).toBeVisible();
+        const whole=screen.getByRole('button',{name:/січень 2026.*1 МД.*повноту даних не підтверджено/i});
+        expect(whole).not.toHaveClass(css.partial);
+        expect(whole).not.toHaveClass(css.unverified);
+        const empty=screen.getByRole('button',{name:/лютий 2026.*недостатньо даних/i});
+        expect(empty).toHaveClass(css.gap);
+        expect(empty).not.toHaveAccessibleName(/0 МД/);
+        expect(screen.getByRole('button',{name:/березень 2026.*1 МД.*повноту даних не підтверджено.*показано частину місяця/i})).toHaveClass(css.partial);
+        expect(screen.getByText('Частина місяця')).toBeVisible();
+        fireEvent.click(screen.getByRole('button',{name:'7 днів'}));
+        expect(screen.queryByText('Частина місяця')).not.toBeInTheDocument();
+        expect(screen.getByText(/Повноту даних за цією датою не підтверджено/)).toBeVisible();
+    });
+
+    it('retains distinct styling for unchecked registration dates and confirmed zeros', () => {
+        const entry={...fixture.days[0],day:'2026-02-22'};
+        render(<PilotOverview snapshot={{...fixture,firstDay:entry.day,days:[entry],verified:['2026-02-23']}} />);
+        fireEvent.click(screen.getByRole('button',{name:'7 днів'}));
+        expect(screen.getByRole('button',{name:/22 лют.*1 МД.*повноту даних не підтверджено/i})).toHaveClass(css.unverified);
+        const zero=screen.getByRole('button',{name:/23 лют.*0 МД/i});
+        expect(zero).not.toHaveClass(css.gap);
+        expect(zero).not.toHaveClass(css.unverified);
+        expect(screen.getByText('Дані не повністю звірено')).toBeVisible();
     });
 
     it('loads the non-active or combined scope without changing the active-company identifier', async () => {
