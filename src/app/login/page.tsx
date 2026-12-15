@@ -1,4 +1,6 @@
 import { headers } from "next/headers";
+import { redirect } from "next/navigation";
+import { auth } from "@/auth";
 import LoginForm from "./login-form";
 import { readCompanyAuthInvite, readPilotAuthInvite } from "@/lib/invitation-pilot-auth";
 import { getPasswordRecoveryMailer } from '@/lib/invitation-email';
@@ -11,7 +13,14 @@ export default async function LoginPage({ searchParams }: {
     searchParams: Promise<{ invite?: string | string[]; google?: string | string[]; googlePilot?: string | string[] }>;
 }) {
     const { invite, google, googlePilot } = await searchParams;
-    const inviteToken = await readCompanyAuthInvite(invite);
+    const [inviteToken, session] = await Promise.all([readCompanyAuthInvite(invite), auth()]);
+    // A mobile browser can return to /login even though the Google session is
+    // already established. Never render the sign-in form over a valid session.
+    const user = session?.user;
+    if (user?.id) {
+        if (inviteToken) redirect(`/invite/${encodeURIComponent(inviteToken)}`);
+        redirect(user.companyId || user.activeCompanyId || user.companies?.length ? "/dashboard" : "/onboarding");
+    }
     const foundConfig = googleAuthConfig();
     const requestHeaders = foundConfig?.publicLogin ? await headers() : null;
     const config = foundConfig && (!requestHeaders ||

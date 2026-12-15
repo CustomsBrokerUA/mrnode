@@ -1,6 +1,7 @@
 'use client';
 
 import Link from "next/link";
+import { RefreshOnGoogleReturn } from "./refresh-on-google-return";
 import { useEffect, useState, useTransition } from "react";
 import { login } from "@/actions/login";
 import { loginForInvitation } from "@/actions/invitation-login";
@@ -78,6 +79,7 @@ export default function LoginForm({ invite, inviteUnavailable = false, recoveryE
                         </Button>
                     </form>
                     {googleStatus && <p role="status" className="text-sm text-slate-700">{googleStatus}</p>}
+                    {googleButton && <RefreshOnGoogleReturn />}
                     {googleButton}
 
                     <div className="text-center text-sm text-slate-500">

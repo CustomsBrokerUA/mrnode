@@ -134,7 +134,7 @@ it.each(['active', 'all', 'all-preview', 'changed'] as const)('handles mobile ar
     fireEvent.click(filters.getByRole('button', { name: 'Готово' }));
 
     const listQuery = (page: number, value = query) => expect(mocks.page).toHaveBeenLastCalledWith(
-        page, 20, expect.objectContaining(value), null, 'asc', 'list61', companyIds,
+        page, 20, expect.objectContaining(value), null, 'desc', 'list61', companyIds,
     );
     await waitFor(() => listQuery(1));
     fireEvent.click(screen.getByRole('button', { name: 'Наступна сторінка' }));
@@ -162,13 +162,18 @@ it.each(['active', 'all', 'all-preview', 'changed'] as const)('handles mobile ar
     fireEvent.click(screen.getByRole('button', { name: 'До архіву' }));
     expect(mocks.back).toHaveBeenCalledOnce();
     if (mode === 'changed') {
-        await waitFor(() => expect(mocks.page).toHaveBeenLastCalledWith(
-            1, 20, expect.objectContaining({ searchTerm: '' }), null, 'asc', 'list61', [active.id],
-        ));
-        expect(search()).toHaveValue('');
-        expect(screen.getByText('Сторінка 1 із 3')).toBeVisible();
+        // The current company's unfiltered first page can reuse the SSR data
+        // now that hydration keeps the same descending sort as the seed.
+        await waitFor(() => {
+            expect(search()).toHaveValue('');
+            expect(screen.getByText('Сторінка 1 із 3')).toBeVisible();
+        });
         expect(scrollTo).not.toHaveBeenCalled();
         expect(mocks.page.mock.calls.slice(beforeReturn).every(call => call[2]?.searchTerm !== query.searchTerm)).toBe(true);
+        fireEvent.change(search(), { target: { value: 'active scope only' } });
+        await waitFor(() => expect(mocks.page).toHaveBeenLastCalledWith(
+            1, 20, expect.objectContaining({ searchTerm: 'active scope only' }), null, 'desc', 'list61', [active.id],
+        ));
         return;
     }
     await waitFor(() => expect(search()).toHaveValue(query.searchTerm));
@@ -217,7 +222,7 @@ it('keeps the mobile archive filters and scopes suggestions to the selected comp
     fireEvent.click(dialog.getByRole('button', { name: 'Готово' }));
     await waitFor(() => expect(mocks.page).toHaveBeenLastCalledWith(1, 20,
         expect.objectContaining({ dateFrom: '2026-12-01', declarationType: 'ІМ 40 АА', currency: 'all' }),
-        null, 'asc', 'list61', companyIds));
+        null, 'desc', 'list61', companyIds));
 }, 15000);
 
 it('uses the latest account template when starting an Excel preview, not stale browser preferences', async () => {
@@ -261,6 +266,7 @@ it.each(['selected', 'all'] as const)('renders the released archive for %s witho
         activeCompanyId={active.id} archiveFormPilot archiveFormRollout archiveReturnUserId="fixture-owner" /></main>);
 
     await waitFor(() => expect(mocks.page.mock.lastCall?.[6]).toEqual(companyIds));
+    expect(mocks.page.mock.lastCall?.slice(3, 5)).toEqual([null, 'desc']);
     expect(screen.queryByRole('link', { name: 'Деталі' })).not.toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('Завантажуємо декларації вибраних компаній');
     finish({ declarations: [partnerWinner], total: 1, totalPages: 1 });
@@ -271,7 +277,7 @@ it.each(['selected', 'all'] as const)('renders the released archive for %s witho
     }
     fireEvent.change(screen.getByRole('textbox', { name: 'Пошук декларацій' }), { target: { value: 'клієнт' } });
     await waitFor(() => expect(mocks.page).toHaveBeenLastCalledWith(1, 20,
-        expect.objectContaining({ searchTerm: 'клієнт' }), null, 'asc', 'list61', companyIds));
+        expect.objectContaining({ searchTerm: 'клієнт' }), null, 'desc', 'list61', companyIds));
     // No data returned after authorization was withdrawn. Do not replace this
     // explicit scope with the active company's seeded list.
     finish({ declarations: [], total: 0, totalPages: 0 });
@@ -320,12 +326,14 @@ it('previews and confirms the frozen combined-company selection with the server 
     mocks.excelPreference.mockResolvedValue({ ok: true, storage: 'account', preset: { columns: ['mrn'], order: ['mrn'] } });
     const token = 'a'.repeat(64);
     const requested: URLSearchParams[] = [];
+    let finishDownload!: (response: Response) => void;
+    const pendingDownload = new Promise<Response>(resolve => { finishDownload = resolve; });
     vi.stubGlobal('fetch', vi.fn(async (request: string) => {
         const query = new URL(request, 'http://localhost').searchParams;
         requested.push(query);
         return query.has('preview')
             ? Response.json({ found: 2, ready: 1, skipped: 1, selection: token })
-            : new Response('fixture', { headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' } });
+            : pendingDownload;
     }));
     vi.stubGlobal('URL', class extends URL {
         static createObjectURL = vi.fn(() => 'blob:fixture-download');
@@ -337,7 +345,12 @@ it('previews and confirms the frozen combined-company selection with the server 
     await waitFor(() => expect(mocks.page.mock.lastCall?.[6]).toEqual(ids));
     fireEvent.click(screen.getAllByRole('button', { name: 'Експорт в Excel' })[0]);
     fireEvent.click(await screen.findByRole('button', { name: 'Завантажити XLSX' }));
-    await waitFor(() => expect(requested).toHaveLength(2));
+    const progress = await screen.findByRole('progressbar', { name: 'Підготовка файлу Excel' });
+    expect(progress).toHaveClass('overflow-hidden');
+    expect(progress.firstElementChild).toHaveClass('animate-shimmer');
+    finishDownload(new Response('fixture', { headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' } }));
+    await waitFor(() => expect(screen.queryByRole('progressbar', { name: 'Підготовка файлу Excel' })).not.toBeInTheDocument());
+    expect(requested).toHaveLength(2);
     expect(requested[0].get('companyIds')).toBe(ids.join(','));
     expect(requested[1].get('companyIds')).toBe(ids.join(','));
     expect(requested[1].get('columns')).toBe('mrn');

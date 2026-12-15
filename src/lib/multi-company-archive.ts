@@ -150,14 +150,16 @@ export async function readMultiCompanyArchivePage(
     scope: MultiCompanyArchiveScope, filters: MultiCompanyArchiveFilters, fixedCalendar: boolean,
     sortColumn: string | null, sortDirection: 'asc' | 'desc', skip: number, pageSize: number,
 ) {
-    const direction = sortDirection === 'asc' ? Prisma.sql`ASC` : Prisma.sql`DESC`;
+    const direction = sortColumn !== null && sortDirection === 'asc' ? Prisma.sql`ASC` : Prisma.sql`DESC`;
     const field = ({
-        mdNumber: Prisma.sql`"mrn"`, registeredDate: Prisma.sql`"registeredDate"`, status: Prisma.sql`"status"`,
+        mdNumber: Prisma.sql`"mrn"`, registeredDate: Prisma.sql`COALESCE("registeredDate", "date")`, status: Prisma.sql`"status"`,
         type: Prisma.sql`"declarationType"`, consignor: Prisma.sql`"senderName"`, consignee: Prisma.sql`"recipientName"`,
         invoiceValue: Prisma.sql`"invoiceValueUah"`, goodsCount: Prisma.sql`"totalItems"`,
     } as Record<string, Prisma.Sql>);
-    const orderField = sortColumn && Object.hasOwn(field, sortColumn) ? field[sortColumn] : Prisma.sql`"date"`;
-    const second = sortColumn === 'registeredDate' ? Prisma.sql`, "date" ${direction}` : Prisma.empty;
+    // Match the date shown in the archive and the default downward arrow.
+    const effectiveSort = sortColumn ?? 'registeredDate';
+    const orderField = Object.hasOwn(field, effectiveSort) ? field[effectiveSort] : Prisma.sql`"date"`;
+    const second = effectiveSort === 'registeredDate' ? Prisma.sql`, "date" ${direction}` : Prisma.empty;
     const [result] = await db.$queryRaw<{ total: number; ids: string[] }[]>(Prisma.sql`
         ${selection(scope, filters, archivePeriod(filters, fixedCalendar))}
         SELECT (SELECT count(*)::int FROM selected) AS total,

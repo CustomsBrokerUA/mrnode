@@ -107,6 +107,32 @@ describe.runIf(enabled)('combined archive and reports on isolated PostgreSQL', (
         expect(ownOnly.declarations.map(row => row.id).sort()).toEqual(['own-a', 'own-b']);
     });
 
+    it('sorts merged companies by the displayed registration date before and after touching the arrow', async () => {
+        const entries = [
+            { id: 'sort-old', companyId: own, date: new Date('2026-01-04T10:00:00Z'), registered: new Date('2023-11-15T10:00:00Z') },
+            { id: 'sort-middle', companyId: client, date: new Date('2024-01-04T10:00:00Z'), registered: null },
+            { id: 'sort-new', companyId: client, date: new Date('2023-01-04T10:00:00Z'), registered: new Date('2026-05-10T10:00:00Z') },
+        ];
+        for (const { registered, ...entry } of entries) {
+            await db.declaration.create({ data: {
+                ...entry, mrn: 'SORT-ONLY-' + entry.id,
+                summary: { create: { registeredDate: registered, declarationType: 'ІМ 40 ДЕ' } },
+            } });
+        }
+        try {
+            const search = { searchTerm: 'SORT-ONLY-' };
+            const read = async (column: string | null, direction: 'asc' | 'desc') =>
+                (await list(1, 20, search, column, direction, 'list61', scope)).declarations.map(row => row.id);
+            const descending = ['sort-new', 'sort-middle', 'sort-old'];
+            expect(await read(null, 'desc')).toEqual(descending);
+            expect(await read(null, 'asc')).toEqual(descending);
+            expect(await read('registeredDate', 'desc')).toEqual(descending);
+            expect(await read('registeredDate', 'asc')).toEqual([...descending].reverse());
+        } finally {
+            await db.declaration.deleteMany({ where: { id: { in: entries.map(entry => entry.id) } } });
+        }
+    });
+
     it('makes archive/report sums and XLSX agree, without collapsing separate goods', async () => {
         expect(await statistics(dates, 'list61', scope)).toMatchObject({
             total: 3, totalCustomsValue: 600, totalInvoiceValue: 600, totalItems: 4, byStatus: { CLEARED: 3 },
