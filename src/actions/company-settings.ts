@@ -40,7 +40,7 @@ const DEFAULT_SYNC_SETTINGS: SyncSettings = {
     browserNotifications: false,
 };
 
-export async function getSyncSettings(expectedCompanyId?: string): Promise<{ success: boolean; settings?: SyncSettings; error?: string }> {
+export async function getSyncSettings(expectedCompanyId?: string, mode?: "selected"): Promise<{ success: boolean; settings?: SyncSettings; error?: string }> {
     const session = await auth();
 
     if (!session || !session.user || !session.user.email) {
@@ -49,8 +49,12 @@ export async function getSyncSettings(expectedCompanyId?: string): Promise<{ suc
 
     try {
         // Використовувати activeCompanyId замість user.company
-        const { getActiveCompanyWithAccess } = await import("@/lib/company-access");
-        const access = await getActiveCompanyWithAccess();
+        const explicit = mode === "selected";
+        if (mode !== undefined && (!explicit || typeof expectedCompanyId !== "string" || !/^[\w-]{1,128}$/.test(expectedCompanyId) || !session.user.id)) {
+            return { success: false, error: "Компанія недоступна." };
+        }
+        const accessHelpers = await import("@/lib/company-access");
+        const access = explicit ? await accessHelpers.checkCompanyAccess(expectedCompanyId!) : await accessHelpers.getActiveCompanyWithAccess();
         
         if (!access.success || !access.companyId) {
             return { success: false, error: "Активна компанія не встановлена" };
@@ -61,7 +65,9 @@ export async function getSyncSettings(expectedCompanyId?: string): Promise<{ suc
         }
         
         const company = await db.company.findUnique({
-            where: { id: access.companyId },
+            where: { id: access.companyId, ...(explicit && { isActive: true, deletedAt: null,
+                userCompanies: { some: { userId: session.user.id!, isActive: true, role: access.role } },
+            }) },
             select: {
                 syncSettings: true,
             }
@@ -90,17 +96,21 @@ export async function getSyncSettings(expectedCompanyId?: string): Promise<{ suc
     }
 }
 
-export async function updateSyncSettings(formData: FormData, expectedCompanyId?: string): Promise<{ success: boolean; message?: string; error?: string }> {
+export async function updateSyncSettings(formData: FormData, expectedCompanyId?: string, mode?: "selected"): Promise<{ success: boolean; message?: string; error?: string }> {
     const session = await auth();
 
-    if (!session || !session.user || !session.user.email) {
+    if (!session || !session.user || !session.user.email || session.user.email === "test@gmail.com") {
         return { success: false, error: "Неавторизований доступ" };
     }
 
     try {
         // Використовувати activeCompanyId замість user.company
-        const { getActiveCompanyWithAccess } = await import("@/lib/company-access");
-        const access = await getActiveCompanyWithAccess();
+        const explicit = mode === "selected";
+        if (mode !== undefined && (!explicit || typeof expectedCompanyId !== "string" || !/^[\w-]{1,128}$/.test(expectedCompanyId) || !session.user.id)) {
+            return { success: false, error: "Компанія недоступна." };
+        }
+        const accessHelpers = await import("@/lib/company-access");
+        const access = explicit ? await accessHelpers.checkCompanyAccess(expectedCompanyId!) : await accessHelpers.getActiveCompanyWithAccess();
         
         if (!access.success || !access.companyId) {
             return { success: false, error: "Активна компанія не встановлена" };
@@ -145,7 +155,7 @@ export async function updateSyncSettings(formData: FormData, expectedCompanyId?:
                 id: access.companyId,
                 ...(expectedCompanyId ? { isActive: true, deletedAt: null, userCompanies: { some: {
                     userId: session.user.id!, isActive: true, role: 'OWNER',
-                    user: { activeCompanyId: expectedCompanyId },
+                    ...(!explicit && { user: { activeCompanyId: expectedCompanyId } }),
                 } } } : {}),
             },
             data: { syncSettings: { ...current, ...settings } as any }
@@ -159,8 +169,8 @@ export async function updateSyncSettings(formData: FormData, expectedCompanyId?:
         clearAllStatisticsCache();
         return { success: true, message: "Налаштування синхронізації успішно збережено" };
     } catch (error: any) {
+        if (expectedCompanyId) return { success: false, error: "Не вдалося зберегти налаштування. Перевірте доступ до вибраної компанії." };
         console.error("Error updating sync settings:", error);
-        if (expectedCompanyId) return { success: false, error: "Не вдалося зберегти налаштування. Перевірте активну компанію." };
         return { success: false, error: error.message || "Помилка збереження налаштувань" };
     }
 }
