@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
     back: vi.fn<() => void>(),
     download: vi.fn(),
     excelPreference: vi.fn(),
+    deletePeriod: vi.fn(),
+    refresh: vi.fn(),
 }));
 
 type LinkProps = Omit<ComponentProps<'a'>, 'href'> & {
@@ -31,14 +33,14 @@ vi.mock('next/link', () => ({
     ),
 }));
 vi.mock('next/navigation', () => ({
-    useRouter: () => ({ back: mocks.back, push: mocks.navigate }),
+    useRouter: () => ({ back: mocks.back, push: mocks.navigate, refresh: mocks.refresh }),
     usePathname: () => window.location.pathname,
 }));
 vi.mock('@/actions/declarations', () => ({
     getDeclarationsPaginated: mocks.page,
     getArchiveStatistics: vi.fn(),
     getArchiveAutocompleteSuggestions: mocks.suggestions,
-    deleteDeclaration: vi.fn(), deleteDeclarationsByIds: vi.fn(), deleteDeclarationsByPeriod: vi.fn(),
+    deleteDeclaration: vi.fn(), deleteDeclarationsByIds: vi.fn(), deleteDeclarationsByPeriod: mocks.deletePeriod,
 }));
 vi.mock('@/actions/excel-preferences', () => ({ getExcelPreference: mocks.excelPreference }));
 vi.mock('@/actions/company-settings', () => ({
@@ -356,4 +358,49 @@ it('previews and confirms the frozen combined-company selection with the server 
     expect(requested[1].get('columns')).toBe('mrn');
     expect(requested[1].get('expectedCounts')).toBe('2,1');
     expect(requested[1].get('expectedSelection')).toBe(token);
+});
+
+
+it('names and submits the explicitly selected company for deletion by period', async () => {
+    vi.stubGlobal('matchMedia', vi.fn((media: string) => ({
+        matches: false, media, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    })));
+
+    const other = { id: 'fixture-client', edrpou: '00000001', name: 'Компанія Б', role: 'MEMBER' };
+    mocks.companies.mockResolvedValue({ success: true, companies: [
+        { id: 'fixture-company', edrpou: '00000000', name: 'Компанія А', role: 'OWNER' }, other,
+    ] });
+    mocks.page.mockResolvedValue({ declarations: [], total: 0, totalPages: 1 });
+    mocks.deletePeriod.mockResolvedValue({ success: true, count: 0 });
+    const approve = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.spyOn(window, 'alert').mockImplementation(() => {});
+    render(<Archive declarations={[]} activeCompanyId="fixture-company" initialCompanyId={other.id} archiveFormPilot archiveFormRollout />);
+    const open = await screen.findAllByRole('button', { name: 'Видалити за період' });
+    await waitFor(() => expect(open[0]).toBeEnabled());
+    fireEvent.click(open[0]);
+    const dialog = within(screen.getByRole('dialog', { name: 'Видалити декларації за період' }));
+    expect(dialog.getByText('Компанія Б')).toBeVisible();
+    fireEvent.change(dialog.getByLabelText('Дата початку'), { target: { value: '2026-12-01' } });
+    fireEvent.change(dialog.getByLabelText('Дата кінця'), { target: { value: '2026-12-02' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Видалити', exact: true }));
+    await waitFor(() => expect(mocks.deletePeriod).toHaveBeenCalledWith(new Date('2026-12-01'), new Date('2026-12-02'), other.id));
+    expect(approve).toHaveBeenCalledWith(expect.stringContaining('Компанія Б'));
+});
+
+
+it('does not offer deletion by period while viewing more than one company', async () => {
+    vi.stubGlobal('matchMedia', vi.fn((media: string) => ({
+        matches: false, media, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    })));
+    const companies = [
+        { id: 'fixture-company', edrpou: '00000000', name: 'Компанія А', role: 'OWNER' },
+        { id: 'fixture-client', edrpou: '00000001', name: 'Компанія Б', role: 'OWNER' },
+    ];
+    localStorage.setItem('companyFilter', JSON.stringify({ mode: 'all', selectedCompanyIds: companies.map(c => c.id) }));
+    mocks.companies.mockResolvedValue({ success: true, companies });
+    mocks.page.mockResolvedValue({ declarations: [], total: 0, totalPages: 1 });
+    render(<Archive declarations={[]} activeCompanyId="fixture-company" archiveFormPilot archiveFormRollout />);
+    await waitFor(() => expect(mocks.page.mock.lastCall?.[6]).toEqual(companies.map(c => c.id)));
+    for (const button of screen.getAllByRole('button', { name: 'Видалити за період' })) expect(button).toBeDisabled();
+    expect(mocks.deletePeriod).not.toHaveBeenCalled();
 });

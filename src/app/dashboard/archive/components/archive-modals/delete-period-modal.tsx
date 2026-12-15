@@ -1,10 +1,11 @@
 'use client';
 
-import React from 'react';
+import React, { useId } from 'react';
 import { Button, Input } from '@/components/ui';
 
 interface DeletePeriodModalProps {
     isOpen: boolean;
+    companyName: string;
     onClose: () => void;
     deletePeriodFrom: string;
     deletePeriodTo: string;
@@ -19,6 +20,7 @@ interface DeletePeriodModalProps {
  */
 export default function DeletePeriodModal({
     isOpen,
+    companyName,
     onClose,
     deletePeriodFrom,
     deletePeriodTo,
@@ -27,6 +29,7 @@ export default function DeletePeriodModal({
     onDelete,
     isDeleting
 }: DeletePeriodModalProps) {
+    const id = useId();
     if (!isOpen) return null;
 
     return (
@@ -35,29 +38,31 @@ export default function DeletePeriodModal({
             onClick={onClose}
         >
             <div 
+                role="dialog" aria-modal="true" aria-labelledby={`${id}-title`}
                 className="bg-white rounded-lg shadow-xl max-w-md w-full m-4" 
                 onClick={(e) => e.stopPropagation()}
             >
                 <div className="p-6">
-                    <h3 className="text-lg font-semibold text-slate-900 mb-4">Видалити декларації за період</h3>
+                    <h3 id={`${id}-title`} className="text-lg font-semibold text-slate-900 mb-4">Видалити декларації за період</h3>
                     <div className="space-y-4">
+                        <p className="text-sm text-slate-700">Компанія: <strong>{companyName}</strong></p>
                         <div>
-                            <label className="block text-sm font-medium text-slate-700 mb-2">
+                            <label htmlFor={`${id}-from`} className="block text-sm font-medium text-slate-700 mb-2">
                                 Дата початку
                             </label>
                             <Input
-                                type="date"
+                                type="date" id={`${id}-from`}
                                 value={deletePeriodFrom}
                                 onChange={(e) => onPeriodFromChange(e.target.value)}
                                 className="w-full"
                             />
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-slate-700 mb-2">
+                            <label htmlFor={`${id}-to`} className="block text-sm font-medium text-slate-700 mb-2">
                                 Дата кінця
                             </label>
                             <Input
-                                type="date"
+                                type="date" id={`${id}-to`}
                                 value={deletePeriodTo}
                                 onChange={(e) => onPeriodToChange(e.target.value)}
                                 className="w-full"
@@ -65,7 +70,7 @@ export default function DeletePeriodModal({
                         </div>
                         <div className="bg-yellow-50 border border-yellow-200 rounded p-3">
                             <p className="text-sm text-yellow-800">
-                                ⚠️ Увага: Всі декларації в межах вказаного періоду будуть видалені безповоротно.
+                                ⚠️ Увага: Усі декларації цієї компанії в межах вказаного періоду будуть видалені безповоротно.
                             </p>
                         </div>
                     </div>

@@ -68,6 +68,30 @@ describe.runIf(enabled)('deletion markers and selected restore on isolated Postg
         await db.$disconnect();
     });
 
+    it('deletes by period only for the explicitly named, authorized company', async () => {
+        const { deleteDeclarationsByPeriod } = await import('@/actions/declarations');
+        const date = new Date('2025-08-15T12:00:00Z');
+        const a = await db.declaration.create({ data: { companyId: company, mrn: 'SYNTH-PERIOD-A', date } });
+        const b = await db.declaration.create({ data: { companyId: other, mrn: 'SYNTH-PERIOD-B', date } });
+        const hidden = await db.declaration.create({ data: { companyId: other, mrn: '25TS-SYNTH-HIDDEN', date } });
+        await db.userCompany.create({ data: { userId: owner, companyId: other, isActive: true, role: 'VIEWER' } });
+
+        expect(await deleteDeclarationsByPeriod(date, date, '')).toHaveProperty('error');
+        expect(await deleteDeclarationsByPeriod(date, date, other)).toHaveProperty('error');
+        await db.userCompany.update({ where: { userId_companyId: { userId: owner, companyId: other } },
+            data: { isActive: false, role: 'MEMBER' } });
+        expect(await deleteDeclarationsByPeriod(date, date, other)).toHaveProperty('error');
+        expect(await db.declaration.count({ where: { id: { in: [a.id, b.id, hidden.id] } } })).toBe(3);
+
+        await db.userCompany.update({ where: { userId_companyId: { userId: owner, companyId: other } }, data: { isActive: true } });
+        mocks.access.mockClear();
+        expect(await deleteDeclarationsByPeriod(date, date, other)).toEqual({ success: true, count: 1 });
+        expect(mocks.access).not.toHaveBeenCalled();
+        expect(await db.declaration.findUnique({ where: { id: b.id } })).toBeNull();
+        expect(await db.declaration.count({ where: { id: { in: [a.id, hidden.id] } } })).toBe(2);
+        expect(await db.deletedDeclaration.count({ where: { companyId: other, mrn: 'SYNTH-PERIOD-B' } })).toBe(1);
+    });
+
     it('keeps automatic list identity company-local, avoids normalized duplicates and does not merge conflicts', async () => {
         const {loadBackgroundSyncList}=await import('../background-sync-customs');
         const existing=await db.declaration.create({data:{companyId:company,customsId:'  MIXED_GUID  ',mrn:' synth-a ',

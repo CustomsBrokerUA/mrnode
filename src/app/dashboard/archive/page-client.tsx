@@ -85,7 +85,8 @@ export default function ArchivePageClient({
     }, []);
     const [activeTab, setActiveTab] = useState<'list60' | 'list61'>('list61');
     const [searchTerm, setSearchTerm] = useState("");
-    const [showDeletePeriodModal, setShowDeletePeriodModal] = useState(false);
+    const [periodTarget, setPeriodTarget] = useState<{ id: string; name: string } | null>(null);
+    const [deleteCompanies, setDeleteCompanies] = useState<{ id: string; name: string; role?: string }[]>([]);
     const [deletePeriodFrom, setDeletePeriodFrom] = useState("");
     const [deletePeriodTo, setDeletePeriodTo] = useState("");
     const selectAllCheckboxRef = useRef<HTMLInputElement>(null);
@@ -154,6 +155,19 @@ export default function ArchivePageClient({
     const archiveReturnEnabled = pilotLayout || mobileFilterPilot;
     const [loadedSelectionKey, setLoadedSelectionKey] = useState<string | null>(() => archiveSelectionKey);
     const selectionPending = archiveFormRollout && loadedSelectionKey !== archiveSelectionKey;
+    const periodCompany = companySelectionReady && !selectionPending && sanitizedSelectedCompanyIds.length === 1
+        ? deleteCompanies.find(c => c.id === sanitizedSelectedCompanyIds[0] && (c.role === 'OWNER' || c.role === 'MEMBER'))
+        : undefined;
+    const periodDeleteHint = 'Щоб видалити за період, оберіть одну компанію, у якій маєте право видаляти МД.';
+    const closePeriodDelete = () => {
+        setPeriodTarget(null);
+        setDeletePeriodFrom('');
+        setDeletePeriodTo('');
+    };
+    const openPeriodDelete = () => {
+        if (periodCompany) setPeriodTarget({ id: periodCompany.id, name: periodCompany.name });
+    };
+    const validPeriodTarget = periodTarget && periodCompany?.id === periodTarget.id ? periodTarget : null;
     const filterCurrency = mobileFilterPilot ? 'all' : desktopFilterCurrency;
     const mobileFilterValues = useMemo(() => ({
         dateFrom: filterDateFrom, dateTo: filterDateTo, customsOffice: filterCustomsOffice,
@@ -1180,10 +1194,12 @@ export default function ArchivePageClient({
                         initialCompanyId={initialCompanyId}
                         enableMobileSheet={archiveFormPilot}
                         waitForCompanyList={archiveFormPilot}
+                        onCompaniesLoaded={setDeleteCompanies}
                         onFilterChange={(companyIds) => {
                             const nextScope = archiveCompanySelectionKey(activeCompanyId, companyIds);
                             if (companySelectionRef.current !== nextScope) {
                                 companySelectionRef.current = nextScope;
+                                closePeriodDelete();
                                 pendingArchiveScroll.current = null;
                                 setIsRestoringArchive(false);
                                 if (archiveFormRollout) {
@@ -1220,7 +1236,7 @@ export default function ArchivePageClient({
                         <Button
                             variant="outline"
                             className="gap-2 text-red-600 hover:text-red-700 hover:bg-red-50"
-                            onClick={() => setShowDeletePeriodModal(true)}
+                            onClick={openPeriodDelete} disabled={!periodCompany || isDeleting} title={!periodCompany ? periodDeleteHint : undefined}
                         >
                             <Calendar className="w-4 h-4" />
                             Видалити за період
@@ -1243,7 +1259,7 @@ export default function ArchivePageClient({
                             <Calendar className="size-4 shrink-0" /> Групувати по датах
                         </Button>
                         <Button type="button" variant="outline" className="min-h-11 justify-start gap-2 whitespace-normal text-red-700"
-                            onClick={() => setShowDeletePeriodModal(true)}>
+                            onClick={openPeriodDelete} disabled={!periodCompany || isDeleting} title={!periodCompany ? periodDeleteHint : undefined}>
                             <Trash2 className="size-4 shrink-0" /> Видалити за період
                         </Button>
                     </div>
@@ -1836,21 +1852,16 @@ export default function ArchivePageClient({
 
 
             <DeletePeriodModal
-                isOpen={showDeletePeriodModal}
-                onClose={() => {
-                    setShowDeletePeriodModal(false);
-                    setDeletePeriodFrom("");
-                    setDeletePeriodTo("");
-                }}
+                isOpen={Boolean(validPeriodTarget)}
+                companyName={validPeriodTarget?.name ?? ''}
+                onClose={closePeriodDelete}
                 deletePeriodFrom={deletePeriodFrom}
                 deletePeriodTo={deletePeriodTo}
                 onPeriodFromChange={setDeletePeriodFrom}
                 onPeriodToChange={setDeletePeriodTo}
-                onDelete={() => handleDeleteByPeriod(deletePeriodFrom, deletePeriodTo, () => {
-                    setShowDeletePeriodModal(false);
-                    setDeletePeriodFrom("");
-                    setDeletePeriodTo("");
-                })}
+                onDelete={() => {
+                    if (validPeriodTarget) void handleDeleteByPeriod(deletePeriodFrom, deletePeriodTo, validPeriodTarget, closePeriodDelete);
+                }}
                 isDeleting={isDeleting}
             />
         </div>
