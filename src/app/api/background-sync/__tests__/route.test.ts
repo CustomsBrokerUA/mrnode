@@ -1,10 +1,10 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ identity: vi.fn(), access: vi.fn(), find: vi.fn(), count: vi.fn(), record: vi.fn(), status: vi.fn(), start: vi.fn() }));
+const mocks = vi.hoisted(() => ({ identity: vi.fn(), access: vi.fn(), selectedAccess: vi.fn(), find: vi.fn(), count: vi.fn(), record: vi.fn(), status: vi.fn(), start: vi.fn() }));
 vi.mock('server-only', () => ({}));
 vi.mock('@/auth', () => ({ auth: mocks.identity }));
 vi.mock('@/lib/db', () => ({ db: { company: { findFirst: mocks.find, count: mocks.count } } }));
-vi.mock('@/lib/company-access', () => ({ getActiveCompanyWithAccess: mocks.access }));
+vi.mock('@/lib/company-access', () => ({ getActiveCompanyWithAccess: mocks.access, checkCompanyAccess: mocks.selectedAccess }));
 vi.mock('@/lib/background-sync-worker', () => ({
     getBackgroundSyncStatus: mocks.status,
     recordBackgroundSyncPresence: mocks.record,
@@ -267,5 +267,50 @@ it.each(['OWNER', 'MEMBER'] as const)('does not queue Customs work for the demo 
     expect(await result.json()).toEqual({ enabled: true, status: 'idle' });
     expect(mocks.find).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ select: { id: true, customsToken: false } }));
     expect(mocks.status).not.toHaveBeenCalled();
+    expect(mocks.record).not.toHaveBeenCalled();
+});
+
+
+it.each(['OWNER', 'MEMBER', 'VIEWER'])('lets a %s read a permitted explicit company without announcing presence', async (role) => {
+    company.id = 'other-company';
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_IDS', 'session-company,other-company');
+    mocks.selectedAccess.mockResolvedValue({ success: true, companyId: 'other-company', role });
+    const result = await GET(new Request(endpoint + '?companyId=other-company'));
+    expect(result.status).toBe(200);
+    expect(result.headers.get('cache-control')).toBe('no-store');
+    expect(await result.json()).toEqual({ enabled: true, status: 'syncing' });
+    expect(mocks.selectedAccess).toHaveBeenNthCalledWith(1, 'other-company');
+    expect(mocks.status).toHaveBeenCalledExactlyOnceWith('other-company');
+    expect(mocks.find.mock.calls[0][0].select).toEqual({ id: true, customsToken: false });
+    expect(mocks.access).not.toHaveBeenCalled();
+    expect(mocks.record).not.toHaveBeenCalled();
+});
+
+it('does not fall back when the explicit company is unavailable or access is revoked mid-read', async () => {
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_IDS', 'session-company,other-company');
+    company.id = 'other-company';
+    const request = new Request(endpoint + '?companyId=other-company');
+    mocks.selectedAccess.mockResolvedValueOnce({ success: false });
+    expect((await GET(request)).status).toBe(403);
+    expect(mocks.status).not.toHaveBeenCalled();
+    mocks.selectedAccess.mockResolvedValueOnce({ success: true, companyId: 'other-company', role: 'MEMBER' })
+        .mockResolvedValueOnce({ success: false });
+    const revoked = await GET(request);
+    expect(revoked.status).toBe(403);
+    expect(await revoked.json()).toEqual({ enabled: true, status: 'idle' });
+    expect(mocks.access).not.toHaveBeenCalled();
+});
+
+it.each(['', 'a&companyId=b', '%20'])('rejects invalid explicit company selection %s', async (value) => {
+    expect((await GET(new Request(endpoint + '?companyId=' + value))).status).toBe(400);
+    expect(mocks.access).not.toHaveBeenCalled();
+    expect(mocks.selectedAccess).not.toHaveBeenCalled();
+});
+
+it('does not allow a selected company in POST to wake either company', async () => {
+    const result = await POST(new Request(endpoint + '?companyId=other-company', { method: 'POST' }));
+    expect(result.status).toBe(400);
+    expect(mocks.access).not.toHaveBeenCalled();
+    expect(mocks.selectedAccess).not.toHaveBeenCalled();
     expect(mocks.record).not.toHaveBeenCalled();
 });

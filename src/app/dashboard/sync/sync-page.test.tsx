@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SyncPage from './page';
 import { BACKGROUND_SYNC_UPDATED_EVENT } from '@/components/background-sync-indicator';
 
-const { list, restore, missingDetails, queueDetail } = vi.hoisted(() => ({ list: vi.fn(), restore: vi.fn(), missingDetails: vi.fn(), queueDetail:vi.fn() }));
+const { list, restore, missingDetails, queueDetail, companyOptions } = vi.hoisted(() => ({ list: vi.fn(), restore: vi.fn(), missingDetails: vi.fn(), queueDetail:vi.fn(), companyOptions:vi.fn() }));
 vi.mock('@/actions/manual-background-detail',()=>({listMissingAutomaticDetails:missingDetails,queueSingleAutomaticDetail:queueDetail}));
 vi.mock('@/actions/deleted-declarations', () => ({
     listDeletedDeclarations: list,
@@ -15,6 +15,7 @@ vi.mock('@/actions/sync', () => ({
     getSyncHistory: async () => ({ success: true, history: [] }),
     getSyncJobStatus: async () => ({ success: true, job: null }),
 }));
+vi.mock('./company-options', () => ({ getSyncCompanyOptions: companyOptions }));
 vi.mock('@/components/sync-periods-status-bar', () => ({ default: () => null }));
 
 const fetchStatus = vi.fn();
@@ -30,6 +31,7 @@ beforeEach(() => {
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
     list.mockResolvedValue({ success: true, items: [], canRestore: true });
     missingDetails.mockResolvedValue(null);
+    companyOptions.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -52,6 +54,48 @@ describe('Sync page', () => {
         expect(screen.getByText('Отримано: 9 · Додано: 0 · Оновлено: 4 · Пропущено видалені: 2')).toBeInTheDocument();
         expect(screen.getByRole('link', { name: 'Відкрити архів декларацій' })).toHaveAttribute('href', '/dashboard/archive');
         expect(screen.queryByText(manualTitle)).not.toBeInTheDocument();
+    });
+
+    it('shows only the selected company journal, ignores late data and disables active-company actions', async () => {
+        companyOptions.mockResolvedValue([
+            { id: 'a', name: 'Тест А', edrpou: '01234567' },
+            { id: 'b', name: 'Тест Б', edrpou: '01234568' },
+        ]);
+        let late: (value: Response) => void = () => {};
+        const summary = (received: number) => Response.json({ ...active, activity: [{
+            fromDay: '2026-12-05', toDay: '2026-12-06', checkedAt: '2026-12-06T10:00:00Z',
+            received, added: 0, updated: 0, skippedDeleted: 0,
+        }] });
+        fetchStatus.mockImplementation((url: string) => url.endsWith('=a')
+            ? new Promise<Response>(resolve => { late = resolve; })
+            : Promise.resolve(summary(url.endsWith('=b') ? 22 : 11)));
+        render(<SyncPage />);
+        const picker = await screen.findByRole('combobox', { name: 'Компанія для перегляду синхронізації' });
+        expect(await screen.findByText(/Отримано: 11/)).toBeVisible();
+        await screen.findByRole('option', { name: /Тест А/ });
+        fireEvent.change(picker, { target: { value: 'a' } });
+        expect(screen.queryByText(/Отримано: 11/)).not.toBeInTheDocument();
+        expect(screen.queryByText('Видалені декларації')).not.toBeInTheDocument();
+        expect(screen.queryByRole('link', {name:'Відкрити архів декларацій'})).not.toBeInTheDocument();
+        await waitFor(() => expect(fetchStatus).toHaveBeenLastCalledWith('/api/background-sync?companyId=a', expect.anything()));
+        fireEvent.change(picker, { target: { value: 'b' } });
+        expect(await screen.findByText(/Отримано: 22/)).toBeVisible();
+        await act(async () => late(summary(99)));
+        expect(screen.queryByText(/Отримано: 99/)).not.toBeInTheDocument();
+        expect(queueDetail).not.toHaveBeenCalled();
+        expect(restore).not.toHaveBeenCalled();
+
+        fetchStatus.mockImplementation(async () => Response.json({}, { status: 403 }));
+        act(() => window.dispatchEvent(new Event('online')));
+        expect(await screen.findByText(/Стан синхронізації вибраної компанії недоступний/)).toBeVisible();
+        expect(screen.queryByText(/Отримано: 22/)).not.toBeInTheDocument();
+        expect(picker).toHaveValue('b');
+        expect(screen.queryByText(manualTitle)).not.toBeInTheDocument();
+        fetchStatus.mockImplementation(async () => summary(11));
+        fireEvent.change(picker, { target: { value: '' } });
+        expect(await screen.findByText(/Отримано: 11/)).toBeVisible();
+        expect(screen.getByRole('combobox',{name:'Компанія для перегляду синхронізації'})).toBe(picker);
+        expect(screen.getByRole('link',{name:'Відкрити архів декларацій'})).toBeVisible();
     });
 
     it('distinguishes a failed attempt, last success and earliest retry in Kyiv time', async () => {
