@@ -49,9 +49,9 @@ export default function SyncPage() {
             {controls}
             {main}
             {scoped && <p className="text-sm text-slate-500">
-                Щоб довантажити деталі або відновити декларації, виберіть «Активна компанія».
+                Щоб відновити видалену декларацію, поки виберіть «Активна компанія».
             </p>}
-            {!scoped && gate.mode === "automatic" && !gate.stale && <ManualAutomaticDetail />}
+            {gate.mode === "automatic" && !gate.stale && <ManualAutomaticDetail selectedCompanyId={companyId || undefined} />}
             {!scoped && (gate.mode === "automatic" || gate.mode === "manual") && <DeletedDeclarations />}
         </div>
     );

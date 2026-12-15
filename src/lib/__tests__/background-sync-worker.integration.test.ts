@@ -259,6 +259,51 @@ describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
         expect(await worker.getBackgroundSyncStatus(companyId)).toMatchObject({ lastAttempt: null });
     });
 
+    it('queues detail for a selected non-active company and stops on revocation before transport', async () => {
+        vi.stubEnv('MRNODE_MANUAL_DETAIL_REQUEST_ENABLED','1');
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_IDS', companyId + ',' + otherCompanyId);
+        const userId = 'fixture-selected-manual-member';
+        const email = 'selected-manual@invalid.example';
+        const now = new Date();
+        const name = 'Synthetic detail company B';
+        await db.company.create({data:{id:otherCompanyId, name, edrpou:'90012100', customsToken:fakeToken,
+            updatedAt:new Date(now.getTime()-300_000)}});
+        await db.user.create({data:{id:userId,email,activeCompanyId:companyId,companies:{create:[
+            {companyId,role:'OWNER'}, {companyId:otherCompanyId,role:'MEMBER'},
+        ]}}});
+        gateway.auth.mockResolvedValue({user:{id:userId,email}});
+        try {
+            await worker.recordBackgroundSyncPresence(otherCompanyId,fakeToken);
+            await db.backgroundSyncState.update({where:{companyId:otherCompanyId}, data:{nextListAt:new Date(now.getTime()+7_200_000)}});
+            await db.backgroundSyncActivity.create({data:{companyId:otherCompanyId,fromDay:'2026-12-06',toDay:'2026-12-06',
+                checkedAt:now,received:0,added:0,updated:0,skippedDeleted:0}});
+            const oldId='fixture-manual-old-scope', selectedId='fixture-manual-selected-scope';
+            await db.declaration.createMany({data:[{id:oldId,companyId},{id:selectedId,companyId:otherCompanyId}]
+                .map(data=>({...data,customsId:'TEST-GUID',mrn:'SAME-TEST-MRN',status:'CLEARED',date:now,xmlData:'{"data60_1":{}}'}))});
+            const {listMissingAutomaticDetails,queueSingleAutomaticDetail}=await import('@/actions/manual-background-detail');
+            expect(await listMissingAutomaticDetails('same-test-mrn',otherCompanyId)).toEqual({
+                companyId:otherCompanyId, companyName:name, needsToken:false, items:[{id:selectedId,mrn:'SAME-TEST-MRN'}],
+            });
+            expect(await queueSingleAutomaticDetail(otherCompanyId,oldId,'selected')).toMatchObject({ok:false});
+            expect(await queueSingleAutomaticDetail(otherCompanyId,selectedId)).toMatchObject({ok:false});
+            expect(await queueSingleAutomaticDetail(otherCompanyId,selectedId,'selected')).toEqual({ok:true,status:'queued'});
+            expect(await db.backgroundSyncDetail.findMany({select:{companyId:true,guid:true,requestedBy:true}})).toEqual([
+                {companyId:otherCompanyId,guid:'TEST-GUID',requestedBy:userId},
+            ]);
+            expect(await db.user.findUniqueOrThrow({where:{id:userId}})).toMatchObject({activeCompanyId:companyId});
+            await db.userCompany.update({where:{userId_companyId:{userId,companyId:otherCompanyId}},data:{role:'VIEWER'}});
+            expect(await listMissingAutomaticDetails('',otherCompanyId)).toBeNull();
+            expect(await queueSingleAutomaticDetail(otherCompanyId,selectedId,'selected')).toMatchObject({ok:false});
+            await worker.runBackgroundSyncTick();
+            expect(gateway.detail).not.toHaveBeenCalled();
+            expect(await db.backgroundSyncDetail.count({where:{companyId:otherCompanyId}})).toBe(0);
+        } finally {
+            await db.declaration.deleteMany({where:{companyId:otherCompanyId}});
+            await db.userCompany.deleteMany({where:{userId}});
+            await db.user.delete({where:{id:userId}});
+        }
+    });
+
     it('lets a MEMBER request one missing entry, preserves automatic provenance, and safely handles revocation and provider wait', async () => {
         vi.stubEnv('MRNODE_MANUAL_DETAIL_REQUEST_ENABLED','1');
         const userId = 'fixture-manual-member';
