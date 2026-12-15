@@ -5,14 +5,24 @@ import { getSyncCompanyOptions } from './company-options';
 
 type CompanyOption = Awaited<ReturnType<typeof getSyncCompanyOptions>>[number];
 
-export function SyncCompanyPicker({ companyId, onChange }: { companyId: string; onChange: (value: string) => void }) {
-    const [options, setOptions] = useState<CompanyOption[]>([]);
+export function useSyncCompanyOptions() {
+    const [options, setOptions] = useState<CompanyOption[] | null>(null);
     useEffect(() => {
         let current = true;
-        void getSyncCompanyOptions().then((rows) => { if (current) setOptions(rows); }).catch(() => {});
+        void getSyncCompanyOptions().then((rows) => { if (current) setOptions(rows); }).catch(() => { if (current) setOptions([]); });
         return () => { current = false; };
     }, []);
 
+    return options;
+}
+
+export function SyncCompanyPicker({ companyId, onChange, options, explicitOnly }: {
+    companyId: string; onChange: (value: string) => void; options: CompanyOption[]; explicitOnly: boolean;
+}) {
+    if (explicitOnly && options.length < 2) {
+        const selected = options.find((option) => option.id === companyId);
+        return selected ? <p className="text-sm">Компанія: <strong>{selected.name}</strong></p> : null;
+    }
     if (options.length < 2 && !companyId) return null;
     return (
         <div className="max-w-full space-y-2 rounded-lg border border-slate-200 p-4 dark:border-slate-700">
@@ -23,13 +33,13 @@ export function SyncCompanyPicker({ companyId, onChange }: { companyId: string; 
                 value={companyId}
                 onChange={(event) => onChange(event.target.value)}
             >
-                <option value="">Активна компанія (за замовчуванням)</option>
+                <option value="">{explicitOnly ? "Виберіть компанію" : "Активна компанія (за замовчуванням)"}</option>
                 {companyId && !options.some((option) => option.id === companyId)
                     && <option value={companyId}>Вибрана компанія</option>}
                 {options.map((option) => <option key={option.id} value={option.id}>{option.name} · {option.edrpou}</option>)}
             </select>
             <p className="text-sm text-slate-500">
-                Вибір змінює лише стан і журнал на цій сторінці, а не активну компанію.
+                Вибір визначає, для якої компанії показано стан і доступні дії на цій сторінці.
             </p>
         </div>
     );
