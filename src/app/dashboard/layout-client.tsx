@@ -21,6 +21,7 @@ import { Button } from "@/components/ui";
 import ExchangeRatesModal from "@/components/exchange-rates-modal";
 import GlobalSyncProgress from "@/components/global-sync-progress";
 import BackgroundSyncIndicator, { BACKGROUND_SYNC_UPDATED_EVENT } from "@/components/background-sync-indicator";
+import { ScopedBackgroundSync } from "@/components/company-background-sync";
 import CompanySelector from "@/components/company-selector";
 import CompanySwitchingLoader from "@/components/company-switching-loader";
 import NotificationsPopover from "@/components/notifications-popover";
@@ -399,7 +400,7 @@ export default function DashboardLayoutClient({
             >
                 {/* Global Sync Progress Bar */}
                 {(!mobileCabinet || showManualSync) && <GlobalSyncProgress />}
-                {userProfile && userProfile.email !== 'test@gmail.com' && (
+                {!automaticSyncOnly && userProfile && userProfile.email !== 'test@gmail.com' && (
                     <BackgroundSyncIndicator
                         key={userProfile.email}
                         onDataReady={handleBackgroundSyncDataReady}
@@ -521,7 +522,8 @@ export default function DashboardLayoutClient({
                             <div className="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 p-6 h-64 animate-pulse opacity-50"></div>
                         </div>
                     ) : (
-                        children
+                        <ScopedBackgroundSync.Provider value={automaticSyncOnly && userProfile && userProfile.email !== 'test@gmail.com'
+                            ? selectedCompanyId : undefined}>{children}</ScopedBackgroundSync.Provider>
                     )}
                 </main>
             </div>

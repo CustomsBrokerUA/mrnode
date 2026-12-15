@@ -29,6 +29,7 @@ import {
     useArchiveSelection,
     useArchiveDelete
 } from './hooks';
+import { CompanyBackgroundSync } from '@/components/company-background-sync';
 import CompanyFilter from '@/components/company-filter';
 import { setArchivePartyQueryParams } from '@/lib/archive-party-filters';
 import { BACKGROUND_SYNC_UPDATED_EVENT } from '@/components/background-sync-indicator';
@@ -1153,6 +1154,9 @@ export default function ArchivePageClient({
 
     return (
         <div className="space-y-6 max-w-7xl mx-auto" ref={archiveRoot}>
+            {companySelectionReady && !selectionPending && sanitizedSelectedCompanyIds.length > 0 &&
+                <CompanyBackgroundSync companyIds={sanitizedSelectedCompanyIds}
+                    companyName={deleteCompanies.find(company => company.id === sanitizedSelectedCompanyIds[0])?.name} />}
             {excelPreviewQuery !== null && excelPreviewEnabled && (
                 <ExcelExportPreview
                     key={excelPreviewQuery}
