@@ -994,7 +994,7 @@ export default function ArchivePageClient({
     useEffect(() => {
         if (pendingArchiveScroll.current) return;
         setSortColumn(null);
-        setSortDirection('asc');
+        setSortDirection('desc');
     }, [activeTab]);
 
     // Reset filters when tab changes

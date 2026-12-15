@@ -134,7 +134,7 @@ it.each(['active', 'all', 'all-preview', 'changed'] as const)('handles mobile ar
     fireEvent.click(filters.getByRole('button', { name: 'Готово' }));
 
     const listQuery = (page: number, value = query) => expect(mocks.page).toHaveBeenLastCalledWith(
-        page, 20, expect.objectContaining(value), null, 'asc', 'list61', companyIds,
+        page, 20, expect.objectContaining(value), null, 'desc', 'list61', companyIds,
     );
     await waitFor(() => listQuery(1));
     fireEvent.click(screen.getByRole('button', { name: 'Наступна сторінка' }));
@@ -163,7 +163,7 @@ it.each(['active', 'all', 'all-preview', 'changed'] as const)('handles mobile ar
     expect(mocks.back).toHaveBeenCalledOnce();
     if (mode === 'changed') {
         await waitFor(() => expect(mocks.page).toHaveBeenLastCalledWith(
-            1, 20, expect.objectContaining({ searchTerm: '' }), null, 'asc', 'list61', [active.id],
+            1, 20, expect.objectContaining({ searchTerm: '' }), null, 'desc', 'list61', [active.id],
         ));
         expect(search()).toHaveValue('');
         expect(screen.getByText('Сторінка 1 із 3')).toBeVisible();
@@ -217,7 +217,7 @@ it('keeps the mobile archive filters and scopes suggestions to the selected comp
     fireEvent.click(dialog.getByRole('button', { name: 'Готово' }));
     await waitFor(() => expect(mocks.page).toHaveBeenLastCalledWith(1, 20,
         expect.objectContaining({ dateFrom: '2026-12-01', declarationType: 'ІМ 40 АА', currency: 'all' }),
-        null, 'asc', 'list61', companyIds));
+        null, 'desc', 'list61', companyIds));
 }, 15000);
 
 it('uses the latest account template when starting an Excel preview, not stale browser preferences', async () => {
@@ -261,6 +261,7 @@ it.each(['selected', 'all'] as const)('renders the released archive for %s witho
         activeCompanyId={active.id} archiveFormPilot archiveFormRollout archiveReturnUserId="fixture-owner" /></main>);
 
     await waitFor(() => expect(mocks.page.mock.lastCall?.[6]).toEqual(companyIds));
+    expect(mocks.page.mock.lastCall?.slice(3, 5)).toEqual([null, 'desc']);
     expect(screen.queryByRole('link', { name: 'Деталі' })).not.toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('Завантажуємо декларації вибраних компаній');
     finish({ declarations: [partnerWinner], total: 1, totalPages: 1 });
@@ -271,7 +272,7 @@ it.each(['selected', 'all'] as const)('renders the released archive for %s witho
     }
     fireEvent.change(screen.getByRole('textbox', { name: 'Пошук декларацій' }), { target: { value: 'клієнт' } });
     await waitFor(() => expect(mocks.page).toHaveBeenLastCalledWith(1, 20,
-        expect.objectContaining({ searchTerm: 'клієнт' }), null, 'asc', 'list61', companyIds));
+        expect.objectContaining({ searchTerm: 'клієнт' }), null, 'desc', 'list61', companyIds));
     // No data returned after authorization was withdrawn. Do not replace this
     // explicit scope with the active company's seeded list.
     finish({ declarations: [], total: 0, totalPages: 0 });

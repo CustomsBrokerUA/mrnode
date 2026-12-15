@@ -125,6 +125,7 @@ describe.runIf(enabled)('combined archive and reports on isolated PostgreSQL', (
                 (await list(1, 20, search, column, direction, 'list61', scope)).declarations.map(row => row.id);
             const descending = ['sort-new', 'sort-middle', 'sort-old'];
             expect(await read(null, 'desc')).toEqual(descending);
+            expect(await read(null, 'asc')).toEqual(descending);
             expect(await read('registeredDate', 'desc')).toEqual(descending);
             expect(await read('registeredDate', 'asc')).toEqual([...descending].reverse());
         } finally {
