@@ -179,8 +179,13 @@ function OverviewContent({snapshot}:{snapshot:ScopedOverviewSnapshot}) {
         const value=metric==='count'?p.count:metric==='customs'?p.customs:paymentValue;
         const missing=noValue||(!p.count&&!knownCoverage);
         const label=pointLabel(p,model.monthly);
-        const note=missing?'Недостатньо даних':!knownCoverage||incomplete?'Підсумок може бути неповним':p.partial?'Неповний місяць':'';
-        return {p,value,missing,label,note,incomplete,knownCoverage};
+        const note=[
+            missing ? 'Недостатньо даних' : '',
+            !knownCoverage ? 'Повноту даних не підтверджено' : '',
+            p.partial ? 'Показано частину місяця' : '',
+            incomplete && !missing ? 'Не всі МД мають дані для підсумку' : '',
+        ].filter(Boolean).join(' · ');
+        return {p,value,missing,label,note,unverified:!knownCoverage && !snapshot.completionDates};
     });
     const maxAbs=Math.max(1,...points.map(p=>Math.abs(p.value)));
     const step=10**Math.floor(Math.log10(maxAbs))/2;
@@ -212,17 +217,18 @@ function OverviewContent({snapshot}:{snapshot:ScopedOverviewSnapshot}) {
                 <div className={css.cardHead}><div><p className={css.kicker}>Оформлення в часі</p><h2>{graphTitle}</h2><p className={css.muted}>{rangeLabel(model.range)} · {model.monthly?'по місяцях':'по днях'}{axisLabel}</p></div>
                     <div className={css.segment} role="group" aria-label="Показник">{metrics.map(([k,l])=><button key={k} type="button" aria-pressed={k===metric} disabled={k==='payments'&&payLoading} onClick={()=>k==='payments'?loadPayments(true):setMetric(k)}>{k==='payments'&&payLoading?'Рахую…':l}</button>)}</div>
                 </div>
+                {snapshot.completionDates && <p className={css.muted}>Показано наявні МД за датою оформлення. Повноту даних за цією датою не підтверджено.</p>}
                 {payment&&!payment.ok&&<p role="status" className={css.notice}>{payment.reason==='narrow'?'Для платежів вибери коротший період.':'Платежі наразі не вдалося завантажити.'}</p>}
                 <div className={css.chartLayout}>
                     <div className={css.axis} aria-hidden="true">{axis.map((y,i)=><span key={i}>{axisLabelFmt.format(y/unit)}</span>)}</div>
                     <div className={css.plotWrap}>
                         <div className={css.plot} style={{gridTemplateColumns:`repeat(${points.length}, minmax(0,1fr))`}} role="group" aria-label={graphTitle}>
-                            {points.map(({p,value,missing,label,note,knownCoverage})=>{
+                            {points.map(({p,value,missing,label,note,unverified})=>{
                                 const ratio=Math.abs(value)/maximum*(withNegative?50:100);
                                 const bottom=withNegative?(value>=0?50:50-ratio):0;
                                 const hint=missing?note:`${valLabel(value)}${note?' · '+note:''}`;
                                 return <button key={p.from} type="button" aria-label={`${label}: ${hint}`} title={`${label}: ${hint}`}
-                                    className={`${css.bar} ${missing?css.gap:!knownCoverage||p.partial?css.partial:''}`}
+                                    className={`${css.bar} ${missing?css.gap:p.partial?css.partial:unverified?css.unverified:''}`}
                                     onClick={()=>open(p,label,note)}>
                                     {!missing && <i aria-hidden="true" style={{height:`${ratio}%`,bottom:`${bottom}%`}}/>}
                                 </button>;
@@ -239,7 +245,7 @@ function OverviewContent({snapshot}:{snapshot:ScopedOverviewSnapshot}) {
                         </div>
                     </div>
                 </div>
-                <div className={css.foot}><div className={css.legend}><span><i/> Є дані</span><span><i className={css.gap}/> Недостатньо даних</span><span><i className={css.partial}/> Період неповний</span></div>
+                <div className={css.foot}><div className={css.legend}><span><i/> Є дані</span><span><i className={css.gap}/> Недостатньо даних</span>{model.monthly && <span><i className={css.partial}/> Частина місяця</span>}{!snapshot.completionDates && model.unknown > 0 && <span><i className={css.unverified}/> Дані не повністю звірено</span>}</div>
                     <label>Відкрити період
                         <select value="" onChange={e=>{
                             if(!e.target.value)return;
