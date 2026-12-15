@@ -80,7 +80,14 @@ function DateControl({ id, label, value, onChange }: {
     </div>;
 }
 
-export default function DeletedDeclarations() {
+export default function DeletedDeclarations({ selectedCompanyId }: { selectedCompanyId?: string } = {}) {
+    return <RestoreCompanyPanel key={selectedCompanyId ?? 'active'} selectedCompanyId={selectedCompanyId} />;
+}
+
+function RestoreCompanyPanel({ selectedCompanyId }: { selectedCompanyId?: string }) {
+    const [company, setCompany] = useState<{ id: string; name: string } | null>(null);
+    const companyRef = useRef<string | null>(null);
+    const [confirmation, setConfirmation] = useState<{ retry?: Item } | null>(null);
     const [fields, setFields] = useState<Fields>(initialFields);
     const [applied, setApplied] = useState<Fields>(initialFields);
     const [items, setItems] = useState<Item[]>([]);
@@ -106,6 +113,8 @@ export default function DeletedDeclarations() {
         if (locked.current || switching.current) return;
         const quiet = operation === 'poll';
         const request = ++requestRef.current;
+        const expectedCompany = selectedCompanyId ?? (operation === 'reset' ? null : companyRef.current);
+        let scopeChanged = false;
         locked.current = quiet ? 'poll' : 'load';
         if (!quiet) {
             setBusy('loading');
@@ -118,13 +127,27 @@ export default function DeletedDeclarations() {
             let scope = false;
             let found: { eligible?: number; total?: number } = {};
             let activity: RecentRestore[] = [];
+            let target: { id: string; name: string } | null = null;
             for (let page = 0; page < pageLimit; page++) {
                 const previousCursor = next;
-                const response = await listDeletedDeclarations(previousCursor ?? undefined, filter);
+                const response = await (selectedCompanyId
+                    ? listDeletedDeclarations(previousCursor ?? undefined, filter, selectedCompanyId)
+                    : listDeletedDeclarations(previousCursor ?? undefined, filter));
                 if (requestRef.current !== request) return;
                 if (!response.success) {
+                    scopeChanged = /доступ/i.test(response.error ?? '');
                     throw new Error(response.error || 'Не вдалося завантажити видалені декларації.');
                 }
+                const pageCompany = 'company' in response ? response.company : null;
+                if (expectedCompany && response.canRestore && pageCompany?.id !== expectedCompany) {
+                    scopeChanged = true;
+                    throw new Error('Компанія змінилася. Оновіть список.');
+                }
+                if (target && pageCompany?.id !== target.id) {
+                    scopeChanged = true;
+                    throw new Error('Компанія змінилася. Оновіть список.');
+                }
+                target = pageCompany ?? null;
                 scope = response.canRestore;
                 response.items.forEach((item) => fetched.set(item.id, item));
                 if (page === 0) {
@@ -134,6 +157,9 @@ export default function DeletedDeclarations() {
                 next = response.nextCursor && response.nextCursor !== previousCursor ? response.nextCursor : null;
                 if (!next) break;
             }
+            companyRef.current = target?.id ?? null;
+            setCompany(target);
+            if (!scope) setConfirmation(null);
             setCanRestore(scope);
             setCount(found);
             setRecent(activity);
@@ -159,9 +185,16 @@ export default function DeletedDeclarations() {
             else if (active) observedPending.current = true;
             if (observedPending.current) monitorUntil.current = 0;
         } catch (failure) {
-            if (requestRef.current === request && !quiet) {
+            if (requestRef.current === request && (!quiet || selectedCompanyId || scopeChanged)) {
                 setError(failure instanceof Error ? failure.message : 'Не вдалося завантажити видалені декларації.');
-                if (operation === 'reset') {
+                if (operation === 'reset' || selectedCompanyId || scopeChanged) {
+                    companyRef.current = null;
+                    setCompany(null);
+                    setConfirmation(null);
+                    setSelected(new Set());
+                    setAllMatching(false);
+                    setRecent([]);
+                    setReceipt(null);
                     setItems([]);
                     setCount({});
                     setCursor(null);
@@ -180,6 +213,7 @@ export default function DeletedDeclarations() {
         switching.current = false;
         void load(currentFilter.current, 'reset');
         function resetCompany() {
+            if (selectedCompanyId) return;
             switching.current = true;
             requestRef.current++;
             locked.current = null;
@@ -187,6 +221,9 @@ export default function DeletedDeclarations() {
             monitorUntil.current = 0;
             observedPending.current = false;
             currentFilter.current = fieldsToFilter(initialFields);
+            companyRef.current = null;
+            setCompany(null);
+            setConfirmation(null);
             setFields(initialFields);
             setApplied(initialFields);
             setItems([]);
@@ -201,6 +238,7 @@ export default function DeletedDeclarations() {
             setBusy('loading');
         }
         function checkCompany() {
+            if (selectedCompanyId) return;
             switching.current = false;
             void load(currentFilter.current, 'reset');
         }
@@ -224,7 +262,7 @@ export default function DeletedDeclarations() {
             window.removeEventListener('online', poll);
             document.removeEventListener('visibilitychange', poll);
         };
-    }, []);
+    }, [selectedCompanyId]);
 
     function interruptQuietRead() {
         if (locked.current === 'poll') {
@@ -235,6 +273,7 @@ export default function DeletedDeclarations() {
     }
 
     function apply(next: Fields) {
+        setConfirmation(null);
         if (busy || switching.current) return;
         if (next.from && next.to && next.from > next.to) {
             setError('Початкова дата має бути не пізнішою за кінцеву.');
@@ -250,6 +289,7 @@ export default function DeletedDeclarations() {
     }
 
     function toggle(item: Item) {
+        setConfirmation(null);
         if (!canRestore || allMatching || !item.eligible || pending(item) || busy) return;
         setSelected((previous) => {
             const next = new Set(previous);
@@ -259,23 +299,43 @@ export default function DeletedDeclarations() {
         });
     }
 
+    function confirmOrQueue(retryItem?: Item) {
+        if (selectedCompanyId) {
+            if (company?.id === selectedCompanyId) setConfirmation({ retry: retryItem });
+        } else {
+            void queue(retryItem);
+        }
+    }
+
     async function queue(retryItem?: Item) {
-        if (busy || switching.current || !canRestore || dirty) return;
+        if (busy || switching.current || !canRestore || dirty || (selectedCompanyId && company?.id !== selectedCompanyId)) return;
         if (retryItem ? !retryItem.eligible || retryItem.restoreState !== 'failed'
             : !allMatching && !selected.size) return;
         if (!interruptQuietRead()) return;
         const request = ++requestRef.current;
         const selection = retryItem ? { ids: [retryItem.id] } : allMatching ? { filter: currentFilter.current } : { ids: [...selected] };
+        setConfirmation(null);
         locked.current = 'queue';
         setBusy('queuing');
         setError(null);
         setReceipt(null);
         let refresh = false;
         try {
-            const response = await queueDeletedDeclarationRestores(selection);
+            const response = await (company
+                ? queueDeletedDeclarationRestores(selection, { companyId: company.id, mode: selectedCompanyId ? 'selected' : 'active' })
+                : queueDeletedDeclarationRestores(selection));
             if (requestRef.current !== request) return;
             if (!response.success) {
                 setError(response.error);
+                if (selectedCompanyId && /доступ|компанія змінилися/i.test(response.error)) {
+                    setCanRestore(false);
+                    setItems([]);
+                    setSelected(new Set());
+                    setAllMatching(false);
+                    setCursor(null);
+                    setRecent([]);
+                    setCount({});
+                }
                 return;
             }
             setReceipt({ queued: response.queued, alreadyQueued: response.alreadyQueued });
@@ -313,6 +373,7 @@ export default function DeletedDeclarations() {
     return <Card>
         <CardHeader className="pb-3">
             <CardTitle>Видалені декларації</CardTitle>
+            {company && <p className="text-sm break-words"><strong>Компанія:</strong> {company.name}</p>}
             <p className="text-sm text-slate-600 dark:text-slate-300">
                 MRNode не повертає їх автоматично. Щоб повернути декларації в архів, вибери записи нижче.
             </p>
@@ -355,7 +416,7 @@ export default function DeletedDeclarations() {
                     </span>
                     {canRestore && eligible > 0 && <label className="flex items-center gap-2 font-semibold">
                         <input type="checkbox" checked={allMatching} disabled={busy !== null || dirty}
-                            onChange={(event) => setAllMatching(event.target.checked)} />
+                            onChange={(event) => { setConfirmation(null); setAllMatching(event.target.checked); }} />
                         {hasRange ? 'Вибрати всі за період' : 'Вибрати всі за весь час'}
                         <span className="sr-only"> (включно з іншими сторінками)</span>
                     </label>}
@@ -373,10 +434,22 @@ export default function DeletedDeclarations() {
                                 : 'Після натискання MRNode відновить записи у фоні. Вкладку можна закрити.'}
                     </p>
                 </div>
-                <Button type="button" onClick={() => void queue()} disabled={busy !== null || dirty || (!allMatching && !selected.size)}>
+                <Button type="button" onClick={() => confirmOrQueue()} disabled={busy !== null || dirty || (!allMatching && !selected.size)}>
                     {busy === 'queuing' ? 'Додаємо до черги…' : 'Відновити вибрані'}<ArrowRight aria-hidden="true" className="ml-2 h-4 w-4" />
                 </Button>
             </div>}
+            {confirmation && company && canRestore && !dirty && <section aria-label="Підтвердження відновлення"
+                className="space-y-3 rounded-xl border border-blue-300 p-4 dark:border-blue-800">
+                <p className="break-words"><strong>Відновлення в компанії:</strong> {company.name}</p>
+                <p className="text-sm">{confirmation.retry
+                    ? `Повторити відновлення МД ${confirmation.retry.mrn ?? ''}`
+                    : allMatching ? 'Відновити всі доступні декларації за застосованим фільтром, включно з іншими сторінками.'
+                        : `Декларацій вибрано: ${selected.size}.`}</p>
+                <div className="flex flex-wrap gap-2">
+                    <Button type="button" onClick={() => void queue(confirmation.retry)}>Додати відновлення до черги</Button>
+                    <Button type="button" variant="outline" onClick={() => setConfirmation(null)}>Скасувати</Button>
+                </div>
+            </section>}
             {(receipt || recent.length > 0) && <section className="space-y-3" aria-label="Підсумок відновлення">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <h3 className="font-semibold">Підсумок відновлення</h3>
@@ -430,7 +503,7 @@ export default function DeletedDeclarations() {
                             </span>
                         </label>
                         {canRestore && item.eligible && item.restoreState === 'failed' && <Button type="button" size="sm" variant="outline"
-                            disabled={busy !== null || dirty} onClick={() => void queue(item)}
+                            disabled={busy !== null || dirty} onClick={() => confirmOrQueue(item)}
                             aria-label={`Повторити відновлення: ${item.mrn || 'декларація без номера'}`}>
                             <RotateCcw aria-hidden="true" className="mr-1 h-3.5 w-3.5" /> Повторити
                         </Button>}

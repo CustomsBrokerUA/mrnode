@@ -4,13 +4,16 @@ import { Prisma } from '@prisma/client';
 import { auth } from '@/auth';
 import { db } from '@/lib/db';
 import { localAliasRestoreFilter } from '@/lib/local-alias-mutation-guard';
-import { requireActiveCompanyAccess, requireActiveCompanyFullAccess } from '@/lib/company-access';
+import { checkCompanyAccess, requireActiveCompanyAccess, requireActiveCompanyFullAccess } from '@/lib/company-access';
 import { lockDeclarationChanges } from '@/lib/deleted-declarations';
 import { getRestoreFilterDates, parseRestoreFilter, RESTORABLE_MRN, restoreAgeFloor, type RestoreFilter } from '@/lib/declaration-restore-policy';
 
 const PAGE = 50;
 const ROLES = ['OWNER', 'MEMBER'] as const;
 const KEY = /^[\w-]{1,128}$/;
+type RestoreCompany = { companyId: string; mode: 'selected' | 'active' };
+const noAccess = { success: false as const, error: 'Немає доступу до цієї компанії.' };
+const validCompany = (companyId: unknown): companyId is string => typeof companyId === 'string' && KEY.test(companyId);
 const defaultFilter: RestoreFilter = { basis: 'deleted' };
 
 // Prisma DateTime columns store UTC in TIMESTAMP without time zone. Raw
@@ -29,10 +32,12 @@ function optimizedFilter(filter: RestoreFilter) {
 type JobState = 'queued' | 'running' | 'failed' | 'restored';
 const validStatus = (value: string): value is JobState => ['queued', 'running', 'failed', 'restored'].includes(value);
 
-export async function listDeletedDeclarations(cursor?: string, requestedFilter?: RestoreFilter) {
+export async function listDeletedDeclarations(cursor?: string, requestedFilter?: RestoreFilter, selectedCompanyId?: string) {
     try {
-        const access = await requireActiveCompanyAccess();
-        if (!access.success || !access.companyId || !access.role) return { success: false as const, error: 'Немає доступу до цієї компанії.' };
+        const explicit = selectedCompanyId !== undefined;
+        if (explicit && !validCompany(selectedCompanyId)) return noAccess;
+        const access = explicit ? await checkCompanyAccess(selectedCompanyId) : await requireActiveCompanyAccess();
+        if (!access.success || !access.companyId || !access.role) return noAccess;
         if (access.role === 'VIEWER') return { success: true as const, items: [], canRestore: false, nextCursor: null, totalCount: 0, eligibleCount: 0, recentRestores: [] };
         const filter = requestedFilter === undefined ? defaultFilter : parseRestoreFilter(requestedFilter);
         if (!filter) return { success: false as const, error: 'Перевірте дати: початок має бути не пізніше за кінець.' };
@@ -52,7 +57,8 @@ export async function listDeletedDeclarations(cursor?: string, requestedFilter?:
         }
         const field = filter.basis === 'archive' ? 'archiveDate' : 'deletedAt';
         const scope = { companyId, [field]: optional };
-        const [rows, totals, recentRows] = await Promise.all([
+        const [company, rows, totals, recentRows] = await Promise.all([
+            db.company.findFirst({where:{id:companyId,isActive:true,deletedAt:null},select:{id:true,name:true}}),
             db.deletedDeclaration.findMany({
                 where: { ...scope, ...(after ? { OR: [
                     { deletedAt: { lt: after.deletedAt } }, { deletedAt: after.deletedAt, id: { lt: after.id } },
@@ -70,14 +76,19 @@ export async function listDeletedDeclarations(cursor?: string, requestedFilter?:
                 select: { id: true, mrn: true, status: true, updatedAt: true, lastError: true },
             }),
         ]);
+        if (!company) return noAccess;
         const page = rows.slice(0, PAGE);
         const statuses = page.length ? await db.declarationRestoreJob.findMany({
             where: { companyId, deletionId: { in: page.map(x => x.id) } },
             select: { deletionId: true, status: true, lastError: true },
         }) : [];
+        if (explicit) {
+            const current = await checkCompanyAccess(companyId);
+            if (!current.success || current.role === 'VIEWER') return noAccess;
+        }
         const byDeletion = new Map(statuses.map(x => [x.deletionId, x]));
         return {
-            success: true as const, canRestore: true,
+            success: true as const, canRestore: true, company,
             items: page.map(({ id, mrn, deletedAt, archiveDate }) => {
                 const job = byDeletion.get(id);
                 const eligible = !!mrn && RESTORABLE_MRN.test(mrn) && archiveDate >= ageFloor;
@@ -100,8 +111,10 @@ export async function listDeletedDeclarations(cursor?: string, requestedFilter?:
     }
 }
 
-export async function queueDeletedDeclarationRestores(selection: { ids: string[] } | { filter: RestoreFilter }) {
+export async function queueDeletedDeclarationRestores(selection: { ids: string[] } | { filter: RestoreFilter }, expected?: RestoreCompany) {
     try {
+        if (expected !== undefined && (!expected || !validCompany(expected.companyId) ||
+            (expected.mode !== 'selected' && expected.mode !== 'active'))) return noAccess;
         if (!selection || typeof selection !== 'object' || ('ids' in selection) === ('filter' in selection)) {
             return { success: false as const, error: 'Виберіть декларації або період.' };
         }
@@ -117,19 +130,37 @@ export async function queueDeletedDeclarationRestores(selection: { ids: string[]
             return { success: false as const, error: 'Відновлення доступне лише у вашій компанії.' };
         }
         const userId = session.user.id ?? (session.user.email ? (await db.user.findUnique({ where: { email: session.user.email }, select: { id: true } }))?.id : undefined);
-        const access = await requireActiveCompanyFullAccess({ roles: [...ROLES], requireToken: true });
-        if (!userId || !access.success || !access.companyId || !access.customsToken) {
-            return { success: false as const, error: access.error || 'Перевірте доступ і токен компанії.' };
+        if (!userId) return noAccess;
+        const explicit = expected?.mode === 'selected';
+        let companyId: string;
+        let credential: string | null | undefined;
+        if (explicit) {
+            const company = await db.company.findFirst({
+                where: { id: expected.companyId, isActive: true, deletedAt: null,
+                    userCompanies: { some: { userId, isActive: true, role: { in: [...ROLES] } } } },
+                select: { id: true, customsToken: true },
+            });
+            if (!company) return noAccess;
+            companyId = company.id;
+            credential = company.customsToken;
+        } else {
+            const access = await requireActiveCompanyFullAccess({ roles: [...ROLES], requireToken: true });
+            if (!access.success || !access.companyId || (expected && access.companyId !== expected.companyId)) {
+                return { success: false as const, error: 'Доступ або компанія змінилися. Оновіть список.' };
+            }
+            companyId = access.companyId;
+            credential = access.customsToken;
         }
-        const companyId = access.companyId;
+        if (!credential) return { success: false as const, error: 'Перевірте токен компанії.' };
         const scope = ids ? Prisma.sql` AND d."id" = ANY(ARRAY[${Prisma.join([...new Set(ids)])}]::text[])` : optimizedFilter(filter!).sql;
         const now = new Date();
         const ageFloor = restoreAgeFloor(now);
         const result = await db.$transaction(async tx => {
             await lockDeclarationChanges(tx, companyId);
             const allowed = await tx.userCompany.count({ where: {
-                companyId, userId, isActive: true, role: { in: [...ROLES] }, user: { activeCompanyId: companyId },
-                company: { isActive: true, deletedAt: null, customsToken: access.customsToken },
+                companyId, userId, isActive: true, role: { in: [...ROLES] },
+                ...(!explicit && { user: { activeCompanyId: companyId } }),
+                company: { isActive: true, deletedAt: null, customsToken: credential },
             } });
             if (!allowed) return null;
             return (await tx.$queryRaw<{ eligible: bigint; queued: bigint }[]>(Prisma.sql`
@@ -149,7 +180,7 @@ export async function queueDeletedDeclarationRestores(selection: { ids: string[]
                 SELECT (SELECT count(*) FROM candidates) AS eligible, (SELECT count(*) FROM queued) AS queued
             `))[0];
         }, { isolationLevel: 'ReadCommitted', timeout: 30_000 });
-        if (!result) return { success: false as const, error: 'Доступ або активна компанія змінилися.' };
+        if (!result) return { success: false as const, error: 'Доступ або компанія змінилися. Оновіть список.' };
         const queued = Number(result.queued), alreadyQueued = Number(result.eligible) - queued;
         if (!queued && !alreadyQueued) return { success: false as const, error: 'За цим вибором немає доступних для відновлення декларацій.' };
         return { success: true as const, queued, alreadyQueued };
