@@ -162,13 +162,18 @@ it.each(['active', 'all', 'all-preview', 'changed'] as const)('handles mobile ar
     fireEvent.click(screen.getByRole('button', { name: 'До архіву' }));
     expect(mocks.back).toHaveBeenCalledOnce();
     if (mode === 'changed') {
-        await waitFor(() => expect(mocks.page).toHaveBeenLastCalledWith(
-            1, 20, expect.objectContaining({ searchTerm: '' }), null, 'desc', 'list61', [active.id],
-        ));
-        expect(search()).toHaveValue('');
-        expect(screen.getByText('Сторінка 1 із 3')).toBeVisible();
+        // The current company's unfiltered first page can reuse the SSR data
+        // now that hydration keeps the same descending sort as the seed.
+        await waitFor(() => {
+            expect(search()).toHaveValue('');
+            expect(screen.getByText('Сторінка 1 із 3')).toBeVisible();
+        });
         expect(scrollTo).not.toHaveBeenCalled();
         expect(mocks.page.mock.calls.slice(beforeReturn).every(call => call[2]?.searchTerm !== query.searchTerm)).toBe(true);
+        fireEvent.change(search(), { target: { value: 'active scope only' } });
+        await waitFor(() => expect(mocks.page).toHaveBeenLastCalledWith(
+            1, 20, expect.objectContaining({ searchTerm: 'active scope only' }), null, 'desc', 'list61', [active.id],
+        ));
         return;
     }
     await waitFor(() => expect(search()).toHaveValue(query.searchTerm));
