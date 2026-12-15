@@ -41,19 +41,21 @@ describe('dashboard overview controls', () => {
         actions.getPilotOverviewPayments.mockResolvedValue({ ok: true, values: [], days: [], scanned: 0, incomplete: 0 });
     });
 
-    it('shows separate archive-wide read-only guidance and links only for the active scope', async () => {
+    it('shows separate archive-wide read-only guidance and links for any single selected company', async () => {
         const completionNotice={missingDetail:2,storedDetail:4,uncertain:1};
-        actions.getPilotOverview.mockResolvedValue({...fixture,companyIds:['fixture-company','other-company'],completionNotice});
+        actions.getPilotOverview.mockImplementation(async (companyIds) => ({...fixture,companyIds,completionNotice}));
         render(<PilotOverview snapshot={{...fixture,canSelectCompanies:true,completionNotice}} />);
         expect(screen.getByText(/за всю історію вибраних компаній/)).toBeVisible();
         expect(screen.getByText(/Немає завантажених деталей: 2/)).toBeVisible();
         expect(screen.getByText(/Деталі збережено, але дата оформлення.*4/)).toBeVisible();
         expect(screen.getByText(/Не вдалося однозначно визначити.*1/)).toBeVisible();
         expect(screen.getByText(/не змінює дати й суми/)).toBeVisible();
-        expect(screen.getByRole('link',{name:'Синхронізація активної компанії'})).toHaveAttribute('href','/dashboard/sync');
+        expect(screen.getByRole('link',{name:'Синхронізація цієї компанії'})).toHaveAttribute('href','/dashboard/sync?company=fixture-company');
+        fireEvent.click(screen.getByRole('button',{name:'Інша'}));
+        expect(await screen.findByRole('link',{name:'Синхронізація цієї компанії'})).toHaveAttribute('href','/dashboard/sync?company=other-company');
         fireEvent.click(screen.getByRole('button',{name:'Всі'}));
         await screen.findByText(/за всю історію вибраних компаній/);
-        expect(screen.queryByRole('link',{name:'Синхронізація активної компанії'})).not.toBeInTheDocument();
+        expect(screen.queryByRole('link',{name:'Синхронізація цієї компанії'})).not.toBeInTheDocument();
     });
 
     it('does not offer a way to switch to the old dashboard', () => {

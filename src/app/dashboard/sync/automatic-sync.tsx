@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { archiveCompanyHref } from '@/lib/archive-company-link';
 import Link from 'next/link';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui';
 import { BACKGROUND_SYNC_UPDATED_EVENT } from '@/components/background-sync-indicator';
@@ -88,10 +89,11 @@ function parseGate(value: unknown): Gate | null {
 
 const checking: Gate = { mode: 'checking' };
 
-export function useSyncSummary(companyId = '') {
+export function useSyncSummary(companyId = '', enabled = true) {
     const [result, setResult] = useState<{ companyId: string; gate: Gate }>({ companyId, gate: checking });
 
     useEffect(() => {
+        if (!enabled) return;
         const endpoint = companyId ? `/api/background-sync?companyId=${encodeURIComponent(companyId)}` : '/api/background-sync';
         const setGate = (next: Gate) => setResult({ companyId, gate: next });
         setGate(checking);
@@ -178,15 +180,15 @@ export function useSyncSummary(companyId = '') {
             window.removeEventListener(BACKGROUND_SYNC_UPDATED_EVENT, refresh);
             document.removeEventListener('visibilitychange', refresh);
         };
-    }, [companyId]);
-    return result.companyId === companyId ? result.gate : checking;
+    }, [companyId, enabled]);
+    return enabled && result.companyId === companyId ? result.gate : checking;
 }
 
-function SyncHeading({ scoped = false }: { scoped?: boolean }) {
+function SyncHeading({ scoped = false, companyId }: { scoped?: boolean; companyId?: string }) {
     return (
         <div className="flex flex-wrap items-start justify-between gap-3">
             <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">Синхронізація</h1>
-            {!scoped && <Link href="/dashboard/archive" className="text-sm text-brand-blue underline underline-offset-4 dark:text-slate-200">
+            {(!scoped || companyId) && <Link href={companyId ? archiveCompanyHref([companyId]) : "/dashboard/archive"} className="text-sm text-brand-blue underline underline-offset-4 dark:text-slate-200">
                 Відкрити архів декларацій
             </Link>}
         </div>
@@ -204,17 +206,17 @@ export function SyncUnavailable({ loading, scoped = false }: { loading: boolean;
     );
 }
 
-export function AutomaticSyncDashboard({ snapshot, stale, scoped = false }: { snapshot: Snapshot; stale: boolean; scoped?: boolean }) {
+export function AutomaticSyncDashboard({ snapshot, stale, companyId }: { snapshot: Snapshot; stale: boolean; companyId?: string }) {
     return (
         <>
-            <SyncHeading scoped={scoped} />
+            <SyncHeading scoped={!!companyId} companyId={companyId} />
             <Card>
                 <CardHeader><CardTitle>Стан синхронізації</CardTitle></CardHeader>
                 <CardContent className="space-y-4">
                     <p role="status">{stale ? 'Не вдалося перевірити поточний стан. Показуємо останні доступні дані.'
                         : statusCopy[snapshot.status]}</p>
-                    {snapshot.status === 'blocked' && !stale && !scoped && (
-                        <Link href="/dashboard/settings?section=company" className="underline underline-offset-4">Відкрити налаштування</Link>
+                    {snapshot.status === 'blocked' && !stale && (
+                        <Link href={companyId ? `/dashboard/settings?section=company&company=${encodeURIComponent(companyId)}` : "/dashboard/settings?section=company"} className="underline underline-offset-4">Відкрити налаштування</Link>
                     )}
                     <dl className="grid gap-4 sm:grid-cols-3">
                         <div>

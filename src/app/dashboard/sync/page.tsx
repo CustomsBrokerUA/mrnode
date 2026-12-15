@@ -1,7 +1,10 @@
 'use client';
 
 import { formatSyncHistoryLabel } from "@/lib/sync-display-labels";
-import React, { useState, useEffect, useRef, useMemo } from "react";
+import React, { Suspense, useContext, useState, useEffect, useRef, useMemo } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { readSyncCompanyLink } from "@/lib/sync-company-link";
 import { Button, Input, Card, CardContent, CardHeader, CardTitle, Label } from "@/components/ui";
 import { RefreshCw, DownloadCloud, Clock, CheckCircle2, AlertCircle, Play, CheckSquare, Square, ChevronDown, Calendar } from "lucide-react";
 import { syncDeclarations, getDeclarationsWithoutDetails, fetchDeclarationDetail, getSyncHistory, syncAllPeriod, syncAllPeriodStaged, getSyncJobStatus, cancelSyncJob } from "@/actions/sync";
@@ -9,8 +12,8 @@ import SyncPeriodsStatusBar from "@/components/sync-periods-status-bar";
 import { ManualAutomaticDetail } from "./manual-automatic-detail";
 import { AutomaticSyncDashboard, SyncUnavailable, useSyncSummary } from "./automatic-sync";
 import DeletedDeclarations from "./deleted-declarations";
-import { CompanyBackgroundSync } from "@/components/company-background-sync";
-import { SyncCompanyPicker } from "./company-picker";
+import { CompanyBackgroundSync, ScopedBackgroundSync } from "@/components/company-background-sync";
+import { SyncCompanyPicker, useSyncCompanyOptions } from "./company-picker";
 
 type SyncHistoryItem = {
     id: string;
@@ -33,16 +36,42 @@ type DeclarationWithoutDetails = {
 };
 
 export default function SyncPage() {
-    const [companyId, setCompanyId] = useState("");
-    const [showPickerAfterChoice, setShowPickerAfterChoice] = useState(false);
+    return <Suspense fallback={<SyncUnavailable loading scoped />}><SyncPageRoute /></Suspense>;
+}
+
+function SyncPageRoute() {
+    const initialCompanyId = readSyncCompanyLink(useSearchParams()?.getAll('company') ?? []);
+    if (initialCompanyId === null) return <div className="space-y-3">
+        <SyncUnavailable loading={false} scoped />
+        <Link className="underline" href="/dashboard/sync">Відкрити список компаній</Link>
+    </div>;
+    return <SyncCompanyView key={initialCompanyId ?? ''} initialCompanyId={initialCompanyId} />;
+}
+
+function SyncCompanyView({ initialCompanyId }: { initialCompanyId?: string }) {
+    const scopedMode = useContext(ScopedBackgroundSync) !== undefined;
+    const explicitOnly = scopedMode || initialCompanyId !== undefined;
+    const options = useSyncCompanyOptions();
+    const [selection, setSelection] = useState(initialCompanyId);
+    const companyId = selection ?? (explicitOnly && options?.length === 1 ? options[0].id : "");
     const scoped = companyId !== "";
-    const gate = useSyncSummary(companyId);
-    const controls = scoped || showPickerAfterChoice || gate.mode === "automatic"
-        ? <SyncCompanyPicker companyId={companyId} onChange={(id) => {
+    const [showPickerAfterChoice, setShowPickerAfterChoice] = useState(false);
+    const gate = useSyncSummary(companyId, !explicitOnly || scoped);
+    const controls = explicitOnly || scoped || showPickerAfterChoice || gate.mode === "automatic"
+        ? <SyncCompanyPicker companyId={companyId} options={options ?? []} explicitOnly={explicitOnly} onChange={(id) => {
             setShowPickerAfterChoice(true);
-            setCompanyId(id);
+            setSelection(id);
         }} /> : null;
-    const main = gate.mode === "automatic" ? <AutomaticSyncDashboard snapshot={gate.snapshot} stale={gate.stale} scoped={scoped} />
+    if (explicitOnly && !scoped) return (
+        <div className="max-w-5xl mx-auto space-y-4">
+            <h1 className="text-2xl font-bold">Синхронізація</h1>
+            {options === null ? <p role="status">Завантажуємо компанії…</p> : options.length
+                ? controls
+                : <p>Немає доступних компаній. <Link className="underline" href="/dashboard/companies">Мої компанії</Link></p>}
+        </div>
+    );
+
+    const main = gate.mode === "automatic" ? <AutomaticSyncDashboard snapshot={gate.snapshot} stale={gate.stale} companyId={companyId} />
         : gate.mode === "manual" && !scoped ? <LegacySyncPage />
             : <SyncUnavailable loading={gate.mode === "checking"} scoped={scoped} />;
     return (
@@ -50,6 +79,8 @@ export default function SyncPage() {
             {gate.mode === "automatic" && !gate.stale && <CompanyBackgroundSync key={companyId} companyIds={companyId ? [companyId] : []} syncPage />}
             {controls}
             {main}
+            {initialCompanyId && gate.mode === "unavailable" &&
+                <Link className="underline" href="/dashboard/sync">Відкрити список компаній</Link>}
             {gate.mode === "automatic" && !gate.stale && <ManualAutomaticDetail selectedCompanyId={companyId || undefined} />}
             {((gate.mode === "automatic" && (!scoped || !gate.stale)) || (gate.mode === "manual" && !scoped)) && <DeletedDeclarations selectedCompanyId={companyId || undefined} />}
         </div>

@@ -141,7 +141,7 @@ describe('settings user entry point', () => {
         const message = await screen.findByText('Декларації оновлюються автоматично після підключення токена митниці.');
         expect(message).toBeVisible();
         expect(screen.queryByRole('checkbox', { name: /Увімкнути автоматичну синхронізацію/ })).not.toBeInTheDocument();
-        expect(screen.getByRole('link', { name: 'Стан синхронізації' })).toHaveAttribute('href', '/dashboard/sync');
+        expect(screen.getByRole('link', { name: 'Стан синхронізації' })).toHaveAttribute('href', '/dashboard/sync?company=fixture-a');
         expect(screen.getByRole('button', { name: 'Зберегти налаштування' })).toBeVisible();
     });
 

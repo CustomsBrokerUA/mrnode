@@ -9,6 +9,7 @@ import CompanyFilter from '@/components/company-filter';
 import { getPilotOverview, getPilotOverviewDeclarations, getPilotOverviewPayments, type ScopedOverviewSnapshot } from '@/actions/pilot-overview';
 import { buildOverview, type OverviewPoint, type OverviewPreset, type OverviewRange } from '@/lib/pilot-overview-model';
 import { archiveCompanyHref } from '@/lib/archive-company-link';
+import { syncCompanyHref } from '@/lib/sync-company-link';
 import css from './overview.module.css';
 
 const fmt = new Intl.NumberFormat('uk-UA');
@@ -32,8 +33,8 @@ const compact=(n:number)=>moneyShort.format(n)+' грн';
 
 const selectionKey = (ids: string[]) => JSON.stringify([...ids].sort());
 
-function CompletionNotice({ counts, completionDates, activeOnly }: {
-    counts: NonNullable<ScopedOverviewSnapshot['completionNotice']>; completionDates: boolean; activeOnly: boolean;
+function CompletionNotice({ counts, completionDates, companyId }: {
+    counts: NonNullable<ScopedOverviewSnapshot['completionNotice']>; completionDates: boolean; companyId?: string;
 }) {
     if (!counts.missingDetail && !counts.storedDetail && !counts.uncertain) return null;
     return <aside className={css.notice} role="status" aria-label="Перевірка даних оформлення">
@@ -41,8 +42,8 @@ function CompletionNotice({ counts, completionDates, activeOnly }: {
         <p>Це кількість за всю історію вибраних компаній, а не за вибраний період.</p>
         {counts.missingDetail > 0 && <>
             <p>Немає завантажених деталей: {fmt.format(counts.missingDetail)}.</p>
-            <p>Відкрий потрібну компанію як активну та перевір розділ «Синхронізація». Якщо доступний блок «Декларації без деталей», вибери лише потрібну МД і натисни «Завантажити деталі». Якщо синхронізація автоматична, відкрий «Стан синхронізації». Якщо бачиш блок «Довантажити деталі однієї МД», знайди потрібну МД і додай її до черги.</p>
-            {activeOnly && <Link className={css.outline} href="/dashboard/sync">Синхронізація активної компанії</Link>}
+            <p>У розділі «Синхронізація» відкрий потрібну компанію. Якщо доступний блок «Довантажити деталі однієї МД», знайди потрібну декларацію й додай її до черги.</p>
+            {companyId && <Link className={css.outline} href={syncCompanyHref(companyId)}>Синхронізація цієї компанії</Link>}
         </>}
         {counts.storedDetail > 0 && <p>Деталі збережено, але дата оформлення для звіту не підтверджена: {fmt.format(counts.storedDetail)}. Повторно завантажувати деталі для цих МД не потрібно.</p>}
         {counts.uncertain > 0 && <p>Не вдалося однозначно визначити, чи є деталі: {fmt.format(counts.uncertain)}. Такі записи потребують окремої перевірки. Не став їх у чергу лише через це повідомлення.</p>}
@@ -112,7 +113,7 @@ export default function PilotOverview({snapshot}:{snapshot:ScopedOverviewSnapsho
             </div>}
         </header>
         {scopeReady && current && <CompanyBackgroundSync companyIds={current.companyIds} companyName={current.companies[0]?.name} />}
-        {current?.completionNotice && <CompletionNotice counts={current.completionNotice} completionDates={current.completionDates === true} activeOnly={current.companyIds.length === 1 && current.companyIds[0] === current.companyId} />}
+        {current?.completionNotice && <CompletionNotice counts={current.completionNotice} completionDates={current.completionDates === true} companyId={current.companyIds.length === 1 ? current.companyIds[0] : undefined} />}
         {loading ? <p role="status">Завантаження огляду для вибраних компаній…</p> :
             current ? <OverviewContent key={selectionKey(current.companyIds)} snapshot={current}/> :
                 <p role="alert">Не вдалося відкрити огляд вибраних компаній. Вибери компанії ще раз або онови сторінку.</p>}
