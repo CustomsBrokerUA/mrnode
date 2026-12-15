@@ -1409,136 +1409,9 @@ export async function decodeWindows1251Text(text: string | null | undefined): Pr
     }
 }
 
-export async function deleteDeclaration(id: string) {
-    const session = await auth();
-
-    if (!session || !session.user || !session.user.email) {
-        return { error: "Неавторизований доступ" };
-    }
-
-    let companyScopeKey: string | null = null;
-    let userScopeKey: string | null = null;
-
-    try {
-        const { requireActiveCompanyAccess } = await import("@/lib/company-access");
-        const access = await requireActiveCompanyAccess(['OWNER', 'MEMBER']);
-
-        if (!access.success || !access.companyId) {
-            return { error: access.error || "Активна компанія не встановлена" };
-        }
-
-        const userId = session.user.id
-            ? session.user.id
-            : (await db.user.findUnique({ where: { email: session.user.email }, select: { id: true } }))?.id;
-
-        if (!userId) {
-            return { error: "Неавторизований доступ" };
-        }
-
-        const { acquireOperationLock, releaseOperationLock, startOperationLog, finishOperationLog } = await import("@/lib/operations");
-
-        companyScopeKey = `delete_declarations_company_${access.companyId}`;
-        userScopeKey = `delete_declarations_user_${userId}`;
-        const ttlMs = 5 * 60 * 1000;
-
-        const lock1 = await acquireOperationLock({
-            scopeKey: companyScopeKey,
-            operation: 'DELETE_DECLARATIONS',
-            companyId: access.companyId,
-            userId,
-            ttlMs,
-        });
-
-        if (!lock1.ok) {
-            const op = await startOperationLog({
-                operation: 'DELETE_DECLARATIONS',
-                companyId: access.companyId,
-                userId,
-                meta: { kind: 'single', id },
-            });
-            await finishOperationLog({
-                id: op.id,
-                status: 'blocked',
-                details: 'Delete already running (company lock)',
-            });
-            return { error: "Операція видалення вже виконується. Спробуйте пізніше." };
-        }
-
-        const lock2 = await acquireOperationLock({
-            scopeKey: userScopeKey,
-            operation: 'DELETE_DECLARATIONS',
-            companyId: access.companyId,
-            userId,
-            ttlMs,
-        });
-
-        if (!lock2.ok) {
-            await releaseOperationLock(companyScopeKey);
-            const op = await startOperationLog({
-                operation: 'DELETE_DECLARATIONS',
-                companyId: access.companyId,
-                userId,
-                meta: { kind: 'single', id },
-            });
-            await finishOperationLog({
-                id: op.id,
-                status: 'blocked',
-                details: 'Delete already running (user lock)',
-            });
-            return { error: "Операція видалення вже виконується. Спробуйте пізніше." };
-        }
-
-        const op = await startOperationLog({
-            operation: 'DELETE_DECLARATIONS',
-            companyId: access.companyId,
-            userId,
-            meta: { kind: 'single', id },
-        });
-
-        const { deleteDeclarationsAndRemember } = await import("@/lib/deleted-declarations");
-        const result = await deleteDeclarationsAndRemember(access.companyId, userId, { id, ...archiveVisibleDeclaration }, 1);
-        if (result.aliasBlocked) return { error: (await import('@/lib/local-alias-mutation-guard')).aliasMutationBlocked };
-        if (!result.found) {
-            await finishOperationLog({
-                id: op.id,
-                status: 'error',
-                details: 'Declaration not found or no access',
-            });
-            return { error: "Декларацію не знайдено або немає доступу" };
-        }
-
-        await finishOperationLog({
-            id: op.id,
-            status: 'success',
-            meta: { deletedCount: 1 },
-        });
-
-        try {
-            const { invalidateCompanyStatisticsCache, clearAllStatisticsCache } = await import("@/lib/statistics-cache");
-            invalidateCompanyStatisticsCache(access.companyId);
-            clearAllStatisticsCache();
-        } catch {
-            // ignore
-        }
-
-        revalidatePath("/dashboard/archive");
-        revalidatePath("/dashboard");
-        revalidatePath("/dashboard/sync");
-        return { success: true };
-    } catch (error: any) {
-        console.error("Delete declaration error:", error);
-        return { error: "Помилка видалення: " + error.message };
-    } finally {
-        try {
-            if (userScopeKey || companyScopeKey) {
-                const { releaseOperationLock } = await import("@/lib/operations");
-                if (userScopeKey) await releaseOperationLock(userScopeKey);
-                if (companyScopeKey) await releaseOperationLock(companyScopeKey);
-            }
-        } catch {
-            // ignore
-        }
-    }
+export async function deleteDeclaration(id: string, companyId: string) {
+    const result = await deleteArchiveRows([id], companyId, 'single');
+    return result.error ? { error: result.error } : { success: true };
 }
 
 /**
@@ -1809,26 +1682,39 @@ export async function deleteDeclarationsByPeriod(dateFrom: Date, dateTo: Date, c
     }
 }
 
-export async function deleteDeclarationsByIds(ids: string[]) {
+export async function deleteDeclarationsByIds(ids: string[], companyId: string) {
+    return deleteArchiveRows(ids, companyId, 'ids');
+}
+
+async function deleteArchiveRows(ids: string[], companyId: string, kind: 'single' | 'ids') {
     const session = await auth();
 
     if (!session || !session.user || !session.user.email) {
         return { error: "Неавторизований доступ" };
     }
 
-    if (!ids || ids.length === 0) {
+    if (!Array.isArray(ids) || ids.length === 0 || ids.some(id => typeof id !== 'string' || !id.trim())) {
         return { error: "Не вибрано декларацій для видалення" };
     }
+
+    if (typeof companyId !== 'string' || !companyId.trim()) {
+        return { error: "Не визначено компанію для видалення декларацій." };
+    }
+    const selectedIds = [...new Set(ids)];
+    const operationMeta = kind === 'single' ? { kind, id: selectedIds[0] } : { kind, idsCount: selectedIds.length };
 
     let companyScopeKey: string | null = null;
     let userScopeKey: string | null = null;
 
-    try {
-        const { requireActiveCompanyAccess } = await import("@/lib/company-access");
-        const access = await requireActiveCompanyAccess(['OWNER', 'MEMBER']);
+    let ownsCompanyLock = false;
+    let ownsUserLock = false;
 
-        if (!access.success || !access.companyId) {
-            return { error: access.error || "Активна компанія не встановлена" };
+    try {
+        const { checkCompanyAccess } = await import("@/lib/company-access");
+        const access = await checkCompanyAccess(companyId);
+
+        if (!access.success || access.companyId !== companyId || (access.role !== 'OWNER' && access.role !== 'MEMBER')) {
+            return { error: "Недостатньо прав для видалення в цій компанії." };
         }
 
         const userId = session.user.id
@@ -1839,11 +1725,11 @@ export async function deleteDeclarationsByIds(ids: string[]) {
             return { error: "Неавторизований доступ" };
         }
 
-        const { acquireOperationLock, releaseOperationLock, startOperationLog, finishOperationLog } = await import("@/lib/operations");
+        const { acquireOperationLock, startOperationLog, finishOperationLog } = await import("@/lib/operations");
 
         companyScopeKey = `delete_declarations_company_${access.companyId}`;
         userScopeKey = `delete_declarations_user_${userId}`;
-        const ttlMs = 10 * 60 * 1000;
+        const ttlMs = (kind === 'single' ? 5 : 10) * 60 * 1000;
 
         const lock1 = await acquireOperationLock({
             scopeKey: companyScopeKey,
@@ -1858,7 +1744,7 @@ export async function deleteDeclarationsByIds(ids: string[]) {
                 operation: 'DELETE_DECLARATIONS',
                 companyId: access.companyId,
                 userId,
-                meta: { kind: 'ids', idsCount: ids.length },
+                meta: operationMeta,
             });
             await finishOperationLog({
                 id: blocked.id,
@@ -1868,6 +1754,7 @@ export async function deleteDeclarationsByIds(ids: string[]) {
             return { error: "Операція видалення вже виконується. Спробуйте пізніше." };
         }
 
+        ownsCompanyLock = true;
         const lock2 = await acquireOperationLock({
             scopeKey: userScopeKey,
             operation: 'DELETE_DECLARATIONS',
@@ -1877,12 +1764,11 @@ export async function deleteDeclarationsByIds(ids: string[]) {
         });
 
         if (!lock2.ok) {
-            await releaseOperationLock(companyScopeKey);
             const blocked = await startOperationLog({
                 operation: 'DELETE_DECLARATIONS',
                 companyId: access.companyId,
                 userId,
-                meta: { kind: 'ids', idsCount: ids.length },
+                meta: operationMeta,
             });
             await finishOperationLog({
                 id: blocked.id,
@@ -1892,14 +1778,14 @@ export async function deleteDeclarationsByIds(ids: string[]) {
             return { error: "Операція видалення вже виконується. Спробуйте пізніше." };
         }
 
+        ownsUserLock = true;
         const op = await startOperationLog({
             operation: 'DELETE_DECLARATIONS',
             companyId: access.companyId,
             userId,
-            meta: { kind: 'ids', idsCount: ids.length },
+            meta: operationMeta,
         });
 
-        const selectedIds = [...new Set(ids)];
         const { deleteDeclarationsAndRemember } = await import("@/lib/deleted-declarations");
         const result = await deleteDeclarationsAndRemember(access.companyId, userId, {
             ...archiveVisibleDeclaration,
@@ -1916,7 +1802,9 @@ export async function deleteDeclarationsByIds(ids: string[]) {
                 details: 'Some declarations not found or no access',
                 meta: { idsCount: selectedIds.length },
             });
-            return { error: "Деякі декларації не знайдено або немає доступу" };
+            return { error: kind === 'single'
+                ? "Декларацію не знайдено в цій компанії або немає доступу"
+                : "Не всі вибрані декларації доступні в цій компанії. Нічого не видалено." };
         }
 
         await finishOperationLog({
@@ -1938,14 +1826,14 @@ export async function deleteDeclarationsByIds(ids: string[]) {
         revalidatePath("/dashboard/sync");
         return { success: true, count: result.count };
     } catch (error: any) {
-        console.error("Delete declarations by IDs error:", error);
-        return { error: "Помилка видалення: " + error.message };
+        console.error("Delete archive rows error:", error);
+        return { error: "Не вдалося завершити видалення. Оновіть архів і перевірте стан декларацій." };
     } finally {
         try {
             if (userScopeKey || companyScopeKey) {
                 const { releaseOperationLock } = await import("@/lib/operations");
-                if (userScopeKey) await releaseOperationLock(userScopeKey);
-                if (companyScopeKey) await releaseOperationLock(companyScopeKey);
+                if (ownsUserLock && userScopeKey) await releaseOperationLock(userScopeKey);
+                if (ownsCompanyLock && companyScopeKey) await releaseOperationLock(companyScopeKey);
             }
         } catch {
             // ignore

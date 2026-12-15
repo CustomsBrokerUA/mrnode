@@ -4,6 +4,8 @@ import { useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { deleteDeclaration, deleteDeclarationsByIds, deleteDeclarationsByPeriod } from '@/actions/declarations';
 
+type DeleteCompany = { id: string; name: string };
+
 /**
  * Хук для управління видаленням декларацій.
  * 
@@ -23,17 +25,18 @@ export function useArchiveDelete() {
     const router = useRouter();
     const [isDeleting, setIsDeleting] = useState(false);
 
-    const handleDeleteOne = useCallback(async (id: string, mdNumber: string, onClearSelection?: () => void) => {
-        if (!confirm(`Ви впевнені, що хочете видалити декларацію ${mdNumber}? Цю дію неможливо скасувати.`)) {
+    const handleDeleteOne = useCallback(async (id: string, mdNumber: string, company: DeleteCompany, onSuccess: () => void) => {
+        if (!confirm(`Ви впевнені, що хочете видалити декларацію ${mdNumber} компанії «${company.name}»? Цю дію неможливо скасувати.`)) {
             return;
         }
 
         setIsDeleting(true);
         try {
-            const result = await deleteDeclaration(id);
+            const result = await deleteDeclaration(id, company.id);
             if (result.error) {
                 alert(`Помилка: ${result.error}`);
             } else {
+                onSuccess();
                 router.refresh();
             }
         } catch (error) {
@@ -45,17 +48,18 @@ export function useArchiveDelete() {
 
     const handleDeleteSelected = useCallback(async (
         selectedIds: Set<string>,
+        company: DeleteCompany,
         onClearSelection: () => void
     ) => {
         if (selectedIds.size === 0) return;
         
-        if (!confirm(`Ви впевнені, що хочете видалити ${selectedIds.size} декларацій? Цю дію неможливо скасувати.`)) {
+        if (!confirm(`Ви впевнені, що хочете видалити ${selectedIds.size} декларацій компанії «${company.name}»? Цю дію неможливо скасувати.`)) {
             return;
         }
 
         setIsDeleting(true);
         try {
-            const result = await deleteDeclarationsByIds(Array.from(selectedIds));
+            const result = await deleteDeclarationsByIds(Array.from(selectedIds), company.id);
             if (result.error) {
                 alert(`Помилка: ${result.error}`);
             } else {
@@ -72,7 +76,7 @@ export function useArchiveDelete() {
     const handleDeleteByPeriod = useCallback(async (
         dateFrom: string,
         dateTo: string,
-        company: { id: string; name: string },
+        company: DeleteCompany,
         onSuccess?: () => void
     ) => {
         if (!dateFrom || !dateTo) {
