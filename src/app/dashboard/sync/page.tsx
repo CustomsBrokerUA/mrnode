@@ -9,6 +9,7 @@ import SyncPeriodsStatusBar from "@/components/sync-periods-status-bar";
 import { ManualAutomaticDetail } from "./manual-automatic-detail";
 import { AutomaticSyncDashboard, SyncUnavailable, useSyncSummary } from "./automatic-sync";
 import DeletedDeclarations from "./deleted-declarations";
+import { SyncCompanyPicker } from "./company-picker";
 
 type SyncHistoryItem = {
     id: string;
@@ -31,15 +32,27 @@ type DeclarationWithoutDetails = {
 };
 
 export default function SyncPage() {
-    const gate = useSyncSummary();
-    const main = gate.mode === "automatic" ? <AutomaticSyncDashboard snapshot={gate.snapshot} stale={gate.stale} />
-        : gate.mode === "manual" ? <LegacySyncPage />
-            : <SyncUnavailable loading={gate.mode === "checking"} />;
+    const [companyId, setCompanyId] = useState("");
+    const [showPickerAfterChoice, setShowPickerAfterChoice] = useState(false);
+    const scoped = companyId !== "";
+    const gate = useSyncSummary(companyId);
+    const controls = scoped || showPickerAfterChoice || gate.mode === "automatic"
+        ? <SyncCompanyPicker companyId={companyId} onChange={(id) => {
+            setShowPickerAfterChoice(true);
+            setCompanyId(id);
+        }} /> : null;
+    const main = gate.mode === "automatic" ? <AutomaticSyncDashboard snapshot={gate.snapshot} stale={gate.stale} scoped={scoped} />
+        : gate.mode === "manual" && !scoped ? <LegacySyncPage />
+            : <SyncUnavailable loading={gate.mode === "checking"} scoped={scoped} />;
     return (
         <div className="max-w-5xl mx-auto space-y-8">
+            {controls}
             {main}
-            {gate.mode === "automatic" && !gate.stale && <ManualAutomaticDetail />}
-            {(gate.mode === "automatic" || gate.mode === "manual") && <DeletedDeclarations />}
+            {scoped && <p className="text-sm text-slate-500">
+                Щоб довантажити деталі або відновити декларації, виберіть «Активна компанія».
+            </p>}
+            {!scoped && gate.mode === "automatic" && !gate.stale && <ManualAutomaticDetail />}
+            {!scoped && (gate.mode === "automatic" || gate.mode === "manual") && <DeletedDeclarations />}
         </div>
     );
 }
