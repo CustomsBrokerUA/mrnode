@@ -27,6 +27,7 @@ interface Company {
 interface CompanyFilterProps {
     onFilterChange: (companyIds: string[]) => void;
     activeCompanyId: string;
+    independentSelection?: boolean;
     enableMobileSheet?: boolean;
     waitForCompanyList?: boolean;
     storageKey?: string;
@@ -34,7 +35,7 @@ interface CompanyFilterProps {
     onCompaniesLoaded?: (companies: Company[]) => void;
 }
 
-export default function CompanyFilter({ onFilterChange, activeCompanyId, enableMobileSheet = false, waitForCompanyList = false, storageKey = 'companyFilter', initialCompanyIds, onCompaniesLoaded }: CompanyFilterProps) {
+export default function CompanyFilter({ onFilterChange, activeCompanyId, independentSelection = false, enableMobileSheet = false, waitForCompanyList = false, storageKey = 'companyFilter', initialCompanyIds, onCompaniesLoaded }: CompanyFilterProps) {
     const [companies, setCompanies] = useState<Company[]>([]);
     const [companiesLoaded, setCompaniesLoaded] = useState(false);
     const [selectedCompanyIds, setSelectedCompanyIds] = useState<string[]>([]);
@@ -59,7 +60,7 @@ export default function CompanyFilter({ onFilterChange, activeCompanyId, enableM
         let mounted = true;
         getUserCompanies(false).then(result => {
             if (!mounted || !result.success || !result.companies) return;
-            const available = result.companies.map(({ id, name, edrpou, role }) => ({ id, name, edrpou, role }));
+            const available = result.companies.filter(company => !independentSelection || company.isActive !== false).map(({ id, name, edrpou, role }) => ({ id, name, edrpou, role }));
             setCompanies(available);
             notifyCompanies.current?.(available);
             if (initialCompanyIds?.length) {
@@ -77,7 +78,7 @@ export default function CompanyFilter({ onFilterChange, activeCompanyId, enableM
                     setSelectedCompanyIds(available.map(company => company.id));
                 } else if (stored?.mode === 'selected' && Array.isArray(stored.selectedCompanyIds)) {
                     const ids = available.filter(company => stored.selectedCompanyIds.includes(company.id)).map(company => company.id);
-                    if (ids.length) {
+                    if (ids.length && (!independentSelection || ids.length === stored.selectedCompanyIds.length)) {
                         setSelectedCompanyIds(ids);
                         setFilterMode('selected');
                     }
@@ -88,7 +89,7 @@ export default function CompanyFilter({ onFilterChange, activeCompanyId, enableM
             setCompaniesLoaded(true);
         }).catch(() => {});
         return () => { mounted = false; };
-    }, [storageKey, initialCompanyIds]);
+    }, [storageKey, initialCompanyIds, independentSelection]);
 
     useEffect(() => {
         if (!isOpen || useSheet) return;
@@ -140,7 +141,8 @@ export default function CompanyFilter({ onFilterChange, activeCompanyId, enableM
             ? effectiveSelected.filter(id => id !== companyId)
             : [...effectiveSelected, companyId];
         if (!newSelected.length) {
-            handleSelectActive();
+            if (independentSelection) handleClear();
+            else handleSelectActive();
             return;
         }
         setSelectedCompanyIds(newSelected);
@@ -170,7 +172,7 @@ export default function CompanyFilter({ onFilterChange, activeCompanyId, enableM
     const getFilterLabel = () => {
         if (filterMode === 'active') {
             const activeCompany = companies.find(c => c.id === activeCompanyId);
-            return activeCompany?.name || 'Активна компанія';
+            return independentSelection ? 'Обрати компанії' : activeCompany?.name || 'Активна компанія';
         } else if (filterMode === 'all') {
             return `Всі компанії (${companies.length})`;
         } else {
@@ -218,7 +220,7 @@ export default function CompanyFilter({ onFilterChange, activeCompanyId, enableM
                     </button>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                    <button
+                    {!independentSelection && <button
                         type="button"
                         onClick={handleSelectActive}
                         aria-pressed={filterMode === 'active'}
@@ -228,7 +230,7 @@ export default function CompanyFilter({ onFilterChange, activeCompanyId, enableM
                             }`}
                     >
                         Тільки активна
-                    </button>
+                    </button>}
                     <button
                         type="button"
                         onClick={handleSelectAll}
@@ -240,7 +242,7 @@ export default function CompanyFilter({ onFilterChange, activeCompanyId, enableM
                     >
                         Всі
                     </button>
-                    {selectedCompanyIds.length > 0 && filterMode === 'selected' && (
+                    {(filterMode === 'selected' || (independentSelection && filterMode === 'all')) && (
                         <button
                             type="button"
                             onClick={handleClear}
@@ -256,7 +258,7 @@ export default function CompanyFilter({ onFilterChange, activeCompanyId, enableM
             <div className={useSheet ? 'min-h-0 overflow-y-auto overscroll-contain p-2' : 'max-h-80 overflow-y-auto p-2'}>
                 {companies.map((company) => {
                     const isSelected = effectiveSelected.includes(company.id);
-                    const isActive = company.id === activeCompanyId;
+                    const isActive = !independentSelection && company.id === activeCompanyId;
 
                     return (
                         <button
@@ -304,7 +306,7 @@ export default function CompanyFilter({ onFilterChange, activeCompanyId, enableM
                     <p>Показуються дані всіх компаній</p>
                 )}
                 {filterMode === 'active' && (
-                    <p>Показуються дані тільки активної компанії</p>
+                    <p>{independentSelection ? 'Оберіть одну або кілька компаній' : 'Показуються дані тільки активної компанії'}</p>
                 )}
                 {useSheet && <Button type="button" variant="primary" className="min-h-11 w-full" onClick={() => setIsOpen(false)}>Готово</Button>}
             </div>

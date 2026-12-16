@@ -44,9 +44,14 @@ describe.runIf(enabled)('overview on isolated PostgreSQL',()=>{
         vi.stubEnv('MRNODE_OVERVIEW_COMPLETION_DATES_ENABLED','0');
     });
     const assertDenied=async()=>{
-        expect(await overview.getPilotOverview()).toBeNull();
-        expect(await overview.getPilotOverviewDeclarations(range,0,companyId,[companyId])).toBeNull();
-        expect(await overview.getPilotOverviewPayments(range,companyId,[companyId])).toEqual({ok:false,reason:'unavailable'});
+        const snapshot = await overview.getPilotOverview();
+        if (process.env.MRNODE_OVERVIEW_ROLLOUT_ENABLED === '1' && (await auth())?.user) {
+            expect(snapshot).toMatchObject({companyIds: [], days: [], hasMultipleCompanies: false});
+        } else {
+            expect(snapshot).toBeNull();
+        }
+        expect(await overview.getPilotOverviewDeclarations(range,0,userId,[companyId])).toBeNull();
+        expect(await overview.getPilotOverviewPayments(range,userId,[companyId])).toEqual({ok:false,reason:'unavailable'});
     };
     it('stays off independently of the archive rollout and an expired pilot',async()=>{
         vi.stubEnv('MRNODE_OVERVIEW_ROLLOUT_ENABLED','');
@@ -56,26 +61,27 @@ describe.runIf(enabled)('overview on isolated PostgreSQL',()=>{
     });
     it('groups archived data by registration, using the identical scope for drawer and payments',async()=>{
         const v=await overview.getPilotOverview();
-        expect(v?.companyId).toBe(companyId);
+        expect(v?.contextId).toBe(userId);
+        expect(v?.companyIds).toEqual([companyId]);
         expect(v?.days).toEqual([
             {day:'2026-10-31',count:1,imports:0,exports:0,customs:0,invoice:0,customsKnown:0},
             {day:'2026-11-05',count:1,imports:1,exports:0,customs:200,invoice:110,customsKnown:1},
             {day:'2026-11-06',count:1,imports:0,exports:1,customs:200,invoice:110,customsKnown:1},
         ]);
         expect(v?.verified).toEqual(['2026-11-05']);
-        const list=await overview.getPilotOverviewDeclarations(range,0,companyId,[companyId]);
+        const list=await overview.getPilotOverviewDeclarations(range,0,userId,[companyId]);
         expect(list?.total).toBe(2);
         expect(list?.rows.map(r=>r.number)).toEqual(['b-pilot','a-pilot']);
-        expect(await overview.getPilotOverviewPayments(range,companyId,[companyId])).toMatchObject({ok:true,values:[{code:'028',cents:1234}],scanned:2,incomplete:1});
+        expect(await overview.getPilotOverviewPayments(range,userId,[companyId])).toMatchObject({ok:true,values:[{code:'028',cents:1234}],scanned:2,incomplete:1});
     });
     it('keeps registration and fallback days consistent at the month boundary',async()=>{
         const october = {from:'2026-10-01',to:'2026-10-31'};
-        expect((await overview.getPilotOverviewDeclarations(october,0,companyId,[companyId]))?.rows.map(r=>r.number)).toEqual(['fallback-day']);
-        expect(await overview.getPilotOverviewPayments(october,companyId,[companyId])).toMatchObject({ok:true,scanned:1,incomplete:1});
+        expect((await overview.getPilotOverviewDeclarations(october,0,userId,[companyId]))?.rows.map(r=>r.number)).toEqual(['fallback-day']);
+        expect(await overview.getPilotOverviewPayments(october,userId,[companyId])).toMatchObject({ok:true,scanned:1,incomplete:1});
     });
     it('keeps a non-active viewer selection read-only and deduplicates all scopes with one winning date and payment',async()=>{
         const selected = [other, companyId];
-        expect(await overview.getPilotOverview([other],companyId)).toBeNull();
+        expect(await overview.getPilotOverview([other],userId)).toBeNull();
         await db.userCompany.create({data:{userId,companyId:other,role:'VIEWER'}});
         await db.userCompany.update({where:{userId_companyId:{userId,companyId}},data:{role:'OWNER'}});
         await db.declaration.create({data:{id:'dupe-active',companyId,status:'CLEARED',mrn:'UNIQUE-MRN',date:new Date('2026-10-31T12:00:00Z')}});
@@ -85,26 +91,26 @@ describe.runIf(enabled)('overview on isolated PostgreSQL',()=>{
             lastCompletedAt:new Date('2026-11-08T12:00:00Z'),
             days:{create:[{day:'2026-11-05',closed:true,verifiedAt:new Date()},{day:'2026-11-06',closed:true,verifiedAt:new Date()}]}}});
         try {
-            const single=await overview.getPilotOverview([other],companyId);
+            const single=await overview.getPilotOverview([other],userId);
             expect(single?.companyIds).toEqual([other]);
             expect(single?.days.map(row=>row.day)).toEqual(['2026-11-09','2026-11-12']);
-            expect((await overview.getPilotOverviewDeclarations(range,0,companyId,[other]))?.rows.map(row=>row.id)).toEqual(['dupe-complete','other-hidden']);
-            const combined=await overview.getPilotOverview(selected,companyId);
+            expect((await overview.getPilotOverviewDeclarations(range,0,userId,[other]))?.rows.map(row=>row.id)).toEqual(['dupe-complete','other-hidden']);
+            const combined=await overview.getPilotOverview(selected,userId);
             expect(combined?.days.map(row=>[row.day,row.count])).toEqual([
                 ['2026-10-31',1],['2026-11-05',1],['2026-11-06',1],['2026-11-09',1],['2026-11-12',1],
             ]);
             expect(combined?.verified).toEqual(['2026-11-05']);
             expect(combined?.lastCheckedAt).toBeNull(); // The active company has no completion checkpoint.
-            const rows=await overview.getPilotOverviewDeclarations(range,0,companyId,selected);
+            const rows=await overview.getPilotOverviewDeclarations(range,0,userId,selected);
             expect(rows?.total).toBe(4);
             expect(rows?.rows.map(row=>row.id)).toEqual(['dupe-complete','other-hidden','b-pilot','a-pilot']);
-            expect(await overview.getPilotOverviewPayments(range,companyId,selected)).toMatchObject({ok:true,values:[{code:'028',cents:3702}],scanned:4,incomplete:1});
+            expect(await overview.getPilotOverviewPayments(range,userId,selected)).toMatchObject({ok:true,values:[{code:'028',cents:3702}],scanned:4,incomplete:1});
             expect((await db.user.findUnique({where:{id:userId}}))?.activeCompanyId).toBe(companyId);
 
             await db.userCompany.update({where:{userId_companyId:{userId,companyId:other}},data:{isActive:false}});
-            expect(await overview.getPilotOverview(selected,companyId)).toBeNull();
-            expect(await overview.getPilotOverviewDeclarations(range,0,companyId,selected)).toBeNull();
-            expect(await overview.getPilotOverviewPayments(range,companyId,selected)).toEqual({ok:false,reason:'unavailable'});
+            expect(await overview.getPilotOverview(selected,userId)).toBeNull();
+            expect(await overview.getPilotOverviewDeclarations(range,0,userId,selected)).toBeNull();
+            expect(await overview.getPilotOverviewPayments(range,userId,selected)).toEqual({ok:false,reason:'unavailable'});
         } finally {
             await db.backgroundSyncState.deleteMany({where:{companyId:other}});
             await db.declaration.deleteMany({where:{id:{in:['dupe-active','dupe-complete']}}});
@@ -135,19 +141,19 @@ describe.runIf(enabled)('overview on isolated PostgreSQL',()=>{
             await db.declaration.create({ data: { id:ids[4],companyId:other,mrn:'MISSING',status:'CLEARED',date:new Date('2026-11-01T12:00:00Z') } });
             expect(await db.declarationSummary.findUnique({where:{declarationId:ids[2]},select:{customsCompletedAt:true,registeredDate:true}}))
                 .toMatchObject({customsCompletedAt:new Date('2026-11-01T00:00:01Z'),registeredDate:expect.any(Date)});
-            const snapshot = await overview.getPilotOverview(group,companyId);
+            const snapshot = await overview.getPilotOverview(group,userId);
             expect(snapshot).toMatchObject({completionDates:true,verified:[],firstDay:'2026-10-31',undatedCompleted:5,
                 days:[{day:'2026-10-31',count:1,customs:100},{day:'2026-11-01',count:1,customs:100}]});
             const october={from:'2026-10-01',to:'2026-10-31'};
             const november={from:'2026-11-01',to:'2026-11-01'};
-            expect(await overview.getPilotOverviewDeclarations(october,0,companyId,group)).toMatchObject({total:1,rows:[{id:ids[0],day:'2026-10-31'}]});
-            expect(await overview.getPilotOverviewDeclarations(november,0,companyId,group)).toMatchObject({total:1,rows:[{id:ids[2],day:'2026-11-01'}]});
-            expect(await overview.getPilotOverviewPayments(october,companyId,group)).toMatchObject({ok:true,scanned:1,values:[{code:'028',cents:201}]});
-            expect(await overview.getPilotOverviewPayments(november,companyId,group)).toMatchObject({ok:true,scanned:1,values:[{code:'028',cents:302}]});
+            expect(await overview.getPilotOverviewDeclarations(october,0,userId,group)).toMatchObject({total:1,rows:[{id:ids[0],day:'2026-10-31'}]});
+            expect(await overview.getPilotOverviewDeclarations(november,0,userId,group)).toMatchObject({total:1,rows:[{id:ids[2],day:'2026-11-01'}]});
+            expect(await overview.getPilotOverviewPayments(october,userId,group)).toMatchObject({ok:true,scanned:1,values:[{code:'028',cents:201}]});
+            expect(await overview.getPilotOverviewPayments(november,userId,group)).toMatchObject({ok:true,scanned:1,values:[{code:'028',cents:302}]});
             await db.userCompany.update({where:{userId_companyId:{userId,companyId:other}},data:{isActive:false}});
-            expect(await overview.getPilotOverview(group,companyId)).toBeNull();
-            expect(await overview.getPilotOverviewDeclarations(november,0,companyId,group)).toBeNull();
-            expect(await overview.getPilotOverviewPayments(november,companyId,group)).toEqual({ok:false,reason:'unavailable'});
+            expect(await overview.getPilotOverview(group,userId)).toBeNull();
+            expect(await overview.getPilotOverviewDeclarations(november,0,userId,group)).toBeNull();
+            expect(await overview.getPilotOverviewPayments(november,userId,group)).toEqual({ok:false,reason:'unavailable'});
         } finally {
             await db.declaration.deleteMany({where:{id:{in:ids}}});
             await db.userCompany.deleteMany({where:{userId,companyId:other}});
@@ -250,12 +256,12 @@ describe.runIf(enabled)('overview on isolated PostgreSQL',()=>{
             await add(ids[3],other,'NOTICE-UNKNOWN','{"differentData":true}');
             await add(ids[4],other,'NOTICE-EE',null,'ІМ 40 ЕЕ');
             const selected=[companyId,other];
-            expect(await overview.getPilotOverview(selected,companyId)).toMatchObject({
+            expect(await overview.getPilotOverview(selected,userId)).toMatchObject({
                 completionNotice:{missingDetail:2,storedDetail:3,uncertain:1},
             });
-            expect((await overview.getPilotOverview(selected,companyId))?.completionDates).toBeUndefined();
+            expect((await overview.getPilotOverview(selected,userId))?.completionDates).toBeUndefined();
             await db.userCompany.update({where:{userId_companyId:{userId,companyId:other}},data:{isActive:false}});
-            expect(await overview.getPilotOverview(selected,companyId)).toBeNull();
+            expect(await overview.getPilotOverview(selected,userId)).toBeNull();
         } finally {
             vi.stubEnv('MRNODE_OVERVIEW_DETAIL_NOTICE_ENABLED','0');
             await db.userCompany.update({where:{userId_companyId:{userId,companyId}},data:{role:prior.role}});
@@ -317,9 +323,28 @@ describe.runIf(enabled)('overview on isolated PostgreSQL',()=>{
             await db.declaration.deleteMany({where:{companyId,id:{startsWith:prefix}}});
         }
     });
-    it('rejects malformed selection or a stale active company rather than broadening scope',async()=>{
+    it('uses an explicit selection independent of the header and excludes EE despite an old enabled setting', async () => {
+        await db.userCompany.create({data:{userId,companyId:other,role:'MEMBER'}});
+        await db.company.update({where:{id:companyId},data:{syncSettings:{showEeDeclarations:true}}});
+        try {
+            await db.user.update({where:{id:userId},data:{activeCompanyId:null}});
+            expect(await overview.getPilotOverview()).toMatchObject({companyIds:[], days:[], hasMultipleCompanies:true});
+            const selected = [companyId, other];
+            const initial = await overview.getPilotOverview(selected, userId);
+            expect(initial?.days.map(d=>d.day)).not.toContain('2026-11-07');
+            expect(await overview.getPilotOverviewDeclarations(range,0,userId,selected)).toMatchObject({total:3});
+            expect(await overview.getPilotOverviewPayments(range,userId,selected)).toMatchObject({ok:true,scanned:3});
+            await db.user.update({where:{id:userId},data:{activeCompanyId:other}});
+            expect(await overview.getPilotOverview(selected, userId)).toEqual(initial);
+        } finally {
+            await db.user.update({where:{id:userId},data:{activeCompanyId:companyId}});
+            await db.company.update({where:{id:companyId},data:{syncSettings:{}}});
+            await db.userCompany.delete({where:{userId_companyId:{userId,companyId:other}}});
+        }
+    });
+    it('rejects malformed selection or a stale account context rather than broadening scope',async()=>{
         for (const input of [[],[companyId,companyId],[''],['unknown'],[123],{id:companyId}]) {
-            expect(await overview.getPilotOverview(input,companyId)).toBeNull();
+            expect(await overview.getPilotOverview(input,userId)).toBeNull();
         }
         expect(await overview.getPilotOverview([companyId],other)).toBeNull();
     });

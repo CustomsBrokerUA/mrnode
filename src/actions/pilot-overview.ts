@@ -16,22 +16,23 @@ const PAYMENT_TIME_LIMIT_MS = 12_000;
 
 type Scope = NonNullable<Awaited<ReturnType<typeof getOverviewScope>>>;
 export type ScopedOverviewSnapshot = OverviewSnapshot & {
-    companyId: string;
+    contextId: string;
+    hasMultipleCompanies: boolean;
     companyIds: string[];
     companies: { id: string; name: string }[];
     canSelectCompanies: boolean;
 };
 
-// Recheck the entire selection and the expected active company inside every SQL data read.
+// Recheck the entire selection inside every SQL data read. Only the legacy pilot uses the header.
 // Reject a disappearing selection as a whole rather than quietly rendering a different company.
 function authorization(scope: Scope) {
-    return Prisma.sql`EXISTS (
+    return Prisma.sql`${scope.legacyCompanyId ? Prisma.sql`EXISTS (
         SELECT 1 FROM "User" u
         JOIN "UserCompany" uc ON uc."userId" = u."id" AND uc."companyId" = u."activeCompanyId"
         JOIN "Company" c ON c."id" = uc."companyId"
-        WHERE u."id" = ${scope.userId} AND u."activeCompanyId" = ${scope.activeCompanyId}
+        WHERE u."id" = ${scope.userId} AND u."activeCompanyId" = ${scope.legacyCompanyId}
             AND uc."isActive" AND c."isActive" AND c."deletedAt" IS NULL
-    ) AND ${scope.companyIds.length} = (
+    ) AND ` : Prisma.empty}${scope.companyIds.length} = (
         SELECT count(*) FROM "UserCompany" uc
         JOIN "Company" c ON c."id" = uc."companyId"
         WHERE uc."userId" = ${scope.userId} AND c."id" = ANY(${scope.companyIds}::text[])
@@ -42,7 +43,7 @@ const useCompletionDates = () => process.env.MRNODE_OVERVIEW_COMPLETION_DATES_EN
 
 function overviewSelection(scope: Scope, completionDates: boolean, fixtureExcluded?: string[]) {
     const guard = authorization(scope);
-    if (scope.companyIds.length > 1) return overviewCanonicalSelection({...scope,localAliasExcluded:fixtureExcluded}, guard, completionDates);
+    if (scope.companyIds.length > 1) return overviewCanonicalSelection({...scope, activeCompanyId: scope.legacyCompanyId ?? '', localAliasExcluded:fixtureExcluded}, guard, completionDates);
     return Prisma.sql`
         WITH selected AS (
             SELECT d."id", d."mrn", d."customsId", d."date", s."registeredDate",
@@ -122,6 +123,11 @@ export async function getPilotOverview(selection?: unknown, expectedActive?: unk
     if (!access) return null;
     const today = currentOverviewDay();
     const completionDates = useCompletionDates();
+    if (!access.companyIds.length) return {
+        contextId: access.contextId, companyIds: [], companies: [], canSelectCompanies: true,
+        hasMultipleCompanies: access.hasMultipleCompanies, today, firstDay: null, days: [], verified: [],
+        completionDates, lastCheckedAt: null,
+    };
     const fixtureExcluded = await readLocalAliasHiddenIds(access.email,access.companyIds);
     const date = overviewDate(completionDates);
     const [groups, coverage, status, completionNotice] = await Promise.all([
@@ -159,7 +165,7 @@ export async function getPilotOverview(selection?: unknown, expectedActive?: unk
     if (!status[0]?.allowed) return null;
     const data = groups.filter((row): row is OverviewDay => row.day !== null);
     const undatedCompleted = groups.find(row => row.day === null)?.count ?? 0;
-    return { companyId: access.activeCompanyId, companyIds: access.companyIds, companies: access.companies,
+    return { contextId: access.contextId, hasMultipleCompanies: access.hasMultipleCompanies, companyIds: access.companyIds, companies: access.companies,
         canSelectCompanies: access.rollout, today, firstDay: data[0]?.day ?? null, days: data,
         ...(completionDates ? { completionDates, undatedCompleted } : {}),
         ...(completionNotice ? { completionNotice } : {}),

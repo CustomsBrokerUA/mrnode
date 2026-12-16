@@ -82,8 +82,8 @@ describe.runIf(optedIn)('aggregate-based synthetic historical duplicate reconcil
         async function capture() {
             const archived=await archive.getDeclarationsPaginated(1,20,search,null,'desc','list61');
             const stats=await archive.getArchiveStatistics(search,'list61');
-            const dashboard=await overview.getPilotOverviewDeclarations(period,0,company,[company]);
-            const payments=await overview.getPilotOverviewPayments(period,company,[company]);
+            const dashboard=await overview.getPilotOverviewDeclarations(period,0,user,[company]);
+            const payments=await overview.getPilotOverviewPayments(period,user,[company]);
             const xlsx=async(preview=false)=>GET(new Request('http://localhost/api/archive/export-extended?'+new URLSearchParams({
                 ...search,companyIds:company,columns:'mrn',columnOrder:'mrn',...(preview?{preview:'1'}:{}),
             })));
@@ -131,7 +131,7 @@ describe.runIf(optedIn)('aggregate-based synthetic historical duplicate reconcil
         const octSearch={dateFrom:octRange.from,dateTo:octRange.to};
         const mixed=await archive.getDeclarationsPaginated(1,20,octSearch,null,'desc','list61',joint);
         expect(mixed.declarations.map(x=>x.id).sort()).toEqual(['scale-other','scale-standalone']);
-        const mixedDash=await overview.getPilotOverviewDeclarations(octRange,0,company,joint);
+        const mixedDash=await overview.getPilotOverviewDeclarations(octRange,0,user,joint);
         expect(mixedDash?.rows.map(x=>x.id).sort()).toEqual(['scale-other','scale-standalone']);
         const mixedFile=await GET(new Request('http://localhost/api/archive/export-extended?'+new URLSearchParams({
             ...octSearch,companyIds:joint.join(','),preview:'1',columns:'mrn',columnOrder:'mrn',
@@ -142,7 +142,7 @@ describe.runIf(optedIn)('aggregate-based synthetic historical duplicate reconcil
             payments:{ok:true,values:[{code:'028',cents:76508}],scanned:63,incomplete:1}});
         expect(during.rows).toEqual(before.rows);
         expect(during.rows).toHaveLength(124);
-        const oct=await overview.getPilotOverviewDeclarations({from:'2026-10-01',to:'2026-10-31'},0,company,[company]);
+        const oct=await overview.getPilotOverviewDeclarations({from:'2026-10-01',to:'2026-10-31'},0,user,[company]);
         expect(oct?.rows.map(r=>r.id)).toEqual(['scale-standalone']);
 
         expect(await rehearsal.undo(db,scope,key,'c'.repeat(64))).toEqual({ok:false,reason:'receipt-drift'});

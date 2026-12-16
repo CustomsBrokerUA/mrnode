@@ -35,7 +35,8 @@ describe('dashboard overview route entry', () => {
         getNotice.mockReset();
         getNotice.mockResolvedValue(null);
         getOverview.mockReset();
-        getOverview.mockResolvedValue({ companyId: 'fixture-company' });
+        vi.stubEnv('MRNODE_OVERVIEW_ROLLOUT_ENABLED', '0');
+        getOverview.mockResolvedValue({ contextId: 'fixture-company' });
     });
 
     it('renders the advice in its own slot before the overview and does not show an ineligible notice', async () => {
@@ -57,6 +58,12 @@ describe('dashboard overview route entry', () => {
     it('does not expose the old dashboard through a legacy view parameter', async () => {
         expect((await resolveDashboardEntry('classic'))?.type).toBe(PilotOverview);
         expect(getOverview).toHaveBeenCalledOnce();
+    });
+
+    it('does not silently switch to the header company when the released overview errors', async () => {
+        vi.stubEnv('MRNODE_OVERVIEW_ROLLOUT_ENABLED', '1');
+        getOverview.mockRejectedValue(new Error('fixture read failure'));
+        expect((await resolveDashboardEntry())?.type).toBe('section');
     });
 
     it('falls back to the classic dashboard when the overview is unavailable', async () => {
