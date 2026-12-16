@@ -1154,7 +1154,8 @@ export default function SettingsPageClient({
                 </div>}
                 {!companyInfo && <Card><CardContent className="pt-6 text-sm">
                     {requestedCompany ? 'Вибрана компанія недоступна. Перевірте доступ або виберіть іншу.'
-                        : 'Немає доступної компанії. Додайте її в розділі «Мої компанії».'}
+                        : companyOptions.length > 1 ? 'Виберіть компанію, щоб відкрити її налаштування.'
+                            : 'Немає доступної компанії. Додайте її в розділі «Мої компанії».'}
                     {requestedCompany && companyOptions.length === 1 && <Link href="/dashboard/settings?section=company" className={secondaryLinkClass}>
                         Відкрити {companyOptions[0].name}
                     </Link>}
