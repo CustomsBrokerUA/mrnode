@@ -49,6 +49,7 @@ export default function CompaniesPageClient({ pilotCompanyId, mobileCabinetRollo
   const [isLoadingOps, setIsLoadingOps] = useState(false);
   const router = useRouter();
   const [isPhone, setIsPhone] = useState(false);
+  const headerCompany = companies.find(company => company.isActiveCompany && !company.deletedAt);
   const mobilePilot = isPhone && (mobileCabinetRollout || (!!pilotCompanyId &&
     companies.some(company => company.id === pilotCompanyId && company.isActiveCompany && !company.deletedAt)));
 
@@ -317,8 +318,8 @@ export default function CompaniesPageClient({ pilotCompanyId, mobileCabinetRollo
         </div>
       </div>}
 
-      {companies.some(company => company.isActiveCompany && !company.deletedAt) && (
-        <Link href="/dashboard/settings?section=company"
+      {headerCompany && (
+        <Link href={`/dashboard/settings?section=company&company=${encodeURIComponent(headerCompany.id)}`}
           className="inline-flex min-h-11 items-center rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-brand-blue focus-visible:outline-2 focus-visible:outline-brand-teal dark:border-slate-700 dark:bg-slate-900 dark:text-brand-teal">
           Налаштування активної компанії
         </Link>
@@ -439,7 +440,7 @@ export default function CompaniesPageClient({ pilotCompanyId, mobileCabinetRollo
                   </div>
 
                   {!company.deletedAt && company.customsStatus && <div className="mb-4">
-                    <CompanyCustomsConnection status={company.customsStatus} active={company.isActiveCompany} role={company.role} />
+                    <CompanyCustomsConnection status={company.customsStatus} companyId={company.id} role={company.role} />
                   </div>}
 
                   {/* Actions */}

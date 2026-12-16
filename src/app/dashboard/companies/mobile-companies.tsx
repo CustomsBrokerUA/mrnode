@@ -82,7 +82,7 @@ export function MobileCompaniesList({ companies, onActivate, onMembers, onHistor
             </div>
           </div>
           {!company.deletedAt && company.customsStatus &&
-            <CompanyCustomsConnection status={company.customsStatus} active={company.isActiveCompany} role={company.role} showAction={false} />}
+            <CompanyCustomsConnection status={company.customsStatus} companyId={company.id} role={company.role} showAction={false} />}
           <div className={styles.actions}>
             {company.deletedAt ? (
               company.role === 'OWNER'
@@ -114,9 +114,9 @@ export function MobileCompaniesList({ companies, onActivate, onMembers, onHistor
               <div><dt>Синхронізацій</dt><dd>{selected.syncHistoryCount}</dd></div>
             </dl>
             {!selected.deletedAt && selected.customsStatus &&
-              <CompanyCustomsConnection status={selected.customsStatus} active={selected.isActiveCompany} role={selected.role} />}
-            {selected.isActiveCompany && !selected.deletedAt && <Link href="/dashboard/settings?section=company" className={styles.row} onClick={close}>
-              <Settings size={18} aria-hidden="true" /> Налаштування активної компанії
+              <CompanyCustomsConnection status={selected.customsStatus} companyId={selected.id} role={selected.role} />}
+            {!selected.deletedAt && <Link href={`/dashboard/settings?section=company&company=${encodeURIComponent(selected.id)}`} className={styles.row} onClick={close}>
+              <Settings size={18} aria-hidden="true" /> Налаштування компанії
             </Link>}
           </> : <>
             <button type="button" className={styles.row} onClick={() => setOpen({ id: selected.id, view: 'details' })}>Дані компанії</button>
