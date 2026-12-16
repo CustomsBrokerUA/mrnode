@@ -323,7 +323,7 @@ describe.runIf(enabled)('overview on isolated PostgreSQL',()=>{
             await db.declaration.deleteMany({where:{companyId,id:{startsWith:prefix}}});
         }
     });
-    it('uses an explicit selection independent of the header and applies each company’s EE setting', async () => {
+    it('uses an explicit selection independent of the header and excludes EE despite an old enabled setting', async () => {
         await db.userCompany.create({data:{userId,companyId:other,role:'MEMBER'}});
         await db.company.update({where:{id:companyId},data:{syncSettings:{showEeDeclarations:true}}});
         try {
@@ -331,9 +331,9 @@ describe.runIf(enabled)('overview on isolated PostgreSQL',()=>{
             expect(await overview.getPilotOverview()).toMatchObject({companyIds:[], days:[], hasMultipleCompanies:true});
             const selected = [companyId, other];
             const initial = await overview.getPilotOverview(selected, userId);
-            expect(initial?.days.map(d=>d.day)).toContain('2026-11-07');
-            expect(await overview.getPilotOverviewDeclarations(range,0,userId,selected)).toMatchObject({total:4});
-            expect(await overview.getPilotOverviewPayments(range,userId,selected)).toMatchObject({ok:true,scanned:4});
+            expect(initial?.days.map(d=>d.day)).not.toContain('2026-11-07');
+            expect(await overview.getPilotOverviewDeclarations(range,0,userId,selected)).toMatchObject({total:3});
+            expect(await overview.getPilotOverviewPayments(range,userId,selected)).toMatchObject({ok:true,scanned:3});
             await db.user.update({where:{id:userId},data:{activeCompanyId:other}});
             expect(await overview.getPilotOverview(selected, userId)).toEqual(initial);
         } finally {

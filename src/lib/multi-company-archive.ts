@@ -9,7 +9,6 @@ export interface MultiCompanyArchiveScope {
     email: string;
     showEeDeclarations: boolean;
     localAliasExcluded?: string[];
-    showEeCompanyIds?: string[];
 }
 
 export type MultiCompanyArchiveFilters = Partial<Record<
@@ -60,9 +59,7 @@ function selection(scope: MultiCompanyArchiveScope, filters: MultiCompanyArchive
     ];
     if (scope.localAliasExcluded?.length) conditions.push(Prisma.sql`NOT (d.id=ANY(${scope.localAliasExcluded}::text[]))`);
     if (overviewGuard) conditions.push(overviewGuard, Prisma.sql`d."status" = 'CLEARED'`);
-    if (overviewGuard && scope.showEeCompanyIds) {
-        conditions.push(Prisma.sql`(d."companyId" = ANY(${scope.showEeCompanyIds}::text[]) OR right(trim(coalesce(ds."declarationType", '')), 2) <> 'ЕЕ')`);
-    } else if (!scope.showEeDeclarations && overviewGuard) {
+    if (!scope.showEeDeclarations && overviewGuard) {
         conditions.push(Prisma.sql`right(trim(coalesce(ds."declarationType", '')), 2) <> 'ЕЕ'`);
     } else if (!scope.showEeDeclarations) conditions.push(Prisma.sql`(ds."declarationType" IS NULL OR ds."declarationType" NOT LIKE ${'%ЕЕ'})`);
     if (period.from || period.to) {

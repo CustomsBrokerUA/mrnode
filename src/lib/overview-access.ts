@@ -16,7 +16,7 @@ export async function getOverviewScope(selection?: unknown, expectedContext?: un
 
     const membership = { isActive: true, deletedAt: null, userCompanies: { some: { userId: user.id, isActive: true } } };
     const selected = selection as string[] | undefined;
-    const fields = { id: true, name: true, syncSettings: true } as const;
+    const fields = { id: true, name: true, syncSettings: !rollout } as const;
     const matches = rollout ? await db.company.findMany({
         where: {...membership, ...(selected ? {id: {in: selected}} : {})},
         select: fields,
@@ -33,15 +33,16 @@ export async function getOverviewScope(selection?: unknown, expectedContext?: un
     if (selected && matches.length !== selected.length) return null;
 
     const companies = selected || matches.length === 1 ? matches : [];
-    const showEeCompanyIds = companies.filter(c =>
-        (c.syncSettings as { showEeDeclarations?: boolean } | null)?.showEeDeclarations === true).map(c => c.id);
+    // The released overview excludes EE, regardless of legacy company settings.
+    const showEeDeclarations = !rollout &&
+        (companies[0]?.syncSettings as { showEeDeclarations?: boolean } | null)?.showEeDeclarations === true;
     return {
         companyIds: companies.map(c => c.id).sort(),
         contextId: rollout ? user.id : legacyCompanyId!,
         legacyCompanyId: legacyCompanyId ?? null,
         userId: user.id,
         email: user.email,
-        showEeCompanyIds,
+        showEeDeclarations,
         companies: companies.map(({id,name}) => ({id,name})),
         hasMultipleCompanies: !selected && matches.length > 1,
         rollout,

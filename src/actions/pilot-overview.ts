@@ -43,7 +43,7 @@ const useCompletionDates = () => process.env.MRNODE_OVERVIEW_COMPLETION_DATES_EN
 
 function overviewSelection(scope: Scope, completionDates: boolean, fixtureExcluded?: string[]) {
     const guard = authorization(scope);
-    if (scope.companyIds.length > 1) return overviewCanonicalSelection({...scope, activeCompanyId: scope.legacyCompanyId ?? '', showEeDeclarations: false, localAliasExcluded:fixtureExcluded}, guard, completionDates);
+    if (scope.companyIds.length > 1) return overviewCanonicalSelection({...scope, activeCompanyId: scope.legacyCompanyId ?? '', localAliasExcluded:fixtureExcluded}, guard, completionDates);
     return Prisma.sql`
         WITH selected AS (
             SELECT d."id", d."mrn", d."customsId", d."date", s."registeredDate",
@@ -53,7 +53,7 @@ function overviewSelection(scope: Scope, completionDates: boolean, fixtureExclud
             WHERE d."companyId" = ${scope.companyIds[0]} AND d."status" = 'CLEARED'
                 ${fixtureExcluded ? Prisma.sql`AND NOT (d.id = ANY(${fixtureExcluded}::text[]))` : Prisma.empty}
                 AND ${archiveVisibleSql(Prisma.sql`d."mrn"`, Prisma.sql`s."declarationType"`)}
-                AND (d."companyId" = ANY(${scope.showEeCompanyIds}::text[]) OR right(trim(coalesce(s."declarationType", '')), 2) <> 'ЕЕ')
+                AND (${scope.showEeDeclarations} OR right(trim(coalesce(s."declarationType", '')), 2) <> 'ЕЕ')
                 AND (${guard})
         )`;
 }
@@ -94,7 +94,7 @@ async function readCompletionNotice(access: Scope, fixtureExcluded?: string[]) {
             JOIN "DeclarationSummary" s ON s."declarationId"=d.id
             WHERE d.status='CLEARED' AND nullif(trim(d.mrn),'') IS NOT NULL
                 AND s."customsCompletedAt" IS NOT NULL AND ${detailXml}
-                AND (d."companyId" = ANY(${access.showEeCompanyIds}::text[]) OR right(trim(coalesce(s."declarationType",'')),2)<>'ЕЕ')
+                AND (${access.showEeDeclarations} OR right(trim(coalesce(s."declarationType",'')),2)<>'ЕЕ')
         ), classified AS (
             SELECT d.id, d."companyId", a.guid, nullif(upper(trim(d.mrn)),'') AS mrn,
                 CASE
