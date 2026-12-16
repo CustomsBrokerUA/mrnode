@@ -16,18 +16,18 @@ describe('company invitation screen', () => {
     beforeEach(() => vi.resetAllMocks());
 
     it('asks separately for acceptance but does not send a second code after invited registration', async () => {
-        mocks.accept.mockResolvedValue({ success: true });
+        mocks.accept.mockResolvedValue({ success: true, archiveHref: '/dashboard/archive?company=invited-company' });
         render(<InviteClient token="test-invite" data={{ ...recipient, verifiedDuringRegistration: true }} />);
         expect(screen.queryByLabelText('Код із листа')).not.toBeInTheDocument();
         expect(screen.getByText(/Пошту вже підтверджено/)).toBeInTheDocument();
         expect(mocks.accept).not.toHaveBeenCalled();
         fireEvent.click(screen.getByRole('button', { name: 'Прийняти запрошення' }));
-        await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith('/dashboard/archive'));
+        await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith('/dashboard/archive?company=invited-company'));
         expect(mocks.send).not.toHaveBeenCalled();
     });
 
     it('uses a numeric, paste-friendly field for a standalone invitation', async () => {
-        mocks.accept.mockResolvedValue({ success: true });
+        mocks.accept.mockResolvedValue({ success: true, archiveHref: '/dashboard/archive?company=invited-company' });
         render(<InviteClient token="test-invite" data={recipient} />);
         const field = screen.getByLabelText('Код із листа');
         expect(field).toHaveAttribute('inputmode', 'numeric');
@@ -49,4 +49,14 @@ it('lets a different signed-in account change login without losing the invitatio
     render(<InviteClient token="ordinary-invite" data={{ ...recipient, mode: 'other', needsEmailCode: false }} />);
     expect(screen.getByRole('link', { name: 'Змінити акаунт' })).toHaveAttribute('href',
         '/api/auth/signout?callbackUrl=' + encodeURIComponent('/login?invite=ordinary-invite'));
+});
+
+
+it('keeps a rejected or expired invitation on the same page', async () => {
+    mocks.replace.mockClear();
+    mocks.accept.mockResolvedValue({ error: 'Запрошення більше не активне.' });
+    render(<InviteClient token="expired-invite" data={{ ...recipient, needsEmailCode: false }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Прийняти запрошення' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Запрошення більше не активне.');
+    expect(mocks.replace).not.toHaveBeenCalled();
 });

@@ -26,13 +26,13 @@ export function InviteClient({ data, token }: { data: InviteData; token: string 
     const legacyCode = data.legacyCodeInFlight && !sent;
     const switchUrl = `/api/auth/signout?callbackUrl=${encodeURIComponent(`/login?invite=${token}`)}`;
 
-    async function run(action: () => Promise<{ error?: string }>, next: () => void) {
+    async function run<T extends { error?: string }>(action: () => Promise<T>, next: (result: T) => void) {
         setPending(true);
         setError("");
         try {
             const result = await action();
             if (result.error) setError(result.error);
-            else next();
+            else next(result);
         } catch {
             setError("Не вдалося виконати дію. Спробуйте ще раз.");
         } finally {
@@ -42,9 +42,10 @@ export function InviteClient({ data, token }: { data: InviteData; token: string 
 
     function join(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
-        void run(() => acceptInvitation(token, code, true), () => {
+        void run(() => acceptInvitation(token, code, true), (result) => {
+            if (!('success' in result) || !result.success) return;
             setDone(true);
-            router.replace("/dashboard/archive");
+            router.replace(result.archiveHref ?? "/dashboard/archive");
         });
     }
 

@@ -3,11 +3,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { InboxNotification } from '@/lib/notification-inbox';
 import NotificationsPopover from './notifications-popover';
 
-const mock = vi.hoisted(() => ({ fetch: vi.fn(), dismiss: vi.fn(), read: vi.fn(), respond: vi.fn(), refresh: vi.fn(),
+const mock = vi.hoisted(() => ({ fetch: vi.fn(), dismiss: vi.fn(), read: vi.fn(), respond: vi.fn(), refresh: vi.fn(), push: vi.fn(),
     toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@/actions/notifications', () => ({ getUserNotifications: mock.fetch, dismissNotification: mock.dismiss,
     markNotificationAsRead: mock.read, respondToNotificationInvitation: mock.respond }));
-vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: mock.refresh }), usePathname: () => '/dashboard' }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: mock.refresh, push: mock.push }), usePathname: () => '/dashboard' }));
 vi.mock('sonner', () => ({ toast: mock.toast }));
 
 const invite: InboxNotification = {
@@ -73,4 +73,19 @@ it.each([false, true])('shows a grouped declaration card with a scoped archive l
     expect(screen.getByText('Компанія Альфа')).toBeVisible();
     expect(screen.getByRole('link',{name:'Відкрити архів'})).toHaveAttribute('href',archiveHref);
     expect(screen.queryByRole('button',{name:'Прийняти'})).not.toBeInTheDocument();
+});
+
+
+it.each([false, true])('opens the accepted company archive from the bell on mobile=%s', async (mobileSheet) => {
+    // The accepted company is the server's result, not data from the notification card or header.
+    const archiveHref = '/dashboard/archive?company=new-company';
+    mock.fetch.mockResolvedValue({ notifications: [invite], unreadCount: 1, hasMore: false });
+    mock.respond.mockResolvedValue({ success: true, archiveHref });
+    render(<NotificationsPopover mobileSheet={mobileSheet} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Сповіщення: непрочитаних 1' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Прийняти' }));
+    expect(await screen.findByRole('button', { name: 'Сповіщення: непрочитаних 1', expanded: false })).toBeVisible();
+    expect(mock.respond).toHaveBeenCalledExactlyOnceWith(invite.id, 'accept');
+    expect(mock.push).toHaveBeenCalledExactlyOnceWith(archiveHref);
+    expect(mock.refresh).not.toHaveBeenCalled();
 });

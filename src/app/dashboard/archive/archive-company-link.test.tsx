@@ -5,10 +5,10 @@ import { archiveCompanyHref, readArchiveCompanyLink } from '@/lib/archive-compan
 import ArchivePage from './page';
 
 const fixtures = vi.hoisted(() => ({
-    allow: vi.fn(), rows: vi.fn(), notice: vi.fn(), legacy: vi.fn(),
+    context: vi.fn(), allow: vi.fn(), rows: vi.fn(), notice: vi.fn(), legacy: vi.fn(),
 }));
 vi.mock('server-only', () => ({}));
-vi.mock('@/lib/archive-form-pilot-access', () => ({getArchiveFormContext: async () => ({companyId:'header-only'})}));
+vi.mock('@/lib/archive-form-pilot-access', () => ({getArchiveFormContext: fixtures.context}));
 vi.mock('@/lib/archive-form-pilot', () => ({isArchiveFormRolloutEnabled: () => true}));
 vi.mock('@/auth', () => ({auth: async () => ({user: {id:'a-user', email:'fixture@example.test'}})}));
 vi.mock('@/lib/company-access', () => ({filterAllowedCompanyIds: fixtures.allow}));
@@ -24,6 +24,7 @@ async function content(query: {company?: string | string[]; notice?: string}) {
 
 beforeEach(() => {
     vi.resetAllMocks();
+    fixtures.context.mockResolvedValue({companyId: "header-only"});
     fixtures.allow.mockImplementation(async (ids: string[]) => ids);
     fixtures.rows.mockResolvedValue({declarations:[], total: 0,totalPages:0});
 });
@@ -56,4 +57,16 @@ it('keeps allowed notification links and leaves the ordinary archive unchanged',
     const ordinary = await content({});
     expect(ordinary.props.initialCompanyIds).toBeUndefined();
     expect(fixtures.rows).toHaveBeenLastCalledWith(1,20,{},null,'desc','list61',['header-only'],false);
+});
+
+
+it('opens a permitted company link without a header selection, but still denies revoked access', async () => {
+    fixtures.context.mockResolvedValue(null);
+    const page = await content({company: 'just-joined'});
+    expect(page.props.initialCompanyIds).toEqual(['just-joined']);
+    expect(fixtures.rows).toHaveBeenCalledExactlyOnceWith(1,20,{},null,'desc','list61',['just-joined'],true);
+    fixtures.allow.mockResolvedValueOnce([]);
+    await content({company: 'just-joined'});
+    expect(fixtures.rows).toHaveBeenCalledTimes(1);
+    expect(fixtures.legacy).not.toHaveBeenCalled();
 });
