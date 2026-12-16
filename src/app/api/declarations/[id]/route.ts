@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { auth } from '@/auth';
 import { db } from '@/lib/db';
+import { archiveVisibleDeclaration } from '@/lib/archive-visibility';
 
 export const dynamic = 'force-dynamic';
 const privacy = { headers: { 'Cache-Control': 'private, no-store' } };
@@ -19,6 +20,7 @@ export async function GET(
   const declaration = await db.declaration.findFirst({
     where: {
       id,
+      ...archiveVisibleDeclaration,
       company: {
         userCompanies: {
           some: {

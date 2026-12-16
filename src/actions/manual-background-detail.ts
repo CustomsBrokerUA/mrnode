@@ -3,6 +3,7 @@
 import { Prisma } from '@prisma/client';
 import { auth } from '@/auth';
 import { db } from '@/lib/db';
+import { archiveVisibleDeclaration, archiveVisibleSql } from '@/lib/archive-visibility';
 import { getBackgroundSyncCompanyWhere } from '@/lib/background-sync-config';
 import { getBackgroundSyncHistoryFloor, getBackgroundSyncToday } from '@/lib/background-sync-policy';
 import { findDeletedDeclaration, lockDeclarationChanges } from '@/lib/deleted-declarations';
@@ -30,14 +31,13 @@ async function allowedCompany(
         id: companyId, isActive: true, deletedAt: null,
         ...(!explicit && { activeUsers: { some: { id: userId } } }),
         userCompanies: { some: { userId, isActive: true, role: { in: MANUAL_DETAIL_ROLES } } },
-    }] }, select: { id: true, name: true, syncSettings: true, ...manualCredentialSelect } });
+    }] }, select: { id: true, name: true, ...manualCredentialSelect } });
 }
 function ranges(now: Date) {
     const floor = getBackgroundSyncHistoryFloor(now);
     const today = getBackgroundSyncToday(now);
     return { floor, today };
 }
-const showEe = (x: unknown) => !!x && typeof x === 'object' && (x as {showEeDeclarations?:unknown}).showEeDeclarations === true;
 
 export async function listMissingAutomaticDetails(mrn = "", selectedCompanyId?: string) {
     if (typeof mrn !== "string" || mrn.length > 128 ||
@@ -65,7 +65,7 @@ export async function listMissingAutomaticDetails(mrn = "", selectedCompanyId?: 
                     AND NOT EXISTS (SELECT 1 FROM ambiguous_guid a WHERE a.guid=lower(d."customsId"))
                     AND d.date >= ${floor}::date AND d.date < ${today}::date + INTERVAL '1 day'
                     ${needle ? Prisma.sql`AND upper(trim(d.mrn))=${needle}` : Prisma.empty}
-                    AND (${showEe(company.syncSettings)} OR right(trim(coalesce(s."declarationType",'')),2)<>'ЕЕ')
+                    AND ${archiveVisibleSql(Prisma.sql`d."mrn"`, Prisma.sql`s."declarationType"`)}
                     AND CASE WHEN d."xmlData" IS NULL THEN true WHEN octet_length(d."xmlData")>65536 THEN false
                         ELSE (d."xmlData" ~ '^[[:space:]]*$' OR (
                           d."xmlData" ~ ${'^[[:space:]]*[{][[:space:]]*"data60_1"[[:space:]]*:'}
@@ -100,11 +100,10 @@ export async function queueSingleAutomaticDetail(companyId: string, declarationI
             if (!company) return notAvailable;
             if (!hasManualDetailCredentialProof(company,now)) return {ok:false,message:'Спочатку перевірте доступ компанії до митниці.'} as const;
             const {floor,today} = ranges(now);
-            const row = await tx.declaration.findFirst({ where:{id:declarationId,companyId,status:'CLEARED'},
-                select:{customsId:true,mrn:true,date:true,xmlData:true,summary:{select:{declarationType:true}}} });
+            const row = await tx.declaration.findFirst({ where:{id:declarationId,companyId,status:'CLEARED', ...archiveVisibleDeclaration},
+                select:{customsId:true,mrn:true,date:true,xmlData:true} });
             const priorityDay = row?.date.toISOString().slice(0,10) ?? '';
             if (!row || priorityDay < floor || priorityDay > today || !row.mrn?.trim() || !validGuid(row.customsId) || !definitelyMissingDetail(row.xmlData) ||
-                (!showEe(company.syncSettings) && row.summary?.declarationType?.trim().endsWith('ЕЕ')) ||
                 await findDeletedDeclaration(tx,companyId,row)) return {ok:false,message:'Не знайдено декларацію без деталей у доступному періоді.'} as const;
             const guid = row.customsId;
             const [{ matches }] = await tx.$queryRaw<[{matches:number}]>`
