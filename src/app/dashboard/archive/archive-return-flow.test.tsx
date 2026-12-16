@@ -45,9 +45,9 @@ vi.mock('@/actions/declarations', () => ({
     deleteDeclaration: mocks.deleteOne, deleteDeclarationsByIds: mocks.deleteRows, deleteDeclarationsByPeriod: mocks.deletePeriod,
 }));
 vi.mock('@/actions/excel-preferences', () => ({ getExcelPreference: mocks.excelPreference }));
-vi.mock('@/actions/company-settings', () => ({
-    getArchiveStatsSettings: vi.fn(async () => ({ success: false })),
-    updateArchiveStatsSettings: vi.fn(),
+vi.mock('@/actions/archive-card-preferences', () => ({
+    getArchiveCardPreference: vi.fn(async () => ({ ok: false })),
+    saveArchiveCardPreference: vi.fn(),
 }));
 vi.mock('@/actions/companies', () => ({
     getUserCompanies: mocks.companies,

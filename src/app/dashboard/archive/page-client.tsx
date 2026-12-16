@@ -10,7 +10,7 @@ import { Search, FileSpreadsheet, Settings2, Eye, Trash2, Calendar, ChevronLeft,
 // No router needed - all state is client-side
 import { getArchiveStatistics } from "@/actions/declarations";
 import { getDeclarationsPaginated } from "@/actions/declarations";
-import { getArchiveStatsSettings, updateArchiveStatsSettings } from "@/actions/company-settings";
+import { getArchiveCardPreference, saveArchiveCardPreference } from "@/actions/archive-card-preferences";
 import { Declaration, DeclarationWithRawData, SortColumn } from './types';
 import { getExcelPreference } from '@/actions/excel-preferences';
 import { applyExcelPreset, readBrowserExcelPreset } from '@/lib/excel-preset';
@@ -250,6 +250,9 @@ export default function ArchivePageClient({
 
     // Statistics settings state
     const [showStatsSettings, setShowStatsSettings] = useState(false);
+    const [statsSettingsReady, setStatsSettingsReady] = useState(false);
+    const [statsSettingsLoading, setStatsSettingsLoading] = useState(Boolean(archiveReturnUserId));
+    const [statsSettingsPersistent, setStatsSettingsPersistent] = useState(true);
     // Always initialize with defaults to avoid hydration mismatch
     const [statsSettings, setStatsSettings] = useState<{ [key: string]: boolean }>(DEFAULT_STATS_SETTINGS);
 
@@ -286,24 +289,33 @@ export default function ArchivePageClient({
     }, []);
 
     useEffect(() => {
+        if (!archiveReturnUserId) return;
         let cancelled = false;
-        (async () => {
-            const res = await getArchiveStatsSettings();
-            if (!res?.success || !res.settings) return;
-            if (cancelled) return;
-            setStatsSettings({ ...DEFAULT_STATS_SETTINGS, ...res.settings });
-        })();
+        void getArchiveCardPreference(archiveReturnUserId).then(result => {
+            if (cancelled || !result.ok) return;
+            setStatsSettings(result.settings);
+            setStatsSettingsPersistent(result.persistent);
+            setStatsSettingsReady(true);
+        }).catch(() => { /* Keep defaults; opening settings offers a retry. */ })
+            .finally(() => { if (!cancelled) setStatsSettingsLoading(false); });
         return () => { cancelled = true; };
-    }, []);
+    }, [archiveReturnUserId]);
 
-    const handleStatsSettingsChange = useCallback((settings: { [key: string]: boolean }) => {
-        setStatsSettings(settings);
-        try {
-            void updateArchiveStatsSettings(settings);
-        } catch {
-            // ignore
+    const loadStatsSettings = useCallback(async () => {
+        const result = await getArchiveCardPreference(archiveReturnUserId);
+        if (result.ok) {
+            setStatsSettings(result.settings);
+            setStatsSettingsPersistent(result.persistent);
+            setStatsSettingsReady(true);
         }
-    }, []);
+        return result;
+    }, [archiveReturnUserId]);
+
+    const handleStatsSettingsChange = useCallback(async (settings: { [key: string]: boolean }) => {
+        const result = await saveArchiveCardPreference(archiveReturnUserId, settings);
+        if (result.ok) setStatsSettings(result.settings);
+        return result;
+    }, [archiveReturnUserId]);
     const loadingExcelPreference = useRef(false);
     const [isLoadingExcelPreference, setIsLoadingExcelPreference] = useState(false);
 
@@ -1960,6 +1972,10 @@ export default function ArchivePageClient({
                 isOpen={showStatsSettings}
                 onClose={() => setShowStatsSettings(false)}
                 statsSettings={statsSettings}
+                isReady={statsSettingsReady}
+                isLoading={statsSettingsLoading}
+                isPersistent={statsSettingsPersistent}
+                onLoad={loadStatsSettings}
                 onSettingsChange={handleStatsSettingsChange}
             />
 

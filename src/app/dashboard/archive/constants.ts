@@ -10,21 +10,7 @@ export const statusLabels = {
     REJECTED: "Помилка",
 };
 
-export const DEFAULT_STATS_SETTINGS = {
-    total: true,
-    customsValue: true,
-    invoiceValue: true,
-    totalItems: true,
-    topConsignors: false,
-    topConsignees: false,
-    topRepresentatives: false,
-    topCarriers: false,
-    topBanks: false,
-    topContractHolders: true,
-    topHSCodes: true,
-    topDeclarationTypes: true,
-    topCustomsOffices: true,
-};
+export { DEFAULT_STATS_SETTINGS } from "@/lib/archive-card-settings";
 
 export const DEFAULT_EXPORT_COLUMNS = {
     mdNumber: true,
