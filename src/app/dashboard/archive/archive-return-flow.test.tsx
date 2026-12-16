@@ -514,3 +514,37 @@ it('does not replace a linked archive scope revoked before client hydration', as
     expect(screen.getByRole('link',{name:'Відкрити архів і вибрати компанії'})).toHaveAttribute('href','/dashboard/archive');
     expect(mocks.page).not.toHaveBeenCalled();
 });
+
+it('waits for the archive selection, exports that scope, and never falls back to the header on reset', async () => {
+    vi.stubGlobal('matchMedia', vi.fn((media:string) => ({
+        matches: false, media, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    })));
+    mocks.companies.mockResolvedValue({success:true,companies:[
+        {id:'fixture-company',name:'Компанія А',edrpou:'00000000'},
+        {id:'fixture-client',name:'Компанія Б',edrpou:'00000001'},
+    ]});
+    mocks.page.mockResolvedValue({declarations:[],total:0,totalPages:0});
+    mocks.excelPreference.mockResolvedValue({ok:true,storage:'account',preset:null});
+    const request = vi.fn(async (_url:string) => Response.json({found:0,ready:0,skipped:0,selection:'a'.repeat(64)}));
+    vi.stubGlobal('fetch',request);
+    render(<Archive declarations={[]} total={0} totalPages={0}
+        archiveReturnUserId="fixture-owner" independentCompanyScope archiveFormPilot archiveFormRollout />);
+    await screen.findByText(/Оберіть компанії, щоб переглянути/);
+    expect(mocks.page).not.toHaveBeenCalled();
+    const exportButton = screen.getAllByRole('button',{name:'Експорт в Excel'})[0];
+    expect(exportButton).toBeDisabled();
+    fireEvent.click(screen.getByRole('button',{name:/Фільтр компаній/}));
+    expect(screen.queryByRole('button',{name:'Тільки активна'})).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button',{name:/^Всі$/}));
+    await waitFor(() => expect(mocks.page.mock.lastCall?.slice(6)).toEqual([['fixture-company','fixture-client'],true]));
+    fireEvent.click(exportButton);
+    await waitFor(() => expect(request.mock.calls.length).toBeGreaterThan(0));
+    const query = new URL(request.mock.calls[0][0],location.origin).searchParams;
+    expect(query.get('scope')).toBe('selected');
+    expect(query.get('companyIds')).toBe('fixture-company,fixture-client');
+    fireEvent.click(screen.getByRole('button',{name:'До архіву'}));
+    fireEvent.click(screen.getByRole('button',{name:/^Скинути$/}));
+    expect(await screen.findByText(/Оберіть компанії, щоб переглянути/)).toBeVisible();
+    expect(exportButton).toBeDisabled();
+    expect(mocks.page.mock.calls.every(args => args[6]?.length && args[7] === true)).toBe(true);
+});

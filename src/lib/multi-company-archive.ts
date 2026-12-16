@@ -71,6 +71,7 @@ function selection(scope: MultiCompanyArchiveScope, filters: MultiCompanyArchive
         const value = filters[key];
         if (value) conditions.push(Prisma.sql`${archiveParties[key]} ILIKE ${pattern(value)}`);
     }
+    if (filters.customsOffice) conditions.push(Prisma.sql`ds."customsOffice" ILIKE ${pattern(filters.customsOffice)}`);
     if (filters.currency && filters.currency !== 'all')
         conditions.push(Prisma.sql`(ds."currency" = ${filters.currency} OR ds."invoiceCurrency" = ${filters.currency})`);
     const types = filters.declarationType?.split(',').map(s => s.trim()).filter(Boolean);
@@ -174,7 +175,7 @@ export async function readCompanyScopedArchivePage(
 
 export async function readMultiCompanyExportIds(scope: MultiCompanyArchiveScope, filters: MultiCompanyArchiveFilters, fixedCalendar: boolean) {
     const result = await db.$queryRaw<{ id: string }[]>(Prisma.sql`
-        ${selection(scope, filters, archivePeriod(filters, fixedCalendar))}
+        ${selection(scope, filters, archivePeriod(filters, fixedCalendar), undefined, false, scope.companyIds.length > 1)}
         SELECT "id" FROM selected ORDER BY "date" DESC, "id" DESC
     `);
     return result.map(r => r.id);
@@ -202,7 +203,7 @@ export async function readMultiCompanyArchiveStatistics(scope: MultiCompanyArchi
                 GROUP BY ${field} ORDER BY count DESC, ${field} LIMIT 10) t), '[]'::jsonb) AS ${Prisma.raw('"' + alias + '"')}
     `);
     const [result] = await db.$queryRaw<MultiCompanyStatistics[]>(Prisma.sql`
-        ${selection(scope, filters, archivePeriod(filters, fixedCalendar))}
+        ${selection(scope, filters, archivePeriod(filters, fixedCalendar), undefined, false, scope.companyIds.length > 1)}
         SELECT ${aggregate},
             jsonb_build_object(
                 'CLEARED', count(*) FILTER (WHERE "status" = 'CLEARED'),

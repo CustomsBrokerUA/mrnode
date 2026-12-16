@@ -35,7 +35,9 @@ it('links and seeds the same exact companies rather than the header company', as
     const page = await content({company:['scope-b','scope-c']});
     expect(fixtures.rows).toHaveBeenCalledExactlyOnceWith(1,20,{},null,'desc','list61',['scope-b','scope-c'],true);
     expect(page.props.initialCompanyIds).toEqual(['scope-b','scope-c']);
-    expect(page.props.activeCompanyId).toBe('header-only');
+    expect(page.props.activeCompanyId).toBeUndefined();
+    expect(page.props.independentCompanyScope).toBe(true);
+    expect(fixtures.context).not.toHaveBeenCalled();
 });
 
 it('does not fetch another company for a malformed, revoked, or ambiguous link', async () => {
@@ -49,14 +51,16 @@ it('does not fetch another company for a malformed, revoked, or ambiguous link',
     expect(fixtures.legacy).not.toHaveBeenCalled();
 });
 
-it('keeps allowed notification links and leaves the ordinary archive unchanged', async () => {
+it('keeps allowed notification links and does not seed an ordinary visit from the header', async () => {
     fixtures.notice.mockResolvedValue('notice-company');
     const page = await content({notice:'fixture-notice'});
     expect(page.props.initialCompanyIds).toEqual(['notice-company']);
     expect(fixtures.rows).toHaveBeenLastCalledWith(1,20,{},null,'desc','list61',['notice-company'],true);
     const ordinary = await content({});
     expect(ordinary.props.initialCompanyIds).toBeUndefined();
-    expect(fixtures.rows).toHaveBeenLastCalledWith(1,20,{},null,'desc','list61',['header-only'],false);
+    expect(ordinary.props.independentCompanyScope).toBe(true);
+    expect(ordinary.props.declarations).toEqual([]);
+    expect(fixtures.rows).toHaveBeenCalledTimes(1);
 });
 
 

@@ -1,6 +1,8 @@
 'use server';
 
 import { auth } from "@/auth";
+import { isArchiveFormRolloutEnabled } from "@/lib/archive-form-pilot";
+import { readArchiveCompanyLink } from "@/lib/archive-company-link";
 import { readLocalAliasHiddenIds } from "@/lib/local-alias-read-pilot";
 import { db } from "@/lib/db";
 import { isReportDatesFiltersPilot } from "@/lib/report-dates-filters-pilot";
@@ -145,51 +147,32 @@ export async function getDeclarationsPaginated(
         return { declarations: [], total: 0, page, pageSize, totalPages: 0 };
     }
 
-    // Використовувати activeCompanyId замість user.company
+    const independent = requireExactCompanies === true && isArchiveFormRolloutEnabled();
     const { getActiveCompanyWithAccess, filterAllowedCompanyIds } = await import("@/lib/company-access");
-    const access = await getActiveCompanyWithAccess();
+    const scopeUnavailable = { declarations: [], total: 0, page, pageSize, totalPages: 0, scopeUnavailable: true as const };
+    const explicitIds = independent ? readArchiveCompanyLink(companyIds) : undefined;
+    if (independent && !explicitIds?.length) return scopeUnavailable;
+    const access = independent ? null : await getActiveCompanyWithAccess();
 
-    // Fallback: if active company isn't resolved by helper (e.g. session missing activeCompanyId),
-    // determine it via relation query (same principle as getDeclarations()).
-    let effectiveCompanyId: string | null = access.success && access.companyId ? access.companyId : null;
-    if (!effectiveCompanyId) {
-        try {
-            const activeLink = await db.userCompany.findFirst({
-                where: {
-                    user: { email: session.user.email },
-                    isActive: true,
-                    company: { deletedAt: null },
-                },
-                select: { companyId: true },
-            });
-            effectiveCompanyId = activeLink?.companyId || null;
-        } catch {
-            effectiveCompanyId = null;
-        }
+    // Keep the old path for callers outside the released archive.
+    let effectiveCompanyId = independent ? '' : (access?.success && access.companyId ? access.companyId : '');
+    if (!independent && !effectiveCompanyId) {
+        const activeLink = await db.userCompany.findFirst({
+            where: { user: { email: session.user.email }, isActive: true, company: { deletedAt: null } },
+            select: { companyId: true },
+        }).catch(() => null);
+        effectiveCompanyId = activeLink?.companyId ?? '';
     }
-
-    if (!effectiveCompanyId) {
-        return { declarations: [], total: 0, page, pageSize, totalPages: 0 };
-    }
-
-    const showEeDeclarations = await getShowEeDeclarationsForCompany(effectiveCompanyId);
-
-    // Determine which companies to query
+    if (!independent && !effectiveCompanyId) return { declarations: [], total: 0, page, pageSize, totalPages: 0 };
+    const showEeDeclarations = !independent && await getShowEeDeclarationsForCompany(effectiveCompanyId);
     let targetCompanyIds: string[];
-
-    if (companyIds && companyIds.length > 0) {
-        const allowedIds = await filterAllowedCompanyIds(companyIds);
-
-        if (requireExactCompanies && new Set(allowedIds).size !== new Set(companyIds).size) {
-            return { declarations: [], total: 0, page, pageSize, totalPages: 0, scopeUnavailable: true as const };
-        }
-        if (allowedIds.length === 0) {
-            return { declarations: [], total: 0, page, pageSize, totalPages: 0 };
-        }
-
+    const requestedIds = explicitIds ?? companyIds;
+    if (requestedIds?.length) {
+        const allowedIds = await filterAllowedCompanyIds(requestedIds);
+        if (requireExactCompanies && !requestedIds.every(id => allowedIds.includes(id))) return scopeUnavailable;
+        if (!allowedIds.length) return { declarations: [], total: 0, page, pageSize, totalPages: 0 };
         targetCompanyIds = allowedIds;
     } else {
-        // Default to active company only
         targetCompanyIds = [effectiveCompanyId];
     }
 
@@ -416,7 +399,7 @@ export async function getDeclarationsPaginated(
             }
         } : false,
     } satisfies Prisma.DeclarationSelect;
-    const companyScoped = new Set(targetCompanyIds).size > 1 ||
+    const companyScoped = independent || new Set(targetCompanyIds).size > 1 ||
         (activeTab === 'list61' && (sortColumn === null || sortColumn === 'registeredDate'))
         ? { companyIds: targetCompanyIds, activeCompanyId: effectiveCompanyId, email: session.user.email, showEeDeclarations, localAliasExcluded:pilot }
         : null;
@@ -437,6 +420,7 @@ export async function getDeclarationsPaginated(
         ]);
     }
 
+    if (independent && (await filterAllowedCompanyIds(targetCompanyIds)).length !== targetCompanyIds.length) return scopeUnavailable;
     const totalPages = Math.ceil(total / pageSize);
 
     return {
@@ -473,12 +457,27 @@ export async function getArchiveStatistics(
         searchTerm?: string;
     } = {},
     activeTab: 'list60' | 'list61' = 'list60',
-    companyIds?: string[]
+    companyIds?: string[],
+    requireExactCompanies = false
 ) {
     const session = await auth();
 
     if (!session || !session.user || !session.user.email) {
         return null;
+    }
+
+    if (requireExactCompanies === true && isArchiveFormRolloutEnabled()) {
+        const requested = readArchiveCompanyLink(companyIds);
+        if (!requested?.length) return null;
+        const { filterAllowedCompanyIds } = await import("@/lib/company-access");
+        if ((await filterAllowedCompanyIds(requested)).length !== requested.length) return null;
+        const fixedCalendar = Boolean((filters.dateFrom || filters.dateTo) && await isReportDatesFiltersPilot(requested));
+        const hidden = await readLocalAliasHiddenIds(session.user.email, requested);
+        const data = await readMultiCompanyArchiveStatistics({
+            companyIds: requested, activeCompanyId: '', email: session.user.email,
+            showEeDeclarations: false, localAliasExcluded: hidden,
+        }, filters, fixedCalendar);
+        return (await filterAllowedCompanyIds(requested)).length === requested.length ? data : null;
     }
 
     // Використовувати activeCompanyId замість user.company
@@ -1120,7 +1119,8 @@ export async function getArchiveAutocompleteSuggestions(
     } = {},
     companyIds?: string[],
     limit: number = 10,
-    allowInitialOptions: boolean = false
+    allowInitialOptions: boolean = false,
+    requireExactCompanies = false
 ): Promise<string[]> {
     const session = await auth();
 
@@ -1136,28 +1136,16 @@ export async function getArchiveAutocompleteSuggestions(
     const safeLimit = Number.isFinite(limit) ? Math.min(Math.max(Math.floor(limit), 1), 20) : 10;
 
     const { getActiveCompanyWithAccess, filterAllowedCompanyIds } = await import("@/lib/company-access");
-    const access = await getActiveCompanyWithAccess();
-
-    if (!access.success || !access.companyId) {
-        return [];
-    }
-
-    const showEeDeclarations = await getShowEeDeclarationsForCompany(access.companyId);
-
-    let targetCompanyIds: string[];
-    if (companyIds && companyIds.length > 0) {
-        const allowedIds = await filterAllowedCompanyIds(companyIds);
-        if (allowedIds.length === 0) {
-            return [];
-        }
-        targetCompanyIds = allowedIds;
-    } else {
-        targetCompanyIds = [access.companyId];
-    }
-
-    const baseDeclarationWhere: any = {
-        companyId: targetCompanyIds.length === 1 ? targetCompanyIds[0] : { in: targetCompanyIds },
-    };
+    const independent = requireExactCompanies === true && isArchiveFormRolloutEnabled();
+    const requested = independent ? readArchiveCompanyLink(companyIds) : companyIds;
+    const access = independent ? null : await getActiveCompanyWithAccess();
+    if (independent ? !requested?.length : !access?.success || !access.companyId) return [];
+    const showEeDeclarations = !independent && await getShowEeDeclarationsForCompany(access!.companyId!);
+    const targetCompanyIds = requested?.length ? await filterAllowedCompanyIds(requested) : [access!.companyId!];
+    if (!targetCompanyIds.length || (independent && !requested!.every(id => targetCompanyIds.includes(id)))) return [];
+    const baseDeclarationWhere: Prisma.DeclarationWhereInput = independent
+        ? multiCompanyHydrationFilter({ companyIds: targetCompanyIds, email: session.user.email, activeCompanyId: '', showEeDeclarations: false })
+        : { companyId: targetCompanyIds.length === 1 ? targetCompanyIds[0] : { in: targetCompanyIds } };
 
     const summaryWhere: any = { declaration: { ...baseDeclarationWhere, ...archiveVisibleDeclaration } };
 
@@ -1350,6 +1338,7 @@ export async function getArchiveAutocompleteSuggestions(
             orderBy: { hsCode: 'asc' },
         });
 
+        if (independent && (await filterAllowedCompanyIds(targetCompanyIds)).length !== targetCompanyIds.length) return [];
         return (hs || []).map(x => x.hsCode).filter(Boolean);
     }
 
@@ -1379,6 +1368,7 @@ export async function getArchiveAutocompleteSuggestions(
         orderBy: { [summaryField]: 'asc' } as Record<typeof summaryField, 'asc'>,
     });
 
+    if (independent && (await filterAllowedCompanyIds(targetCompanyIds)).length !== targetCompanyIds.length) return [];
     return rows.map(row => row[summaryField]).filter((value): value is string => !!value);
 }
 

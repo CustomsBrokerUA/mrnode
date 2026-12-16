@@ -56,6 +56,7 @@ interface ArchivePageClientProps {
     activeTab?: 'list60' | 'list61';
     statistics?: ArchiveStatistics | null;
     activeCompanyId?: string;
+    independentCompanyScope?: boolean;
     archiveFormPilot?: boolean;
     archiveFormRollout?: boolean;
     archiveReturnUserId?: string;
@@ -70,6 +71,7 @@ export default function ArchivePageClient({
     archiveFormRollout = false,
     archiveReturnUserId = '',
     initialCompanyIds,
+    independentCompanyScope = false,
     activeCompanyId = ''
 }: ArchivePageClientProps) {
     // Safety check: ensure declarations is always an array
@@ -136,6 +138,8 @@ export default function ArchivePageClient({
     const [returnCompanyIds, setReturnCompanyIds] = useState<string[]>();
     const [returnScopeReconciled, setReturnScopeReconciled] = useState(false);
     const pinnedCompanyIds = returnCompanyIds ?? initialCompanyIds;
+    const returnContext = independentCompanyScope ? 'archive' : activeCompanyId;
+    const scopeRequired = independentCompanyScope && (!companySelectionReady || selectedCompanyIds.length === 0);
 
     const archiveRoot = useRef<HTMLDivElement>(null);
     const pendingArchiveScroll = useRef<ArchiveReturnState | null>(null);
@@ -150,8 +154,9 @@ export default function ArchivePageClient({
     const defaultSelectionKey = archiveCompanySelectionKey(activeCompanyId, []);
     const archiveSelectionKey = archiveCompanySelectionKey(activeCompanyId, sanitizedSelectedCompanyIds);
     const [linkedScopeRevoked, setLinkedScopeRevoked] = useState(false);
-    const companyLinkUnavailable = linkedScopeRevoked ||
-        Boolean(pinnedCompanyIds?.length && companySelectionReady && !sanitizedSelectedCompanyIds.length);
+    const [invalidPinnedScope, setInvalidPinnedScope] = useState(false);
+    const companyLinkUnavailable = linkedScopeRevoked || (independentCompanyScope ? invalidPinnedScope :
+        Boolean(pinnedCompanyIds?.length && companySelectionReady && !sanitizedSelectedCompanyIds.length));
     const singleActiveScope = archiveSelectionKey === defaultSelectionKey;
     const modernArchive = archiveFormPilot && activeTab === 'list61';
     // The published archive and preview follow the selection; the original
@@ -306,10 +311,10 @@ export default function ArchivePageClient({
     // On Back, requery the saved page before scrolling the dashboard's <main>.
     useEffect(() => {
         const restore = () => {
-            const owner = archiveReturnEnabled && archiveReturnUserId && activeCompanyId
-                ? { userId: archiveReturnUserId, companyId: activeCompanyId } : null;
+            const owner = archiveReturnEnabled && archiveReturnUserId && returnContext
+                ? { userId: archiveReturnUserId, companyId: returnContext } : null;
             // A link sets the first filter, not the filter we last used on this history entry.
-            if (owner && initialCompanyIds?.length && !returnCompanyIds) {
+            if (owner && (independentCompanyScope || initialCompanyIds?.length) && !returnCompanyIds) {
                 const ids = readArchiveReturnCompanies(window, owner);
                 if (ids?.length && archiveCompanySelectionKey(activeCompanyId, ids) !== archiveSelectionKey) {
                     setCompanySelectionReady(false);
@@ -355,7 +360,7 @@ export default function ArchivePageClient({
         restore();
         window.addEventListener('popstate', restore);
         return () => window.removeEventListener('popstate', restore);
-    }, [activeCompanyId, archiveReturnEnabled, archiveReturnUserId, archiveSelectionKey, companySelectionReady, initialCompanyIds, returnCompanyIds, returnScopeReconciled, sanitizedSelectedCompanyIds.length]);
+    }, [activeCompanyId, returnContext, independentCompanyScope, archiveReturnEnabled, archiveReturnUserId, archiveSelectionKey, companySelectionReady, initialCompanyIds, returnCompanyIds, returnScopeReconciled, sanitizedSelectedCompanyIds.length]);
 
     const readReturnQuery = (): ArchiveReturnQuery => ({
         search: searchTerm,
@@ -376,12 +381,12 @@ export default function ArchivePageClient({
             .find(button => button.dataset.archiveDetail === id && button.getClientRects().length > 0);
 
     const onOpenPilotDetails = (id: string) => {
-        if (!archiveReturnEnabled || !companySelectionReady || !archiveReturnUserId || !activeCompanyId) return;
+        if (!archiveReturnEnabled || !companySelectionReady || !archiveReturnUserId || !returnContext) return;
         const main = archiveRoot.current?.closest('main');
         const top = main?.scrollTop ?? window.scrollY;
         const button = getArchiveDetailAnchor(id);
         const anchor = button ? { id, offset: button.getBoundingClientRect().top - (main?.getBoundingClientRect().top ?? 0) } : undefined;
-        rememberArchiveReturn(window, { userId: archiveReturnUserId, companyId: activeCompanyId, selectionKey: archiveSelectionKey }, id, {
+        rememberArchiveReturn(window, { userId: archiveReturnUserId, companyId: returnContext, selectionKey: archiveSelectionKey }, id, {
             query: readReturnQuery(), viewMode, groupByDate, showFilters, top, anchor,
         });
     };
@@ -392,10 +397,10 @@ export default function ArchivePageClient({
     // The pilot receives a true, counted first page from the same action. Avoid
     // repeating that request on hydration, including the active-company selector's
     // initial callback. Once filters change, never reuse the old seeded results.
-    const mayReuseSeed = useRef(archiveFormPilot);
+    const mayReuseSeed = useRef(archiveFormPilot && (!independentCompanyScope || !!initialCompanyIds?.length));
     const [archiveLoadError, setArchiveLoadError] = useState(false);
     useEffect(() => {
-        if (companyLinkUnavailable || (returnCompanyIds && !returnScopeReconciled && (!companySelectionReady ||
+        if (scopeRequired || companyLinkUnavailable || (returnCompanyIds && !returnScopeReconciled && (!companySelectionReady ||
             archiveCompanySelectionKey(activeCompanyId, returnCompanyIds) !== archiveSelectionKey))) return;
         const emptyFilters = !searchTerm && !filterDateFrom && !filterDateTo && !filterCustomsOffice &&
             filterCurrency === 'all' && !filterConsignor && !filterConsignee && !filterRepresentative &&
@@ -438,7 +443,7 @@ export default function ArchivePageClient({
                         sortDirection,
                         activeTab,
                         sanitizedSelectedCompanyIds.length > 0 ? sanitizedSelectedCompanyIds : undefined,
-                        ...((pinnedCompanyIds?.length ? [true] : []) as [boolean?])
+                        ...((independentCompanyScope || pinnedCompanyIds?.length ? [true] : []) as [boolean?])
                     );
 
                     if (!cancelled) {
@@ -525,6 +530,8 @@ export default function ArchivePageClient({
         };
     }, [
         pilotLayout,
+        scopeRequired,
+        independentCompanyScope,
         archiveFormRollout,
         initialCompanyIds,
         pinnedCompanyIds,
@@ -560,8 +567,8 @@ export default function ArchivePageClient({
     ]);
 
     const companyFilteredDeclarations = useMemo(() => {
-        return selectionPending ? [] : loadedDeclarations;
-    }, [loadedDeclarations, selectionPending]);
+        return selectionPending || scopeRequired ? [] : loadedDeclarations;
+    }, [loadedDeclarations, selectionPending, scopeRequired]);
 
     // Parse raw data and details using hooks
     const { declarationsWithRawData, declarationsWithDetails } = useArchiveData(companyFilteredDeclarations, activeTab);
@@ -623,7 +630,7 @@ export default function ArchivePageClient({
 
     // Server-side statistics (for full DB, not just the currently loaded declarations)
     useEffect(() => {
-        if (activeTab !== 'list61' || (pilotLayout && !statsExpanded)) {
+        if (scopeRequired || activeTab !== 'list61' || (pilotLayout && !statsExpanded)) {
             return;
         }
 
@@ -651,7 +658,8 @@ export default function ArchivePageClient({
                             searchTerm: filters.searchTerm,
                         },
                         activeTab,
-                        sanitizedSelectedCompanyIds.length > 0 ? sanitizedSelectedCompanyIds : undefined
+                        sanitizedSelectedCompanyIds.length > 0 ? sanitizedSelectedCompanyIds : undefined,
+                        ...((independentCompanyScope ? [true] : []) as [boolean?])
                     );
 
                     if (!cancelled) {
@@ -672,6 +680,8 @@ export default function ArchivePageClient({
             clearTimeout(timer);
         };
     }, [
+        scopeRequired,
+        independentCompanyScope,
         pilotLayout,
         archiveSelectionKey,
         statsExpanded,
@@ -694,8 +704,8 @@ export default function ArchivePageClient({
     ]);
 
     const paginatedDocs: DeclarationWithRawData[] = sortedDocs;
-    const totalItems = selectionPending ? 0 : serverTotal;
-    const totalPages = selectionPending ? 0 : serverTotalPages;
+    const totalItems = selectionPending || scopeRequired ? 0 : serverTotal;
+    const totalPages = selectionPending || scopeRequired ? 0 : serverTotalPages;
     const startIndex = (currentPage - 1) * itemsPerPage;
     const endIndex = startIndex + sortedDocs.length;
 
@@ -893,11 +903,12 @@ export default function ArchivePageClient({
             params.set('companyIds', activeCompanyId);
         }
 
+        if (independentCompanyScope) params.set('scope', 'selected');
         if (debug) params.set('debug', '1');
         return params;
     };
 
-    const exportWaitingForCompany = archiveFormRollout && !companySelectionReady;
+    const exportWaitingForCompany = scopeRequired || (archiveFormRollout && !companySelectionReady);
 
     const handleExtendedExport = async (e?: React.MouseEvent) => {
         if (activeTab !== 'list61') {
@@ -1280,7 +1291,8 @@ export default function ArchivePageClient({
                         enableMobileSheet={archiveFormPilot}
                         waitForCompanyList={archiveFormPilot}
                         onCompaniesLoaded={setDeleteCompanies}
-                        onFilterChange={(companyIds) => {
+                        onFilterChange={(companyIds, unavailable) => {
+                            if (independentCompanyScope) setInvalidPinnedScope(unavailable === true);
                             const nextScope = archiveCompanySelectionKey(activeCompanyId, companyIds);
                             if (companySelectionRef.current !== nextScope) {
                                 companySelectionRef.current = nextScope;
@@ -1289,6 +1301,7 @@ export default function ArchivePageClient({
                                 setIsRestoringArchive(false);
                                 if (archiveFormRollout) {
                                     setLoadedSelectionKey(null);
+                                    setExcelPreviewQuery(null);
                                     setScopeStatistics(null);
                                     clearSelection();
                                     setPreviewDoc(null);
@@ -1301,6 +1314,8 @@ export default function ArchivePageClient({
                             setCompanySelectionReady(true);
                         }}
                         activeCompanyId={activeCompanyId}
+                        independentSelection={independentCompanyScope}
+                        storageKey={independentCompanyScope ? `archiveCompanyFilter:${archiveReturnUserId}` : undefined}
                     />
                     <div className="hidden sm:flex items-center gap-2">
                         <Button
@@ -1308,7 +1323,7 @@ export default function ArchivePageClient({
                             className="gap-2"
                             onClick={(e) => handleExtendedExport(e)}
                             disabled={isExtendedExporting || isLoadingExcelPreference || exportWaitingForCompany}
-                            title={exportWaitingForCompany ? 'Експорт доступний після завантаження списку компаній' : undefined}
+                            title={exportWaitingForCompany ? (companySelectionReady ? 'Оберіть компанії для експорту' : 'Експорт доступний після завантаження списку компаній') : undefined}
                         >
                             <FileSpreadsheet className="w-4 h-4" />
                             Експорт в Excel
@@ -1336,7 +1351,7 @@ export default function ArchivePageClient({
                     <div className="grid gap-2 px-3 pb-3">
                         <Button type="button" variant="outline" className="min-h-11 justify-start gap-2 whitespace-normal"
                             onClick={handleExtendedExport} disabled={isExtendedExporting || isLoadingExcelPreference || exportWaitingForCompany}
-                            title={exportWaitingForCompany ? 'Експорт доступний після завантаження списку компаній' : undefined}>
+                            title={exportWaitingForCompany ? (companySelectionReady ? 'Оберіть компанії для експорту' : 'Експорт доступний після завантаження списку компаній') : undefined}>
                             <FileSpreadsheet className="size-4 shrink-0" /> Експорт в Excel
                         </Button>
                         <Button type="button" variant="outline" className="min-h-11 justify-start gap-2 whitespace-normal"
@@ -1506,8 +1521,9 @@ export default function ArchivePageClient({
                     </div>
                 </div>
 
-                {showFilters && mobileFilterPilot && (
+                {!scopeRequired && showFilters && mobileFilterPilot && (
                     <InteractiveFilters
+                        requireExactCompanies={independentCompanyScope}
                         values={mobileFilterValues}
                         companyIds={sanitizedSelectedCompanyIds.length > 0 ? sanitizedSelectedCompanyIds : undefined}
                         onChange={(field, value) => {
@@ -1640,8 +1656,9 @@ export default function ArchivePageClient({
                     </div>
                 )}
 
-                {showFilters && !isMobile && pilotLayout && (
+                {!scopeRequired && showFilters && !isMobile && pilotLayout && (
                     <InteractiveFilters
+                        requireExactCompanies={independentCompanyScope}
                         values={mobileFilterValues}
                         companyIds={sanitizedSelectedCompanyIds.length > 0 ? sanitizedSelectedCompanyIds : undefined}
                         desktopCurrency={{
@@ -1742,7 +1759,13 @@ export default function ArchivePageClient({
             )}
             {/* Main List View */}
             <div className="bg-white rounded-lg border border-slate-200">
-                {archiveReturnEnabled && isRestoringArchive ? (
+                {scopeRequired ? (
+                    <p role="status" className="px-4 py-6 text-sm text-slate-600">
+                        {!companySelectionReady ? 'Завантажуємо список компаній…' : deleteCompanies.length
+                            ? 'Оберіть компанії, щоб переглянути «Архів».'
+                            : <>Немає доступних компаній. <Link className="underline" href="/dashboard/companies">Мої компанії</Link></>}
+                    </p>
+                ) : archiveReturnEnabled && isRestoringArchive ? (
                     <p role="status" className="p-4 text-sm text-slate-600 dark:text-slate-300">Відновлюємо сторінку архіву…</p>
                 ) : selectionPending && !archiveLoadError ? (
                     <p role="status" className="p-4 text-sm text-slate-600 dark:text-slate-300">Завантажуємо декларації вибраних компаній…</p>
