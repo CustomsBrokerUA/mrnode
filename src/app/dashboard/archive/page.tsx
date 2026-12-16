@@ -22,10 +22,10 @@ function UnavailableArchiveLink() {
 
 async function ArchiveContent({ notice, company }: { notice?: string | string[]; company?: string | string[] }) {
     const rollout = isArchiveFormRolloutEnabled();
-    const hasExplicitScope = rollout && (notice !== undefined || company !== undefined);
-    const [pilot, session] = await Promise.all([getArchiveFormContext(), auth()]);
-    if (hasExplicitScope && !session?.user?.email) return <UnavailableArchiveLink />;
-    if (pilot || hasExplicitScope) {
+    const session = await auth();
+    if (rollout) {
+        if (!session?.user?.id || !session.user.email) return <UnavailableArchiveLink />;
+        const hasExplicitScope = notice !== undefined || company !== undefined;
         let initialCompanyIds: string[] | undefined;
         if (hasExplicitScope) {
             if (notice !== undefined) {
@@ -40,14 +40,25 @@ async function ArchiveContent({ notice, company }: { notice?: string | string[];
             const allowed = new Set(await filterAllowedCompanyIds(initialCompanyIds));
             if (!initialCompanyIds.every(id => allowed.has(id))) return <UnavailableArchiveLink />;
         }
-        const archiveContextId = pilot?.companyId ?? initialCompanyIds?.[0];
-        if (!archiveContextId) return <UnavailableArchiveLink />;
-        const firstPage = await getDeclarationsPaginated(1, 20, {}, null, 'desc', 'list61', initialCompanyIds ?? [archiveContextId], hasExplicitScope);
-        if ('scopeUnavailable' in firstPage && firstPage.scopeUnavailable) return <UnavailableArchiveLink />;
+        // An ordinary visit waits for the archive's own saved selection/sole membership.
+        // Do not render a page from the header company before the selector is ready.
+        const firstPage = initialCompanyIds
+            ? await getDeclarationsPaginated(1, 20, {}, null, 'desc', 'list61', initialCompanyIds, true)
+            : null;
+        if (firstPage && 'scopeUnavailable' in firstPage && firstPage.scopeUnavailable) return <UnavailableArchiveLink />;
+        const userId = session.user.id;
+        return <ArchivePageClient key={JSON.stringify([userId, initialCompanyIds, notice])}
+            declarations={firstPage?.declarations ?? []} archiveReturnUserId={userId} archiveFormPilot
+            archiveFormRollout independentCompanyScope initialCompanyIds={initialCompanyIds}
+            total={firstPage?.total ?? 0} totalPages={firstPage?.totalPages ?? 0} />;
+    }
+    const pilot = await getArchiveFormContext();
+    if (pilot) {
+        const firstPage = await getDeclarationsPaginated(1, 20, {}, null, 'desc', 'list61', [pilot.companyId], false);
         const userId = session?.user?.id || '';
-        return <ArchivePageClient key={JSON.stringify([userId, archiveContextId, initialCompanyIds])} declarations={firstPage.declarations}
-            activeCompanyId={archiveContextId} archiveReturnUserId={userId} archiveFormPilot
-            archiveFormRollout={rollout} initialCompanyIds={initialCompanyIds} total={firstPage.total} totalPages={firstPage.totalPages} />;
+        return <ArchivePageClient key={JSON.stringify([userId, pilot.companyId])}
+            declarations={firstPage.declarations} activeCompanyId={pilot.companyId} archiveReturnUserId={userId}
+            archiveFormPilot total={firstPage.total} totalPages={firstPage.totalPages} />;
     }
     const activeCompanyId = session?.user?.activeCompanyId || '';
     const declarations = await getDeclarations();

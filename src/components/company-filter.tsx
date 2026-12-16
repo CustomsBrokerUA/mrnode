@@ -25,7 +25,7 @@ interface Company {
 }
 
 interface CompanyFilterProps {
-    onFilterChange: (companyIds: string[]) => void;
+    onFilterChange: (companyIds: string[], unavailable?: boolean) => void;
     activeCompanyId: string;
     independentSelection?: boolean;
     enableMobileSheet?: boolean;
@@ -119,11 +119,13 @@ export default function CompanyFilter({ onFilterChange, activeCompanyId, indepen
         const valid = selected.filter(value => allowed.has(value));
         const next = filterMode === 'unavailable' ? [] : companiesLoaded && companies.length === 1 ? [companies[0].id]
             : valid.length ? valid : activeCompanyId ? [activeCompanyId] : [];
-        const key = JSON.stringify(next);
+        const unavailable = filterMode === 'unavailable';
+        const key = JSON.stringify(independentSelection ? [next, unavailable] : next);
         if (lastEmitted.current === key) return;
         lastEmitted.current = key;
-        notify.current(next);
-    }, [activeCompanyId, companies, companiesLoaded, filterMode, selectedCompanyIds, waitForCompanyList, initialCompanyIds]);
+        if (independentSelection) notify.current(next, unavailable);
+        else notify.current(next);
+    }, [activeCompanyId, companies, companiesLoaded, filterMode, selectedCompanyIds, waitForCompanyList, initialCompanyIds, independentSelection]);
 
     const saveFilterToStorage = (ids: string[], mode: 'active' | 'selected' | 'all') => {
         try {

@@ -26,13 +26,14 @@ const PAGE_LIMIT = 20;
 interface Props {
     values: Values;
     companyIds?: string[];
+    requireExactCompanies?: boolean;
     onChange: (key: FilterKey, value: string) => void;
     onClear: () => void;
     onClose?: () => void;
     desktopCurrency?: { value: string; onChange: (value: string) => void };
 }
 
-export default function InteractiveFilters({ values, companyIds, onChange, onClear, onClose, desktopCurrency }: Props) {
+export default function InteractiveFilters({ values, companyIds, requireExactCompanies = false, onChange, onClear, onClose, desktopCurrency }: Props) {
     const desktop = !!desktopCurrency;
     const [openField, setOpenField] = useState<Field | null>(null);
     const [query, setQuery] = useState('');
@@ -68,7 +69,8 @@ export default function InteractiveFilters({ values, companyIds, onChange, onCle
         let current = true;
         const timer = window.setTimeout(async () => {
             try {
-                const options = await getArchiveAutocompleteSuggestions(openField, term, context.values, context.companyIds, PAGE_LIMIT, true);
+                const options = await getArchiveAutocompleteSuggestions(openField, term, context.values, context.companyIds, PAGE_LIMIT, true,
+                    ...((requireExactCompanies ? [true] : []) as [boolean?]));
                 if (current) setResult({ field: openField, query: term, contextKey, options });
             } catch {
                 if (current) setResult({ field: openField, query: term, contextKey, options: [], failed: true });
@@ -78,7 +80,7 @@ export default function InteractiveFilters({ values, companyIds, onChange, onCle
             current = false;
             window.clearTimeout(timer);
         };
-    }, [contextKey, openField, retry, term]);
+    }, [contextKey, openField, requireExactCompanies, retry, term]);
 
     const closeField = () => {
         setOpenField(null);

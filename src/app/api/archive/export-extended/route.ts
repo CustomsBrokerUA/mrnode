@@ -6,6 +6,7 @@ import { auth } from '@/auth';
 import { db } from '@/lib/db';
 import { getArchivePartySummaryFilters, readArchivePartyQueryParams } from '@/lib/archive-party-filters';
 import { filterAllowedCompanyIds, getActiveCompanyWithAccess } from '@/lib/company-access';
+import { readArchiveCompanyLink } from '@/lib/archive-company-link';
 import { getArchiveFormContext } from '@/lib/archive-form-pilot-access';
 import { isArchiveFormRolloutEnabled } from '@/lib/archive-form-pilot';
 import { isReportDatesFiltersPilot } from '@/lib/report-dates-filters-pilot';
@@ -364,12 +365,15 @@ export async function GET(req: Request) {
     return new Response('Unauthorized', { status: 401 });
   }
 
-  const access = await getActiveCompanyWithAccess();
-  if (!access.success || !access.companyId) {
+  const url = new URL(req.url);
+  const independent = url.searchParams.get('scope') === 'selected';
+  if (independent && !isArchiveFormRolloutEnabled()) return new Response('Not found', { status: 404 });
+  const access = independent ? null : await getActiveCompanyWithAccess();
+  if (!independent && (!access?.success || !access.companyId)) {
     return new Response('No active company', { status: 403 });
   }
+  const headerCompanyId = independent ? '' : access!.companyId!;
 
-  const url = new URL(req.url);
   const debug = url.searchParams.get('debug') === '1';
   const previewOnly = url.searchParams.get('preview') === '1';
   const expectedCounts = url.searchParams.get('expectedCounts');
@@ -379,7 +383,11 @@ export async function GET(req: Request) {
     return new Response('Missing preview confirmation', { status: 400 });
   }
 
-  const requestedIds = getQueryStringParams(url, 'companyIds');
+  const rawRequested = getQueryStringParams(url, 'companyIds');
+  const requestedIds = independent ? readArchiveCompanyLink(rawRequested) : rawRequested;
+  if (!requestedIds || (independent && !requestedIds.length)) {
+    return new Response('Select companies before exporting', { status: 400 });
+  }
   const canUseRequestedScope = async (ids: string[]) => {
     const allowed = new Set(await filterAllowedCompanyIds(ids));
     return ids.every(id => allowed.has(id));
@@ -390,20 +398,20 @@ export async function GET(req: Request) {
     // Unlike a direct export, a preview confirms one exact company selection.
     // A missing or revoked membership must not silently reduce that selection.
     const allowed = new Set(targetCompanyIds);
-    if (allowed.size === 0 || (previewFlow && !requestedIds.every(id => allowed.has(id)))) {
+    if (allowed.size === 0 || ((independent || previewFlow) && !requestedIds.every(id => allowed.has(id)))) {
       return new Response('Forbidden', { status: 403 });
     }
   } else {
-    targetCompanyIds = [access.companyId];
+    targetCompanyIds = [headerCompanyId];
   }
 
   const datesRequested = Boolean(getQueryStringParam(url, 'dateFrom') || getQueryStringParam(url, 'dateTo'));
   const fixedCalendar = (previewFlow || datesRequested) && await isReportDatesFiltersPilot(targetCompanyIds);
   // The established calendar gate is independent of the preview release.
-  const needsExpandedPreview = previewFlow && (!fixedCalendar || expectedSelection !== null);
-  if (needsExpandedPreview) {
+  const needsExpandedPreview = previewFlow && (independent || !fixedCalendar || expectedSelection !== null);
+  if (needsExpandedPreview && !independent) {
     const rollout = isArchiveFormRolloutEnabled() ? await getArchiveFormContext() : null;
-    if (!rollout || rollout.companyId !== access.companyId || requestedIds.length === 0) {
+    if (!rollout || rollout.companyId !== headerCompanyId || requestedIds.length === 0) {
       return new Response('Not found', { status: 404 });
     }
   }
@@ -415,7 +423,7 @@ export async function GET(req: Request) {
     return previewChanged();
   }
 
-  const showEeDeclarations = await getShowEeDeclarationsForCompany(access.companyId);
+  const showEeDeclarations = !independent && await getShowEeDeclarationsForCompany(headerCompanyId);
 
   const filters = {
     ...readArchivePartyQueryParams(url.searchParams),
@@ -510,13 +518,13 @@ export async function GET(req: Request) {
   const fixtureExcluded = await readLocalAliasHiddenIds(session.user.email,targetCompanyIds);
   if (fixtureExcluded) where.id = { notIn: fixtureExcluded };
 
-  const scope = { companyIds: targetCompanyIds, activeCompanyId: access.companyId, email: session.user.email, showEeDeclarations, localAliasExcluded:fixtureExcluded };
-  const multi = new Set(targetCompanyIds).size > 1 ? scope : null;
+  const scope = { companyIds: targetCompanyIds, activeCompanyId: headerCompanyId, email: session.user.email, showEeDeclarations, localAliasExcluded:fixtureExcluded };
+  const multi = independent || new Set(targetCompanyIds).size > 1 ? scope : null;
   // Check membership inside the actual read as well as before it, including
   // when the preview or confirmed download applies to one other company.
   const singleBatchWhere = needsExpandedPreview ? { ...where, ...multiCompanyHydrationFilter(scope) } : where;
   const selectionHash = needsExpandedPreview ? createHash('sha256').update(JSON.stringify([
-    session.user.email, access.companyId, [...targetCompanyIds].sort(), showEeDeclarations, fixedCalendar,
+    session.user.email, headerCompanyId, [...targetCompanyIds].sort(), showEeDeclarations, fixedCalendar,
     filters, activeKeys, columnOrder, debug, ...(fixtureExcluded ? [fixtureExcluded] : []),
   ])) : null;
   // Keep the same winning IDs for the two workbook passes. Query only IDs
@@ -597,10 +605,10 @@ export async function GET(req: Request) {
     cursorId = batch[batch.length - 1].id;
   }
 
-  if (needsExpandedPreview && !await canUseRequestedScope(targetCompanyIds)) {
+  if ((independent || needsExpandedPreview) && !await canUseRequestedScope(targetCompanyIds)) {
     return new Response('Forbidden', { status: 403, headers: { 'Cache-Control': 'no-store' } });
   }
-  if (needsExpandedPreview && (await getActiveCompanyWithAccess()).companyId !== access.companyId) {
+  if (!independent && needsExpandedPreview && (await getActiveCompanyWithAccess()).companyId !== headerCompanyId) {
     return previewChanged();
   }
   if (JSON.stringify(await readLocalAliasHiddenIds(session.user.email,targetCompanyIds)) !== JSON.stringify(fixtureExcluded)) {

@@ -107,6 +107,27 @@ describe.runIf(enabled)('expanded Excel preview via the export route on isolated
         }
     });
 
+    it('keeps selected preview and download identical without a header company', async () => {
+        vi.stubEnv('MRNODE_ARCHIVE_FORM_ROLLOUT_ENABLED', '1');
+        await db.user.update({where:{id:user},data:{activeCompanyId:null}});
+        try {
+            expect((await call([], {scope:'selected',preview:'1'})).status).toBe(400);
+            expect((await call([client,foreign], {scope:'selected',preview:'1'})).status).toBe(403);
+            const response = await call([client,own], {scope:'selected',preview:'1'});
+            expect(response.status).toBe(200);
+            const p = await response.json();
+            expect(p).toMatchObject({found:3,ready:2,skipped:1});
+            await db.user.update({where:{id:user},data:{activeCompanyId:client}});
+            expect(await cells(await call([own,client], {scope:'selected',expectedSelection:p.selection,expectedCounts:'3,2'})))
+                .toEqual([shared,shared,personal]);
+            await db.userCompany.update({where:{userId_companyId:{userId:user,companyId:client}},data:{isActive:false}});
+            expect((await call([client,own], {scope:'selected',expectedSelection:p.selection,expectedCounts:'3,2'})).status).toBe(403);
+        } finally {
+            await db.userCompany.update({where:{userId_companyId:{userId:user,companyId:client}},data:{isActive:true}});
+            await db.user.update({where:{id:user},data:{activeCompanyId:own}});
+        }
+    });
+
     it('rejects a different winning row even when found and ready counts have not changed', async () => {
         vi.stubEnv('MRNODE_ARCHIVE_FORM_ROLLOUT_ENABLED', '1');
         const before = await (await preview([own, client])).json();

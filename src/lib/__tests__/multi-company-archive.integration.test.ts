@@ -107,6 +107,26 @@ describe.runIf(enabled)('combined archive and reports on isolated PostgreSQL', (
         expect(ownOnly.declarations.map(row => row.id).sort()).toEqual(['own-a', 'own-b']);
     });
 
+    it('reads exact selected companies and statistics without a header company', async () => {
+        vi.stubEnv('MRNODE_ARCHIVE_FORM_ROLLOUT_ENABLED', '1');
+        await db.user.update({where:{id:user},data:{activeCompanyId:null}});
+        try {
+            const selected = [client,own];
+            const read = (ids:string[]) => list(1,20,dates,'registeredDate','desc','list61',ids,true);
+            const before = await read(selected);
+            expect(before.declarations.map(row=>row.mrn).sort()).toEqual([A,B,C]);
+            expect(await statistics(dates,'list61',selected,true)).toMatchObject({total:3,totalCustomsValue:600});
+            expect(await read([])).toMatchObject({scopeUnavailable:true,total:0});
+            expect(await read([...selected,foreign])).toMatchObject({scopeUnavailable:true,total:0});
+            expect(await statistics(dates,'list61',[...selected,foreign],true)).toBeNull();
+            await db.user.update({where:{id:user},data:{activeCompanyId:client}});
+            expect((await read(selected)).declarations.map(row=>row.id)).toEqual(before.declarations.map(row=>row.id));
+        } finally {
+            await db.user.update({where:{id:user},data:{activeCompanyId:own}});
+            vi.unstubAllEnvs();
+        }
+    });
+
     it('sorts merged companies by the displayed registration date before and after touching the arrow', async () => {
         const entries = [
             { id: 'sort-old', companyId: own, date: new Date('2026-01-04T10:00:00Z'), registered: new Date('2023-11-15T10:00:00Z') },
