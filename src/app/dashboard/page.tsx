@@ -14,7 +14,13 @@ export const dynamic = 'force-dynamic';
 async function DashboardContent() {
     // The classic view is a technical fallback, not a second selectable dashboard.
     const overview = await getPilotOverview().catch(() => null);
-    if (overview) return <PilotOverview key={overview.companyId} snapshot={overview} />;
+    if (overview) return <PilotOverview key={overview.contextId} snapshot={overview} />;
+
+    if (process.env.MRNODE_OVERVIEW_ROLLOUT_ENABLED === '1') {
+        return <section><h1 className="text-2xl font-bold">Огляд і звіти</h1>
+            <p role="alert">Не вдалося завантажити огляд. Оновіть сторінку.</p>
+        </section>;
+    }
 
     const session = await auth();
 

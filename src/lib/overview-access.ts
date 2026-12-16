@@ -3,34 +3,47 @@ import { auth } from '@/auth';
 import { db } from '@/lib/db';
 import { getArchiveFormPilotCompanyWhere } from '@/lib/archive-form-pilot';
 
-export async function getOverviewScope(selection?: unknown, expectedActive?: unknown) {
+export async function getOverviewScope(selection?: unknown, expectedContext?: unknown) {
     const rollout = process.env.MRNODE_OVERVIEW_ROLLOUT_ENABLED === '1';
-    const rolloutScope = rollout ? {} : getArchiveFormPilotCompanyWhere();
-    if (!rolloutScope) return null;
+    const pilotScope = rollout ? null : getArchiveFormPilotCompanyWhere();
+    if (!rollout && !pilotScope) return null;
     const user = (await auth())?.user;
     if (!user?.id || !user.email) return null;
     if (selection !== undefined && (!Array.isArray(selection) || selection.length < 1 || selection.length > 500 ||
         selection.some(id => typeof id !== 'string' || !id || id.length > 128 || id.trim() !== id) ||
-        new Set(selection).size !== selection.length || typeof expectedActive !== 'string')) return null;
+        new Set(selection).size !== selection.length || typeof expectedContext !== 'string')) return null;
+    if (rollout && expectedContext !== undefined && expectedContext !== user.id) return null;
 
     const membership = { isActive: true, deletedAt: null, userCompanies: { some: { userId: user.id, isActive: true } } };
-    const active = await db.company.findFirst({
-        where: { ...rolloutScope, ...membership, activeUsers: { some: { id: user.id } } },
-        select: { id: true, name: true, syncSettings: true },
+    const selected = selection as string[] | undefined;
+    const fields = { id: true, name: true, syncSettings: true } as const;
+    const matches = rollout ? await db.company.findMany({
+        where: {...membership, ...(selected ? {id: {in: selected}} : {})},
+        select: fields,
+        orderBy: [{name: 'asc'}, {id: 'asc'}],
+        take: selected ? undefined : 2,
+    }) : await db.company.findMany({
+        where: {...pilotScope, ...membership, activeUsers: {some: {id: user.id}}},
+        select: fields,
+        take: 1,
     });
-    if (!active || (expectedActive !== undefined && expectedActive !== active.id)) return null;
-    const companyIds = selection === undefined ? [active.id] : [...(selection as string[])].sort();
-    if (!rollout && (companyIds.length !== 1 || companyIds[0] !== active.id)) return null;
+    const legacyCompanyId = rollout ? null : matches[0]?.id;
+    if (!rollout && (!legacyCompanyId || (expectedContext !== undefined && expectedContext !== legacyCompanyId) ||
+        (selected && (selected.length !== 1 || selected[0] !== legacyCompanyId)))) return null;
+    if (selected && matches.length !== selected.length) return null;
 
-    const companies = companyIds.length === 1 && companyIds[0] === active.id ? [active] :
-        await db.company.findMany({
-            where: { ...membership, id: { in: companyIds } }, select: { id: true, name: true },
-            orderBy: [{ name: 'asc' }, { id: 'asc' }],
-        });
-    // Don't silently replace a stale or unauthorized selection with active or an allowed subset.
-    if (companies.length !== companyIds.length) return null;
-    const settings = active.syncSettings as { showEeDeclarations?: boolean } | null;
-    return { companyIds, activeCompanyId: active.id, userId: user.id, email: user.email,
-        showEeDeclarations: settings?.showEeDeclarations === true,
-        companies: companies.map(({id,name}) => ({id,name})), rollout };
+    const companies = selected || matches.length === 1 ? matches : [];
+    const showEeCompanyIds = companies.filter(c =>
+        (c.syncSettings as { showEeDeclarations?: boolean } | null)?.showEeDeclarations === true).map(c => c.id);
+    return {
+        companyIds: companies.map(c => c.id).sort(),
+        contextId: rollout ? user.id : legacyCompanyId!,
+        legacyCompanyId: legacyCompanyId ?? null,
+        userId: user.id,
+        email: user.email,
+        showEeCompanyIds,
+        companies: companies.map(({id,name}) => ({id,name})),
+        hasMultipleCompanies: !selected && matches.length > 1,
+        rollout,
+    };
 }

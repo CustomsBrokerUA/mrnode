@@ -52,8 +52,9 @@ function CompletionNotice({ counts, completionDates, companyId }: {
 }
 
 export default function PilotOverview({snapshot}:{snapshot:ScopedOverviewSnapshot}) {
-    const [current,setCurrent]=useState<ScopedOverviewSnapshot | null>(snapshot);
+    const [current,setCurrent]=useState<ScopedOverviewSnapshot | null>(snapshot.companyIds.length ? snapshot : null);
     const [loading,setLoading]=useState(false);
+    const [hasMultipleCompanies, setHasMultipleCompanies] = useState(snapshot.hasMultipleCompanies);
     const [scopeReady, setScopeReady] = useState(!snapshot.canSelectCompanies);
     const request=useRef(0);
     const requested=useRef(selectionKey(snapshot.companyIds));
@@ -65,9 +66,9 @@ export default function PilotOverview({snapshot}:{snapshot:ScopedOverviewSnapsho
         const refresh = () => {
             const seq = ++request.current;
             const key = selectionKey(companyIds);
-            void getPilotOverview(companyIds, snapshot.companyId).then(value => {
+            void getPilotOverview(companyIds, snapshot.contextId).then(value => {
                 if (active && seq === request.current && requested.current === key) {
-                    setCurrent(value?.companyId === snapshot.companyId && selectionKey(value.companyIds) === key ? value : null);
+                    setCurrent(value?.contextId === snapshot.contextId && selectionKey(value.companyIds) === key ? value : null);
                 }
             }).catch(() => {});
         };
@@ -76,7 +77,7 @@ export default function PilotOverview({snapshot}:{snapshot:ScopedOverviewSnapsho
             active = false;
             window.removeEventListener(BACKGROUND_SYNC_UPDATED_EVENT, refresh);
         };
-    }, [current, scopeReady, snapshot.companyId]);
+    }, [current, scopeReady, snapshot.contextId]);
 
     function changeCompanies(ids: string[]) {
         setScopeReady(true);
@@ -85,9 +86,10 @@ export default function PilotOverview({snapshot}:{snapshot:ScopedOverviewSnapsho
         requested.current=key;
         const seq=++request.current;
         setCurrent(null);
-        setLoading(true);
-        getPilotOverview(ids,snapshot.companyId).then(value=>{
-            if(seq===request.current)setCurrent(value?.companyId===snapshot.companyId && selectionKey(value.companyIds)===key ? value : null);
+        setLoading(ids.length > 0);
+        if (!ids.length) return;
+        getPilotOverview(ids,snapshot.contextId).then(value=>{
+            if(seq===request.current)setCurrent(value?.contextId===snapshot.contextId && selectionKey(value.companyIds)===key ? value : null);
         }).catch(()=>{
             if(seq===request.current)setCurrent(null);
         }).finally(()=>{
@@ -108,14 +110,18 @@ export default function PilotOverview({snapshot}:{snapshot:ScopedOverviewSnapsho
                 {current && <p className={css.muted}>Компанії в огляді: {current.companies.map(company=>company.name).join(', ')}.</p>}
             </div>
             {snapshot.canSelectCompanies && <div className={css.headActions}>
-                <CompanyFilter onFilterChange={changeCompanies} activeCompanyId={snapshot.companyId}
-                    enableMobileSheet waitForCompanyList storageKey="dashboardOverviewCompanyFilter" />
+                <CompanyFilter onFilterChange={changeCompanies} activeCompanyId="" independentSelection
+                    onCompaniesLoaded={companies => setHasMultipleCompanies(companies.length > 1)}
+                    enableMobileSheet waitForCompanyList storageKey={`dashboardOverviewCompanyFilter:${snapshot.contextId}`} />
             </div>}
         </header>
         {scopeReady && current && <CompanyBackgroundSync companyIds={current.companyIds} companyName={current.companies[0]?.name} />}
         {current?.completionNotice && <CompletionNotice counts={current.completionNotice} completionDates={current.completionDates === true} companyId={current.companyIds.length === 1 ? current.companyIds[0] : undefined} />}
         {loading ? <p role="status">Завантаження огляду для вибраних компаній…</p> :
             current ? <OverviewContent key={selectionKey(current.companyIds)} snapshot={current}/> :
+            requested.current === selectionKey([]) ? (hasMultipleCompanies ?
+                <p role="status">Оберіть компанії, щоб переглянути звіт.</p> :
+                <p>Немає доступних компаній. <Link className={css.outline} href="/dashboard/companies">Мої компанії</Link></p>) :
                 <p role="alert">Не вдалося відкрити огляд вибраних компаній. Вибери компанії ще раз або онови сторінку.</p>}
     </div>;
 }
@@ -146,10 +152,10 @@ function OverviewContent({snapshot}:{snapshot:ScopedOverviewSnapshot}) {
         let ignore=false;
         setRowsLoading(true);
         setRows(null);
-        getPilotOverviewDeclarations(selected.range,page,snapshot.companyId,snapshot.companyIds).then(data=>{if(!ignore)setRows(data);})
+        getPilotOverviewDeclarations(selected.range,page,snapshot.contextId,snapshot.companyIds).then(data=>{if(!ignore)setRows(data);})
             .catch(()=>{if(!ignore)setRows(null);}).finally(()=>{if(!ignore)setRowsLoading(false);});
         return ()=>{ignore=true;};
-    },[selected,page,snapshot.companyId,snapshot.companyIds]);
+    },[selected,page,snapshot.contextId,snapshot.companyIds]);
     useEffect(()=>{
         if(selected && dialog.current && !dialog.current.open){
             dialog.current.showModal();
@@ -176,7 +182,7 @@ function OverviewContent({snapshot}:{snapshot:ScopedOverviewSnapshot}) {
         if(payLoading)return;
         const seq=++paySequence.current;
         setPayLoading(true);
-        getPilotOverviewPayments(model.range,snapshot.companyId,snapshot.companyIds).then(data=>{
+        getPilotOverviewPayments(model.range,snapshot.contextId,snapshot.companyIds).then(data=>{
             if(seq===paySequence.current){setPay({key:rangeKey,data});if(data.ok&&changeMetric)setMetric('payments');}
         }).catch(()=>{
             if(seq===paySequence.current)setPay({key:rangeKey,data:{ok:false,reason:'unavailable'}});

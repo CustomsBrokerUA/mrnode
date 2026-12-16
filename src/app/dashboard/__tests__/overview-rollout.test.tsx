@@ -15,11 +15,13 @@ vi.mock('@/components/company-filter', () => ({
         <button onClick={() => onFilterChange(['fixture-company'])}>Активна</button>
         <button onClick={() => onFilterChange(['other-company'])}>Інша</button>
         <button onClick={() => onFilterChange(['fixture-company','other-company'])}>Всі</button>
+        <button onClick={() => onFilterChange([])}>Скинути</button>
     </>,
 }));
 
 const fixture = {
-    companyId: 'fixture-company',
+    contextId: 'fixture-account',
+    hasMultipleCompanies: false,
     companyIds: ['fixture-company'],
     companies: [{id:'fixture-company',name:'Поточна компанія'}],
     canSelectCompanies: false,
@@ -58,6 +60,19 @@ describe('dashboard overview controls', () => {
         expect(screen.queryByRole('link',{name:'Синхронізація цієї компанії'})).not.toBeInTheDocument();
     });
 
+    it('asks for a selection before loading data and clears all visible data on reset', async () => {
+        actions.getPilotOverview.mockResolvedValue({...fixture, canSelectCompanies:true});
+        render(<PilotOverview snapshot={{...fixture, canSelectCompanies:true, hasMultipleCompanies:true,
+            companyIds:[], companies:[], days:[], firstDay:null, verified:[]}} />);
+        expect(screen.getByText(/Оберіть компанії, щоб переглянути звіт/)).toBeVisible();
+        expect(actions.getPilotOverview).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole('button',{name:'Активна'}));
+        await screen.findByRole('link',{name:'Весь архів'});
+        fireEvent.click(screen.getByRole('button',{name:'Скинути'}));
+        expect(screen.queryByRole('link',{name:'Весь архів'})).not.toBeInTheDocument();
+        expect(actions.getPilotOverview).toHaveBeenCalledOnce();
+        expect(screen.getByText(/Оберіть компанії, щоб переглянути звіт/)).toBeVisible();
+    });
     it('does not offer a way to switch to the old dashboard', () => {
         render(<PilotOverview snapshot={fixture} />);
         expect(screen.getByRole('heading', { name: 'Огляд і звіти' })).toBeInTheDocument();
@@ -84,7 +99,7 @@ describe('dashboard overview controls', () => {
             expect(actions.getPilotOverviewDeclarations).toHaveBeenCalledOnce();
             expect(actions.getPilotOverviewDeclarations).toHaveBeenCalledWith(
                 expect.objectContaining({ from: '2026-01-31', to: '2026-01-31' }),
-                0, 'fixture-company', ['fixture-company'],
+                0, fixture.contextId, ['fixture-company'],
             );
             expect(screen.getByRole('link', { name: 'Деталі' }).getAttribute('href')).toBe('/dashboard/archive/boundary');
         } finally {
@@ -126,19 +141,19 @@ describe('dashboard overview controls', () => {
         const other = {id:'other-company',name:'Інша компанія'};
         actions.getPilotOverview
             .mockResolvedValueOnce({...fixture, canSelectCompanies:true, companyIds:[other.id], companies:[other]})
-            .mockResolvedValueOnce({...fixture, canSelectCompanies:true, companyIds:[fixture.companyId,other.id], companies:[...fixture.companies,other]});
+            .mockResolvedValueOnce({...fixture, canSelectCompanies:true, companyIds:[fixture.companyIds[0],other.id], companies:[...fixture.companies,other]});
         render(<PilotOverview snapshot={{...fixture,canSelectCompanies:true}} />);
         fireEvent.click(screen.getByRole('button',{name:'Інша'}));
         expect(screen.queryByText(/Компанії в огляді: Поточна компанія/)).not.toBeInTheDocument();
         await screen.findByText('Компанії в огляді: Інша компанія.');
-        expect(actions.getPilotOverview).toHaveBeenLastCalledWith([other.id],fixture.companyId);
+        expect(actions.getPilotOverview).toHaveBeenLastCalledWith([other.id],fixture.contextId);
         expect(screen.getByRole('link', {name:'Весь архів'})).toHaveAttribute('href','/dashboard/archive?company=other-company');
         fireEvent.click(screen.getByRole('button',{name:'Всі'}));
         await screen.findByText('Компанії в огляді: Поточна компанія, Інша компанія.');
         expect(screen.getByRole('link', {name:'Весь архів'})).toHaveAttribute('href','/dashboard/archive?company=fixture-company&company=other-company');
         fireEvent.click(screen.getByRole('button',{name:'Порахувати платежі'}));
         await waitFor(() => expect(actions.getPilotOverviewPayments).toHaveBeenLastCalledWith(
-            {from:'2026-01-31',to:'2026-02-28'},fixture.companyId,[fixture.companyId,other.id],
+            {from:'2026-01-31',to:'2026-02-28'},fixture.contextId,[fixture.companyIds[0],other.id],
         ));
     });
 
@@ -146,7 +161,7 @@ describe('dashboard overview controls', () => {
         const other = {id:'other-company',name:'Інша компанія'};
         actions.getPilotOverview
             .mockResolvedValueOnce({...fixture, canSelectCompanies:true, companyIds:[other.id], companies:[other]})
-            .mockResolvedValueOnce({...fixture, canSelectCompanies:true, companyIds:[fixture.companyId,other.id], companies:[...fixture.companies,other]})
+            .mockResolvedValueOnce({...fixture, canSelectCompanies:true, companyIds:[fixture.companyIds[0],other.id], companies:[...fixture.companies,other]})
             .mockResolvedValueOnce(fixture);
         const dismissalKey = 'a'.repeat(64);
         window.localStorage.removeItem('mrnode:account-security-card:' + dismissalKey);
@@ -183,7 +198,7 @@ describe('dashboard overview controls', () => {
         render(<PilotOverview snapshot={fixture} />);
         fireEvent.click(screen.getByRole('button', { name: 'Порахувати платежі' }));
         await waitFor(() => expect(actions.getPilotOverviewPayments).toHaveBeenCalledWith(
-            { from: '2026-01-31', to: '2026-02-28' }, 'fixture-company', ['fixture-company'],
+            { from: '2026-01-31', to: '2026-02-28' }, fixture.contextId, ['fixture-company'],
         ));
         expect(screen.getByRole('heading', { name: /митні платежі/i })).toBeInTheDocument();
     });
