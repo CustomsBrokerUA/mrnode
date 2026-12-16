@@ -104,7 +104,7 @@ export default function ArchiveStatistics({
                 <Button
                     variant="outline"
                     size="sm"
-                    className="gap-2 hidden sm:inline-flex"
+                    className="gap-2 shrink-0"
                     onClick={onSettingsClick}
                 >
                     <Settings className="w-4 h-4" />

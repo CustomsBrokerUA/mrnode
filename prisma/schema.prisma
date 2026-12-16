@@ -32,6 +32,7 @@ model User {
   passwordReset PasswordReset?
   googleIdentity GoogleIdentity?
   excelPreference UserExcelPreference?
+  archiveCardPreference UserArchiveCardPreference?
 }
 
 model UserExcelPreference {
@@ -39,6 +40,13 @@ model UserExcelPreference {
   user      User @relation(fields: [userId], references: [id], onDelete: Cascade)
   columns   String[]
   order     String[]
+  updatedAt DateTime @updatedAt
+}
+
+model UserArchiveCardPreference {
+  userId    String   @id
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  settings  Json
   updatedAt DateTime @updatedAt
 }
 

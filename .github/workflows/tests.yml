@@ -151,4 +151,25 @@ jobs:
           tests_passed=$((tests_passed + excel_count))
           rm -rf "$excel_baseline"
           rm -f "$excel_result"
+          sql 'CREATE DATABASE mrnode_archive_cards_test OWNER audit'
+          cards_url="postgresql://audit@$addr/mrnode_archive_cards_test"
+          cards_baseline="$(mktemp -d)"
+          cp -a prisma/. "$cards_baseline/"
+          rm -rf "$cards_baseline/migrations/20261216191100_user_archive_card_preference"
+          env DATABASE_URL="$cards_url" npx --no-install prisma migrate deploy --schema "$cards_baseline/schema.prisma"
+          cards_result="$(mktemp)"
+          env DATABASE_URL="$cards_url" MRNODE_ARCHIVE_CARD_TEST_DB=1 AUTH_SECRET=ci-fixtures-only \
+            npx --no-install vitest run --reporter=default --reporter=json --outputFile.json="$cards_result" \
+              src/actions/__tests__/archive-card-preferences.integration.test.ts
+          cards_count="$(node -e '
+            const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            if (!r.success || r.numPassedTests !== 1 || r.numTotalTests !== 1) {
+              throw new Error("Archive card migration test did not run or pass");
+            }
+            console.log(r.numPassedTests);
+          ' "$cards_result")"
+          suites_run=$((suites_run + 1))
+          tests_passed=$((tests_passed + cards_count))
+          rm -rf "$cards_baseline"
+          rm -f "$cards_result"
           printf 'PostgreSQL: %s tests passed across %s files.\n' "$tests_passed" "$suites_run"

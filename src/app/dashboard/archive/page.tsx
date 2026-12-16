@@ -62,7 +62,9 @@ async function ArchiveContent({ notice, company }: { notice?: string | string[];
     }
     const activeCompanyId = session?.user?.activeCompanyId || '';
     const declarations = await getDeclarations();
-    return <ArchivePageClient key={activeCompanyId} declarations={declarations} activeCompanyId={activeCompanyId} />;
+    const userId = session?.user?.id || '';
+    return <ArchivePageClient key={JSON.stringify([userId, activeCompanyId])} declarations={declarations}
+        activeCompanyId={activeCompanyId} archiveReturnUserId={userId} />;
 }
 
 export default async function ArchivePage({ searchParams }: {
