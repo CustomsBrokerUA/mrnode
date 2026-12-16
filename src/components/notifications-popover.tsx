@@ -96,7 +96,12 @@ export default function NotificationsPopover({ mobileSheet = false }: { mobileSh
                     : 'Сповіщення приховано зі списку.');
             } else if (action === 'accept') {
                 toast.success('Запрошення прийнято.');
-                router.refresh();
+                if ('archiveHref' in result && typeof result.archiveHref === 'string') {
+                    setOpen(false);
+                    router.push(result.archiveHref);
+                } else {
+                    router.refresh();
+                }
             } else if (action === 'reject') {
                 toast.success('Запрошення відхилено.');
             }

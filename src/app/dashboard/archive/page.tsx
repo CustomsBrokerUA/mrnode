@@ -24,8 +24,8 @@ async function ArchiveContent({ notice, company }: { notice?: string | string[];
     const rollout = isArchiveFormRolloutEnabled();
     const hasExplicitScope = rollout && (notice !== undefined || company !== undefined);
     const [pilot, session] = await Promise.all([getArchiveFormContext(), auth()]);
-    if (hasExplicitScope && (!pilot || !session?.user?.email)) return <UnavailableArchiveLink />;
-    if (pilot) {
+    if (hasExplicitScope && !session?.user?.email) return <UnavailableArchiveLink />;
+    if (pilot || hasExplicitScope) {
         let initialCompanyIds: string[] | undefined;
         if (hasExplicitScope) {
             if (notice !== undefined) {
@@ -40,11 +40,13 @@ async function ArchiveContent({ notice, company }: { notice?: string | string[];
             const allowed = new Set(await filterAllowedCompanyIds(initialCompanyIds));
             if (!initialCompanyIds.every(id => allowed.has(id))) return <UnavailableArchiveLink />;
         }
-        const firstPage = await getDeclarationsPaginated(1, 20, {}, null, 'desc', 'list61', initialCompanyIds ?? [pilot.companyId], hasExplicitScope);
+        const archiveContextId = pilot?.companyId ?? initialCompanyIds?.[0];
+        if (!archiveContextId) return <UnavailableArchiveLink />;
+        const firstPage = await getDeclarationsPaginated(1, 20, {}, null, 'desc', 'list61', initialCompanyIds ?? [archiveContextId], hasExplicitScope);
         if ('scopeUnavailable' in firstPage && firstPage.scopeUnavailable) return <UnavailableArchiveLink />;
         const userId = session?.user?.id || '';
-        return <ArchivePageClient key={JSON.stringify([userId, pilot.companyId, initialCompanyIds])} declarations={firstPage.declarations}
-            activeCompanyId={pilot.companyId} archiveReturnUserId={userId} archiveFormPilot
+        return <ArchivePageClient key={JSON.stringify([userId, archiveContextId, initialCompanyIds])} declarations={firstPage.declarations}
+            activeCompanyId={archiveContextId} archiveReturnUserId={userId} archiveFormPilot
             archiveFormRollout={rollout} initialCompanyIds={initialCompanyIds} total={firstPage.total} totalPages={firstPage.totalPages} />;
     }
     const activeCompanyId = session?.user?.activeCompanyId || '';

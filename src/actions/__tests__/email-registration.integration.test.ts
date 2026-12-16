@@ -31,6 +31,7 @@ describe.skipIf(!configured)('email confirmation using the registration and invi
     const wrong = (correct: string) => correct === '000000' ? '000001' : '000000';
 
     beforeAll(async () => {
+        vi.stubEnv('MRNODE_ARCHIVE_FORM_ROLLOUT_ENABLED', '1');
         vi.stubEnv('MRNODE_INVITE_EMAIL_VERIFICATION_ENABLED', '1');
         vi.stubEnv('MRNODE_REGISTRATION_EMAIL_VERIFICATION_ENABLED', '1');
         vi.stubEnv('MRNODE_EMAIL_CODE_SECRET', 'test-only-signing-secret-with-at-least-32-bytes');
@@ -121,7 +122,7 @@ describe.skipIf(!configured)('email confirmation using the registration and invi
             expect.objectContaining({ id: safe.id, status: 'verification' }),
             expect.objectContaining({ id: stopped.id, status: 'cancelled' }),
         ]) });
-        expect(await bell.respondToNotificationInvitation(current.id, 'accept')).toEqual({ success: true });
+        expect(await bell.respondToNotificationInvitation(current.id, 'accept')).toEqual({ success: true, archiveHref: '/dashboard/archive?company=' + companyId });
         expect(await bell.getUserNotifications('history')).toMatchObject({ unreadCount: 21,
             notifications: expect.arrayContaining([expect.objectContaining({ id: current.id, status: 'accepted' })]) });
         first = await bell.getUserNotifications('inbox', 9);
@@ -161,7 +162,7 @@ describe.skipIf(!configured)('email confirmation using the registration and invi
         expect((await inv.getInvitationByToken(differentLink.token)).invitation?.verifiedDuringRegistration).toBe(false);
         expect((await inv.acceptInvitation(differentLink.token)).error).toBeTruthy();
         expect((await inv.sendInvitationEmailCode(link.token)).error).toBeTruthy();
-        expect(await inv.acceptInvitation(link.token, '', true)).toEqual({ success: true });
+        expect(await inv.acceptInvitation(link.token, '', true)).toEqual({ success: true, archiveHref: '/dashboard/archive?company=' + companyId });
         expect(await db.userCompany.findMany({ where: { userId: user.id }, select: { role: true, companyId: true } }))
             .toEqual([{ role: 'VIEWER', companyId }]);
         expect((await db.user.findUnique({ where: { email } }))?.activeCompanyId).toBe(companyId);
@@ -187,7 +188,7 @@ describe.skipIf(!configured)('email confirmation using the registration and invi
             const user = await db.user.findUniqueOrThrow({ where: { email } });
             expect(await db.userCompany.count({ where: { userId: user.id } })).toBe(0);
             mocks.auth.mockResolvedValue({ user: { id: user.id, email } });
-            expect(await inv.acceptInvitation(link.token, undefined, true)).toEqual({ success: true });
+            expect(await inv.acceptInvitation(link.token, undefined, true)).toEqual({ success: true, archiveHref: '/dashboard/archive?company=' + companyId });
             expect((await db.user.findUnique({ where: { email } }))?.activeCompanyId).toBe(companyId);
             expect(mailbox).toHaveLength(1);
         } finally {
@@ -222,7 +223,9 @@ describe.skipIf(!configured)('email confirmation using the registration and invi
 
     it('uses a new six-digit code for an existing signed-in user and rejects other accounts', async () => {
         const email = address('existing');
-        const user = await db.user.create({ data: { email, passwordHash: 'unused' } });
+        const previous = await db.company.create({ data: { name: 'Already selected', edrpou: prefix + '0' } });
+        const user = await db.user.create({ data: { email, passwordHash: 'unused', activeCompanyId: previous.id } });
+        await db.userCompany.create({ data: { userId: user.id, companyId: previous.id, role: 'OWNER', isActive: true } });
         const link = await invitation(email, user.id);
         mocks.auth.mockResolvedValue({ user: { id: operator, email: address('owner') } });
         expect((await inv.sendInvitationEmailCode(link.token)).error).toBeTruthy();
@@ -231,7 +234,8 @@ describe.skipIf(!configured)('email confirmation using the registration and invi
         expect((await inv.sendInvitationEmailCode(link.token)).error).toBeTruthy();
         const code = take(email);
         expect((await inv.acceptInvitation(link.token, wrong(code), true)).error).toBeTruthy();
-        expect(await inv.acceptInvitation(link.token, code, true)).toEqual({ success: true });
+        expect(await inv.acceptInvitation(link.token, code, true)).toEqual({ success: true, archiveHref: '/dashboard/archive?company=' + companyId });
+        expect((await db.user.findUniqueOrThrow({ where: { id: user.id } })).activeCompanyId).toBe(previous.id);
         expect((await db.companyInvitation.findUnique({ where: { id: link.id } }))?.emailCodeHash).toBeNull();
         expect(mailbox).toHaveLength(1);
     });

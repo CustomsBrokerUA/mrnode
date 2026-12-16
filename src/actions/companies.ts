@@ -6,6 +6,8 @@ import { revalidatePath } from "next/cache";
 import { randomBytes } from "crypto";
 import type { CompanyCustomsStatus } from "@/lib/company-customs-status";
 import { COMPANY_IDENTIFIER_ERROR, normalizeCompanyIdentifier } from "@/lib/company-identifier";
+import { archiveCompanyHref } from "@/lib/archive-company-link";
+import { isArchiveFormRolloutEnabled } from "@/lib/archive-form-pilot";
 import { readInviteToken } from "@/lib/invitation-token";
 import { invitationAuthMode, matchesInvitationPilot, usesInvitationEmailVerification } from "@/lib/invitation-pilot";
 import { getInvitationMailer, secureInvitationCodeHash, isInvitationCodeValid, newInvitationCode,
@@ -1177,11 +1179,12 @@ export async function sendInvitationEmailCode(token: string) {
   }
 }
 
-export async function acceptInvitation(token: string, code?: string, openCompany = false) {
+export async function acceptInvitation(token: string, code?: string, openLegacyCompany = false) {
   if (!readInviteToken(token)) return { error: invalidInvite };
   const account = (await auth())?.user;
   if (!account?.id || !account.email) return { error: inviteSignInRequired };
   const userId = account.id;
+  const archiveRollout = isArchiveFormRolloutEnabled();
 
   try {
     const result = await db.$transaction(async tx => {
@@ -1234,7 +1237,12 @@ export async function acceptInvitation(token: string, code?: string, openCompany
           data: { isActive: true, role: invitation.role },
         });
       }
-      if (openCompany) {
+      if (archiveRollout) {
+        // Initialize a missing default for older screens, but never replace another company's selection.
+        await tx.user.updateMany({
+          where: { id: userId, activeCompanyId: null }, data: { activeCompanyId: invitation.companyId },
+        });
+      } else if (openLegacyCompany) {
         await tx.user.update({ where: { id: userId }, data: { activeCompanyId: invitation.companyId } });
       }
       await tx.companyAuditLog.create({
@@ -1243,7 +1251,7 @@ export async function acceptInvitation(token: string, code?: string, openCompany
           action: "JOIN_COMPANY", details: "Користувач прийняв запрошення до компанії.",
         },
       });
-      return { success: true };
+      return { success: true as const, archiveHref: archiveRollout ? archiveCompanyHref([invitation.companyId]) : undefined };
     });
     if (result.success) revalidatePath("/dashboard", "layout");
     return result;
