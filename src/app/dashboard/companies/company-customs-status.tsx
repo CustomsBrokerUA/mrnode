@@ -18,10 +18,10 @@ const kyivDate = new Intl.DateTimeFormat('uk-UA', {
 });
 
 export function CompanyCustomsConnection({
-    status, active, role, showAction = true,
+    status, companyId, role, showAction = true,
 }: {
     status: CompanyCustomsStatus;
-    active: boolean;
+    companyId: string;
     role: 'OWNER' | 'MEMBER' | 'VIEWER';
     showAction?: boolean;
 }) {
@@ -43,15 +43,13 @@ export function CompanyCustomsConnection({
             {showAction && roleCanEdit && status.state === 'initiator-not-registered' && (
                 <p className="mt-1 text-xs">У «Моїй акредитації» звірте особу, яка створила токен, із карткою підприємства.</p>
             )}
-            {showAction && actionable && (roleCanEdit && active ? (
-                <Link href="/dashboard/settings?section=company#customs-token"
+            {showAction && actionable && (roleCanEdit ? (
+                <Link href={`/dashboard/settings?section=company&company=${encodeURIComponent(companyId)}#customs-token`}
                     className="mt-1 inline-flex min-h-11 items-center font-semibold underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-brand-teal">
                     {status.state === 'not-configured' ? 'Додати токен' : 'Перевірити налаштування токена'}
                 </Link>
             ) : (
-                <p className="mt-1 text-xs">{roleCanEdit
-                    ? 'Зробіть цю компанію активною, щоб відкрити налаштування токена.'
-                    : 'Зверніться до власника компанії.'}</p>
+                <p className="mt-1 text-xs">Зверніться до власника компанії.</p>
             ))}
         </div>
     );

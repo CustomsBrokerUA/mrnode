@@ -31,6 +31,19 @@ beforeEach(() => {
 });
 
 describe('settings user entry point', () => {
+    it('asks for a company without displaying a token form or reading sync settings', () => {
+        const other = { ...company, id: 'fixture-b', name: 'Інша компанія' };
+        render(<SettingsPageClient area="company" userProfile={profile} companyInfo={null}
+            explicitCompanyScope companyOptions={[company, other]}/>);
+        const selector = screen.getByRole('combobox', { name: 'Компанія для налаштувань' });
+        expect(selector).toHaveValue('');
+        expect(screen.getByText('Виберіть компанію, щоб відкрити її налаштування.')).toBeVisible();
+        expect(screen.queryByRole('heading', { name: 'Токен митниці' })).not.toBeInTheDocument();
+        expect(getSyncSettings).not.toHaveBeenCalled();
+        fireEvent.change(selector, { target: { value: other.id } });
+        expect(routing.push).toHaveBeenCalledWith('/dashboard/settings?section=company&company=fixture-b');
+    });
+
     it('limits the settings selector to company settings and submits only the named company', async () => {
         const a={...company,role:'OWNER' as const};
         const b={...a,id:'fixture-b',name:'Друга тестова компанія',edrpou:'01020305'};

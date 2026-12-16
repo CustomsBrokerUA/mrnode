@@ -8,6 +8,7 @@ import { getUserProfile } from "@/actions/user";
 import { getCompanyInfo } from "@/actions/company";
 import { getExcelPreference } from "@/actions/excel-preferences";
 import SettingsPageClient from "./page-client";
+import { resolveSettingsCompany } from "./settings-company-scope";
 
 export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ google?: string | string[]; section?: string | string[]; panel?: string | string[]; company?: string | string[] }> }) {
     const [session, params] = await Promise.all([auth(), searchParams]);
@@ -25,9 +26,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
     ]);
     const companyOptions = memberships.map(row => row.company);
     const requestedCompany = area === "company" && params.company !== undefined;
-    const allowed = requestedCompany
-        ? companyOptions.find(company => typeof params.company === "string" && company.id === params.company)
-        : companyOptions.find(company => company.id === session?.user?.activeCompanyId) ?? companyOptions[0];
+    const allowed = resolveSettingsCompany(companyOptions, params.company);
     const companyInfo = allowed ? await getCompanyInfo(allowed.id) : null;
 
     if (!userProfile) {

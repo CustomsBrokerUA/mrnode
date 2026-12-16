@@ -58,7 +58,7 @@ describe('FOP-only mobile companies', () => {
     const sheet = screen.getByRole('dialog', { name: 'Дані компанії' });
     expect(within(sheet).getByText('28')).toBeVisible();
     expect(within(sheet).getByText('6')).toBeVisible();
-    expect(within(sheet).getByRole('link', { name: /Налаштування активної/ })).toHaveAttribute('href', '/dashboard/settings?section=company');
+    expect(within(sheet).getByRole('link', { name: /Налаштування компанії/ })).toHaveAttribute('href', '/dashboard/settings?section=company&company=fop');
     fireEvent.click(within(sheet).getByRole('button', { name: 'Закрити панель' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
@@ -145,7 +145,7 @@ it.each([
   fireEvent.click(screen.getByRole('button', { name: 'Відкрити компанію' }));
   const sheet = screen.getByRole('dialog', { name: 'Дані компанії' });
   expect(within(sheet).getByRole('link', { name: 'Перевірити налаштування токена' }))
-    .toHaveAttribute('href', '/dashboard/settings?section=company#customs-token');
+    .toHaveAttribute('href', '/dashboard/settings?section=company&company=fop#customs-token');
   expect(companyMocks.fetch).toHaveBeenCalledWith(false, true);
 });
 
@@ -185,6 +185,6 @@ it.each([
   expect(await screen.findByText(/Не вдалося перевірити доступ/)).toBeVisible();
   expect(screen.getByText(/06:37 за Києвом/)).toHaveAttribute('datetime', '2026-12-10T04:37:00.000Z');
   expect(screen.getByRole('link', { name: 'Перевірити налаштування токена' }))
-    .toHaveAttribute('href', '/dashboard/settings?section=company#customs-token');
+    .toHaveAttribute('href', '/dashboard/settings?section=company&company=fop#customs-token');
   expect(companyMocks.fetch).toHaveBeenCalledWith(false, true);
 });
