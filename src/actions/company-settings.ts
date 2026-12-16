@@ -127,7 +127,6 @@ export async function updateSyncSettings(formData: FormData, expectedCompanyId?:
 
         // Parse form data
         const autoSyncEnabled = formData.get('autoSyncEnabled') === 'true' || formData.get('autoSyncEnabled') === 'on';
-        const showEeDeclarations = formData.get('showEeDeclarations') === 'true' || formData.get('showEeDeclarations') === 'on';
         const requestDelay = parseInt(formData.get('requestDelay') as string) || 1;
         const chunkSize = parseInt(formData.get('chunkSize') as string) || 7;
         
@@ -141,7 +140,7 @@ export async function updateSyncSettings(formData: FormData, expectedCompanyId?:
         }
 
         // The notification controls were never active. Leave stored flags unchanged.
-        const settings = { showEeDeclarations, requestDelay, chunkSize,
+        const settings = { requestDelay, chunkSize,
             ...(isTokenBasedBackgroundSync() ? {} : { autoSyncEnabled }) };
 
         const currentCompany = await db.company.findUnique({

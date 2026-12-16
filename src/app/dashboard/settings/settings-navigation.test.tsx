@@ -133,7 +133,9 @@ describe('settings user entry point', () => {
         expect(targetCompany).toBe(company.id);
         expect(payload.get('requestDelay')).toBe('3');
         expect(payload.get('chunkSize')).toBe('14');
-        expect(payload.get('showEeDeclarations')).toBe('on');
+        expect(payload.has('showEeDeclarations')).toBe(false);
+        expect(screen.queryByRole('checkbox', { name: /декларації ЕЕ/ })).not.toBeInTheDocument();
+        expect(screen.getByText(/Декларації ЕЕ наразі не відображаються.*залишаються в базі/)).toBeVisible();
     });
 
     it('shows company sync status without a legacy checkbox when token mode is on', async () => {

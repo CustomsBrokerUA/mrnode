@@ -172,6 +172,26 @@ describe.runIf(enabled)('combined archive and reports on isolated PostgreSQL', (
         expect((await workbook()).sort()).toEqual([A, B, B, C]);
     });
 
+    it('keeps EE stored but omits them from search, archive, details and Excel despite old settings', async () => {
+        const first = '26UA123000000012E1', second = '26UA123000000013E2';
+        try {
+            await seed('ee-own', own, first, 123456);
+            await seed('ee-client', client, second, 654321);
+            await db.declarationSummary.update({where:{declarationId:'ee-own'},data:{declarationType:'ІМ / 40 / ЕЕ'}});
+            await db.declarationSummary.update({where:{declarationId:'ee-client'},data:{declarationType:'IM 40 ee'}});
+            expect((await page()).total).toBe(3);
+            expect((await list(1, 20, { searchTerm:first }, null, 'desc', 'list60', [own])).total).toBe(0);
+            expect((await list(1, 20, { searchTerm:second }, null, 'desc', 'list61', scope)).total).toBe(0);
+            expect(await details('ee-own')).toBeNull();
+            expect((await raw(new Request('http://localhost'), {params:Promise.resolve({id:'ee-client'})})).status).toBe(404);
+            expect(await workbook()).not.toEqual(expect.arrayContaining([first]));
+            expect(await workbook([client])).not.toEqual(expect.arrayContaining([second]));
+            expect(await db.declaration.count({where:{id:{in:['ee-own','ee-client']}}})).toBe(2);
+        } finally {
+            await db.declaration.deleteMany({where:{id:{in:['ee-own','ee-client']}}});
+        }
+    });
+
     it('omits TS for an exact search, one company and all companies, without deleting anything', async () => {
         const search = await list(1, 20, { searchTerm: '26TS999000000001X1' }, null, 'desc', 'list60', [own]);
         expect(search.total).toBe(0);

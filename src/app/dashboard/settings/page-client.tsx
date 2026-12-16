@@ -1310,11 +1310,11 @@ export default function SettingsPageClient({
                         <CardDescription>Параметри діють для компанії «{companyInfo.name}».</CardDescription>
                     </CardHeader>
                     <CardContent>
+                        <p className="mb-4 text-sm text-slate-600 dark:text-slate-300">Декларації ЕЕ наразі не відображаються в застосунку й не враховуються в розрахунках. Вони залишаються в базі.</p>
                         {!canEditSync ? (
                             <div className="space-y-2 text-sm text-slate-700 dark:text-slate-300">
                                 {automaticSyncOnly ? <p>Декларації оновлюються автоматично після підключення токена митниці.</p>
                                     : <p>Автоматична синхронізація: <strong>{syncSettings.autoSyncEnabled ? 'увімкнена' : 'вимкнена'}</strong></p>}
-                                <p>Декларації ЕЕ: <strong>{syncSettings.showEeDeclarations ? 'відображаються' : 'приховані'}</strong></p>
                                 <p>Ці параметри може змінити лише власник компанії.</p>
                             </div>
                         ) : <form onSubmit={(e) => {
@@ -1361,32 +1361,6 @@ export default function SettingsPageClient({
                                     </label>
                                 </div>
                             </div>}
-
-                            {/* Data filter settings */}
-                            <div className="space-y-4 border-b border-slate-200 pb-4">
-                                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                                    <FileText className="w-4 h-4" />
-                                    Фільтрація даних
-                                </h3>
-
-                                <div className="space-y-3">
-                                    <label className="flex items-center gap-3 cursor-pointer">
-                                        <input
-                                            type="checkbox"
-                                            name="showEeDeclarations"
-                                            checked={syncSettings.showEeDeclarations}
-                                            onChange={(e) => setSyncSettings({ ...syncSettings, showEeDeclarations: e.target.checked })}
-                                            className="w-4 h-4 text-brand-blue border-slate-300 rounded focus:ring-brand-blue"
-                                        />
-                                        <div className="flex-1">
-                                            <span className="text-sm font-medium text-slate-900 dark:text-slate-100">Показувати декларації ЕЕ</span>
-                                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                                                Якщо вимкнено, декларації ЕЕ не включаються в архів, звіти та Excel. Дані не видаляються.
-                                            </p>
-                                        </div>
-                                    </label>
-                                </div>
-                            </div>
 
                             {/* Performance Settings */}
                             <details className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">

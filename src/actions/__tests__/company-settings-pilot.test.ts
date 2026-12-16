@@ -32,7 +32,7 @@ describe('company settings writes during the settings pilot', () => {
                 userId:'pilot-user',isActive:true,role:'OWNER',user:{activeCompanyId:'approved-fop'},
             }}},
             data:{syncSettings:{emailNotifications:{onSyncComplete:true},browserNotifications:true,retainedField:'keep',
-                autoSyncEnabled:true,showEeDeclarations:false,requestDelay:3,chunkSize:14}},
+                autoSyncEnabled:true,requestDelay:3,chunkSize:14}},
         });
     });
     it('does not read or update if the user moved to another company', async () => {
@@ -42,15 +42,15 @@ describe('company settings writes during the settings pilot', () => {
         expect(v.read).not.toHaveBeenCalled();
         expect(v.write).not.toHaveBeenCalled();
     });
-    it('does not rewrite the old checkbox value while token mode is enabled', async () => {
+    it('ignores retired EE inputs and keeps the old stored value in token mode', async () => {
         vi.stubEnv('MRNODE_BACKGROUND_SYNC_ENABLED', '1');
         vi.stubEnv('MRNODE_BACKGROUND_SYNC_ALL_WITH_TOKEN', '1');
-        v.read.mockResolvedValue({ syncSettings: { autoSyncEnabled: false, retainedField: 'keep' } });
+        v.read.mockResolvedValue({ syncSettings: { autoSyncEnabled: false, retainedField: 'keep', showEeDeclarations: false } });
         const f = data();
         f.set('showEeDeclarations', 'on');
         expect(await updateSyncSettings(f, 'approved-fop')).toMatchObject({ success: true });
         expect(v.write).toHaveBeenCalledWith(expect.objectContaining({
-            data: { syncSettings: { autoSyncEnabled: false, retainedField: 'keep', showEeDeclarations: true,
+            data: { syncSettings: { autoSyncEnabled: false, retainedField: 'keep', showEeDeclarations: false,
                 requestDelay: 3, chunkSize: 14 } },
         }));
     });
