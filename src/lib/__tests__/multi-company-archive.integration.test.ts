@@ -127,6 +127,67 @@ describe.runIf(enabled)('combined archive and reports on isolated PostgreSQL', (
         }
     });
 
+    it('uses the same selected day for archive, statistics, suggestions, preview and workbook', async () => {
+        const range = { dateFrom: '2026-11-26', dateTo: '2026-11-26' };
+        const rows = [
+            ['edge-before', own, '26UA123000000091A1', '2026-11-25T23:59:59.999Z'],
+            ['edge-first', own, '26UA123000000092A1', '2026-11-26T00:00:00.000Z'],
+            ['edge-last', client, '26UA123000000093A1', '2026-11-26T23:59:59.999Z'],
+            ['edge-after', client, '26UA123000000094A1', '2026-11-27T00:00:00.000Z'],
+        ] as const;
+        const { getArchiveAutocompleteSuggestions } = await import('@/actions/declarations');
+        vi.stubEnv('MRNODE_ARCHIVE_FORM_ROLLOUT_ENABLED', '1');
+        try {
+            for (const [id, companyId, mrn, timestamp] of rows) {
+                const date = new Date(timestamp);
+                await db.declaration.create({ data: {
+                    id, companyId, mrn, date, status: 'CLEARED', xmlData: detailXml(mrn, 10, 1),
+                    summary: { create: { registeredDate: date, declarationType: 'ІМ 40 ДЕ',
+                        customsValue: 10, senderName: id } },
+                } });
+            }
+            for (const [selected, expected] of [
+                [[own], rows.slice(1, 2)],
+                [[own, client], rows.slice(1, 3)],
+            ] as const) {
+                for (const header of [null, own, client]) {
+                    await db.user.update({ where: { id: user }, data: { activeCompanyId: header } });
+                    const found = await list(1, 20, range, 'registeredDate', 'desc', 'list61', [...selected], true);
+                    const mrns = expected.map(row => row[2]).sort();
+                    expect(found.declarations.map(row => row.mrn).sort()).toEqual(mrns);
+                    expect(await statistics(range, 'list61', [...selected], true))
+                        .toMatchObject({ total: expected.length, totalCustomsValue: expected.length * 10 });
+                    expect((await getArchiveAutocompleteSuggestions('consignor', 'edge-', range, [...selected], 10, false, true)).sort())
+                        .toEqual(expected.map(row => row[0]).sort());
+
+                    const params = new URLSearchParams({
+                        ...range, scope: 'selected', companyIds: selected.join(','), columns: 'mrn', columnOrder: 'mrn',
+                    });
+                    const exportFile = () => download(new Request('http://localhost/api/archive/export-extended?' + params));
+                    params.set('preview', '1');
+                    const preview = await exportFile();
+                    expect(preview.status).toBe(200);
+                    const selection = await preview.json();
+                    expect(selection).toMatchObject({ found: expected.length, ready: expected.length, skipped: 0 });
+                    params.delete('preview');
+                    params.set('expectedSelection', selection.selection);
+                    params.set('expectedCounts', `${expected.length},${expected.length}`);
+                    const response = await exportFile();
+                    expect(response.status).toBe(200);
+                    const book = new ExcelJS.Workbook();
+                    await book.xlsx.load(await response.arrayBuffer());
+                    const cells: string[] = [];
+                    book.worksheets[0].eachRow((row, index) => { if (index > 1) cells.push(String(row.getCell(1).value)); });
+                    expect(cells.sort()).toEqual(mrns);
+                }
+            }
+        } finally {
+            await db.declaration.deleteMany({ where: { id: { in: rows.map(row => row[0]) } } });
+            await db.user.update({ where: { id: user }, data: { activeCompanyId: own } });
+            vi.unstubAllEnvs();
+        }
+    });
+
     it('sorts merged companies by the displayed registration date before and after touching the arrow', async () => {
         const entries = [
             { id: 'sort-old', companyId: own, date: new Date('2026-01-04T10:00:00Z'), registered: new Date('2023-11-15T10:00:00Z') },
