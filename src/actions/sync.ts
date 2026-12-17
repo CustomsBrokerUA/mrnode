@@ -972,80 +972,37 @@ export async function getSyncJobStatus(selectedCompanyId?: string) {
 /**
  * Cancel active sync job
  */
-export async function cancelSyncJob(selectedCompanyId?: string, jobId?: string) {
+export async function cancelSyncJob(companyId: string, jobId: string) {
+    if (isTokenBasedBackgroundSync()) return { error: AUTOMATIC_SYNC_ONLY_ERROR };
     const session = await auth();
-    if (!session || !session.user || !session.user.email) {
-        return { error: "Неавторизований доступ" };
+    if (!session?.user?.id || !session.user.email) return { error: "Неавторизований доступ" };
+    if (!validManualId(companyId) || !validManualId(jobId)) {
+        return { error: "Оновіть стан синхронізації перед скасуванням." };
     }
 
     try {
-        // Використовувати activeCompanyId замість user.company
-        if (selectedCompanyId !== undefined && (!validManualId(jobId) || isTokenBasedBackgroundSync())) {
-            return { error: "Оновіть стан синхронізації перед скасуванням." };
-        }
-        const access = await manualScope(session.user, selectedCompanyId, selectedCompanyId !== undefined);
-
-        if (!access.success || !access.companyId) {
+        const access = await manualScope(session.user, companyId, true);
+        if (!access.success || access.companyId !== companyId) {
             return { error: access.error || "Компанію для синхронізації не вибрано" };
         }
-
-        if (selectedCompanyId !== undefined) {
-            const changed = await db.syncJob.updateMany({
-                where: {
-                    id: jobId,
-                    companyId: selectedCompanyId,
-                    status: "processing",
-                    company: {
-                        isActive: true, deletedAt: null,
-                        userCompanies: { some: { userId: session.user.id!, isActive: true, role: { in: [...manualRoles] } } },
-                    },
-                },
-                data: { status: "cancelled", cancelledAt: new Date() },
-            });
-            if (!changed.count) return { error: "Вказане завдання більше недоступне для скасування." };
-            revalidatePath("/dashboard/sync");
-            return { success: true };
-        }
-
-        if (!('syncJob' in db && db.syncJob)) {
-            return { error: "SyncJob модель недоступна" };
-        }
-
-        const activeJob = await (db.syncJob as any).findFirst({
+        const changed = await db.syncJob.updateMany({
             where: {
-                companyId: access.companyId,
-                status: "processing"
+                id: jobId, companyId, status: "processing",
+                company: {
+                    isActive: true, deletedAt: null,
+                    userCompanies: { some: { userId: session.user.id, isActive: true, role: { in: [...manualRoles] } } },
+                },
             },
-            orderBy: { createdAt: 'desc' }
+            data: { status: "cancelled", cancelledAt: new Date() },
         });
-
-        if (!activeJob) {
-            return { error: "Активне завдання не знайдено" };
-        }
-
-        await (db.syncJob as any).update({
-            where: { id: activeJob.id },
-            data: {
-                status: "cancelled",
-                cancelledAt: new Date()
-            }
-        });
-
+        if (!changed.count) return { error: "Вказане завдання більше недоступне для скасування." };
         revalidatePath("/dashboard/sync");
         return { success: true };
-    } catch (error: any) {
-        return { error: error.message || "Помилка скасування завдання" };
+    } catch {
+        return { error: "Помилка скасування завдання" };
     }
 }
 
-/**
- * Sync all available period (current year + 3 previous full years) - Phase 1: Load 60.1 lists
- * This function will:
- * 1. Create SyncJob
- * 2. Split period into chunks (45 days each)
- * 3. Process each chunk 60.1 sequentially
- * 4. Collect all GUIDs for later 61.1 processing
- */
 export async function syncAllPeriod(selectedCompanyId?: string) {
     if (isTokenBasedBackgroundSync()) return { error: AUTOMATIC_SYNC_ONLY_ERROR };
     const session = await auth();

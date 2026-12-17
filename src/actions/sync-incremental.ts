@@ -4,32 +4,17 @@ import { AUTOMATIC_SYNC_ONLY_ERROR, isTokenBasedBackgroundSync } from "@/lib/bac
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { syncDeclarations } from "./sync";
-import { getSyncSettings } from "./company-settings";
 
 /**
  * Get the date of the last successful synchronization
  * Returns null if no sync history exists
  */
-export async function getLastSyncDate() {
-    const session = await auth();
-
-    if (!session || !session.user || !session.user.email) {
-        return { error: "Неавторизований доступ" };
-    }
-
+async function getLastSyncDate(companyId: string) {
     try {
-        // Використовувати activeCompanyId замість user.company
-        const { getActiveCompanyWithAccess } = await import("@/lib/company-access");
-        const access = await getActiveCompanyWithAccess();
-
-        if (!access.success || !access.companyId) {
-            return { error: "Активна компанія не встановлена" };
-        }
-
         // Find last successful sync (status: "success" or itemsCount > 0)
         const lastSync = await db.syncHistory.findFirst({
             where: {
-                companyId: access.companyId,
+                companyId,
                 OR: [
                     { status: "success" },
                     { itemsCount: { gt: 0 } }
@@ -61,7 +46,7 @@ export async function getLastSyncDate() {
 /**
  * Sync declarations from last sync date to now
  */
-export async function syncFromLastSync() {
+export async function syncFromLastSync(companyId: string) {
     if (isTokenBasedBackgroundSync()) return { error: AUTOMATIC_SYNC_ONLY_ERROR };
     const session = await auth();
 
@@ -70,8 +55,18 @@ export async function syncFromLastSync() {
     }
 
     try {
-        // Get last sync date
-        const lastSyncResult = await getLastSyncDate();
+        if (typeof companyId !== 'string' || !/^[\w-]{1,128}$/.test(companyId)
+            || !session.user.id || session.user.email.toLowerCase() === 'test@gmail.com') {
+            return { error: "Оберіть доступну компанію для ручної синхронізації." };
+        }
+        const member = await db.userCompany.findFirst({
+            where: { userId: session.user.id, companyId, isActive: true,
+                role: { in: ['OWNER', 'MEMBER'] }, company: { isActive: true, deletedAt: null } },
+            select: { companyId: true },
+        });
+        if (member?.companyId !== companyId) return { error: "Доступ до вибраної компанії заборонено." };
+
+        const lastSyncResult = await getLastSyncDate(companyId);
         if (lastSyncResult.error) {
             return { error: lastSyncResult.error };
         }
@@ -141,7 +136,7 @@ export async function syncFromLastSync() {
 
         // Call syncDeclarations with Date objects.
         // 61.1-only mode: syncDeclarations auto-starts background 61.1 loading via SyncJob.
-        const syncResult: any = await syncDeclarations("60.1", fromDateDay, toDateDay);
+        const syncResult: any = await syncDeclarations("60.1", fromDateDay, toDateDay, companyId);
 
         if (syncResult?.success) {
             const newCount = Array.isArray(syncResult.newGuids) ? syncResult.newGuids.length : 0;
@@ -156,47 +151,5 @@ export async function syncFromLastSync() {
     } catch (error: any) {
         console.error("Error syncing from last sync:", error);
         return { error: error.message || "Помилка інкрементальної синхронізації" };
-    }
-}
-
-/**
- * Check if auto-sync is enabled and trigger sync on login
- */
-export async function triggerAutoSyncOnLogin() {
-    if (isTokenBasedBackgroundSync()) return { success: false, message: AUTOMATIC_SYNC_ONLY_ERROR };
-    const session = await auth();
-
-    if (!session || !session.user || !session.user.email) {
-        return { error: "Неавторизований доступ" };
-    }
-
-    try {
-        // Get sync settings
-        const settingsResult = await getSyncSettings();
-        if (!settingsResult.success || !settingsResult.settings) {
-            return { success: false, message: "Не вдалося завантажити налаштування" };
-        }
-
-        const settings = settingsResult.settings;
-
-        // Check if auto-sync is enabled
-        if (!settings.autoSyncEnabled) {
-            return { success: false, message: "Автоматична синхронізація вимкнена" };
-        }
-
-        // Trigger incremental sync
-        const syncResult = await syncFromLastSync();
-
-        if (syncResult.error) {
-            return { success: false, error: syncResult.error };
-        }
-
-        return {
-            success: true,
-            message: (syncResult as any).message || "Автоматична синхронізація запущена"
-        };
-    } catch (error: any) {
-        console.error("Error triggering auto-sync on login:", error);
-        return { error: error.message || "Помилка автоматичної синхронізації" };
     }
 }
