@@ -3,7 +3,6 @@
 import React, { useEffect, useState } from 'react';
 import { Calendar, Download, CheckCircle2, AlertCircle, Clock } from 'lucide-react';
 import { getPeriodsLoadingStatus } from '@/actions/declarations';
-import { useSyncStatus } from '@/contexts/sync-status-context';
 
 type PeriodStatus = 'empty' | 'list_only' | 'partial' | 'full';
 
@@ -23,70 +22,57 @@ interface PeriodsStatusResponse {
     totalPeriods?: number;
 }
 
-export default function SyncPeriodsStatusBar() {
+export default function SyncPeriodsStatusBar({ companyId, revision }: { companyId: string; revision: number }) {
     const [periodsStatus, setPeriodsStatus] = useState<PeriodInfo[]>([]);
     const [isLoading, setIsLoading] = useState(true);
     const [periodDays, setPeriodDays] = useState(7);
     const [selectedPeriodDays, setSelectedPeriodDays] = useState(7);
-    const { syncJobStatus } = useSyncStatus();
+    const [unavailable, setUnavailable] = useState(false);
+    const [manualRefresh, setManualRefresh] = useState(0);
 
-    const loadPeriodsStatus = async (days: number = 7) => {
-        setIsLoading(true);
-        try {
-            const result: PeriodsStatusResponse = await getPeriodsLoadingStatus(days);
-            if (result.success && result.periods) {
-                // Convert date strings to Date objects if needed
-                const periods = result.periods.map(p => ({
-                    ...p,
-                    start: new Date(p.start),
-                    end: new Date(p.end)
-                }));
-                setPeriodsStatus(periods);
-                setPeriodDays(result.periodDays || days);
-            } else if (result.error) {
-                console.error("Error loading periods status:", result.error);
+    useEffect(() => {
+        let sequence = 0;
+        let mounted = true;
+        const load = async () => {
+            const request = ++sequence;
+            const current = () => mounted && request === sequence;
+            setIsLoading(true);
+            setUnavailable(false);
+            try {
+                const result: PeriodsStatusResponse = await getPeriodsLoadingStatus(selectedPeriodDays, companyId);
+                if (!current()) return;
+                if (!result.success || !result.periods) {
+                    setPeriodsStatus([]);
+                    setUnavailable(true);
+                    return;
+                }
+                setPeriodsStatus(result.periods.map(p => ({
+                    ...p, start: new Date(p.start), end: new Date(p.end),
+                })));
+                setPeriodDays(result.periodDays || selectedPeriodDays);
+            } catch {
+                if (current()) {
+                    setPeriodsStatus([]);
+                    setUnavailable(true);
+                }
+            } finally {
+                if (current()) setIsLoading(false);
             }
-        } catch (error) {
-            console.error("Error loading periods status:", error);
-        } finally {
-            setIsLoading(false);
-        }
-    };
-
-    useEffect(() => {
-        loadPeriodsStatus(selectedPeriodDays);
-    }, [selectedPeriodDays]);
-
-    // Reload when the user returns to the tab/window (e.g. after deleting or re-syncing).
-    useEffect(() => {
-        const onFocus = () => {
-            loadPeriodsStatus(selectedPeriodDays);
         };
-
         const onVisibilityChange = () => {
-            if (document.visibilityState === 'visible') {
-                loadPeriodsStatus(selectedPeriodDays);
-            }
+            if (document.visibilityState === 'visible') void load();
         };
-
-        window.addEventListener('focus', onFocus);
+        void load();
+        window.addEventListener('focus', load);
         document.addEventListener('visibilitychange', onVisibilityChange);
         return () => {
-            window.removeEventListener('focus', onFocus);
+            mounted = false;
+            window.removeEventListener('focus', load);
             document.removeEventListener('visibilitychange', onVisibilityChange);
         };
-    }, [selectedPeriodDays]);
+    }, [selectedPeriodDays, companyId, revision, manualRefresh]);
 
-    // Reload status when sync job completes
-    useEffect(() => {
-        if (syncJobStatus?.status === 'completed') {
-            // Wait a bit for database to be updated, then reload
-            const timeout = setTimeout(() => {
-                loadPeriodsStatus(selectedPeriodDays);
-            }, 2000);
-            return () => clearTimeout(timeout);
-        }
-    }, [syncJobStatus?.status, selectedPeriodDays]);
+    if (unavailable) return <p role="status" className="text-sm text-slate-600 dark:text-slate-300">Статус періодів для вибраної компанії недоступний.</p>;
 
     const getStatusColor = (status: PeriodStatus) => {
         switch (status) {
@@ -149,7 +135,7 @@ export default function SyncPeriodsStatusBar() {
 
     return (
         <div className="bg-white rounded-lg border border-slate-200 p-4 space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                     <Calendar className="w-5 h-5 text-slate-600" />
                     <h3 className="font-semibold text-slate-900">Статус завантаження періодів</h3>
@@ -195,7 +181,7 @@ export default function SyncPeriodsStatusBar() {
                 <div className="flex items-center justify-between text-xs text-slate-600 mb-2">
                     <span>Візуалізація періодів (поточний + 3 попередні роки):</span>
                     <button
-                        onClick={() => loadPeriodsStatus(selectedPeriodDays)}
+                        onClick={() => setManualRefresh(value => value + 1)}
                         className="text-blue-600 hover:text-blue-700 underline"
                     >
                         Оновити

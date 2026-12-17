@@ -14,14 +14,15 @@ vi.mock('@/actions/deleted-declarations', () => ({
     listDeletedDeclarations: list,
     queueDeletedDeclarationRestores: restore,
 }));
-const legacy = vi.hoisted(() => ({ missing: vi.fn(), history: vi.fn(), job: vi.fn() }));
+const legacy = vi.hoisted(() => ({ missing: vi.fn(), history: vi.fn(), job: vi.fn(), quick: vi.fn() }));
+vi.mock('@/actions/sync-incremental', () => ({ syncFromLastSync: legacy.quick }));
 vi.mock('@/actions/sync', () => ({
     getDeclarationsWithoutDetails: legacy.missing,
     getSyncHistory: legacy.history,
     getSyncJobStatus: legacy.job,
 }));
 vi.mock('./company-options', () => ({ getSyncCompanyOptions: companyOptions }));
-vi.mock('@/components/sync-periods-status-bar', () => ({ default: () => null }));
+vi.mock('@/components/sync-periods-status-bar', () => ({ default: ({ companyId }: { companyId: string }) => <p>Періоди: {companyId}</p> }));
 
 const fetchStatus = vi.fn();
 const active = { enabled: true, status: 'waiting', pendingDays: 3, pendingDetails: 2 };
@@ -253,6 +254,23 @@ describe('Sync page', () => {
         });
         expect(screen.getByText(manualTitle)).toBeVisible();
         expect(fetchStatus).not.toHaveBeenCalled();
+    });
+
+    it('confirms the selected company before quick sync and scopes the periods panel', async () => {
+        const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
+        companyOptions.mockResolvedValue(options.map(option => ({ ...option, role: 'MEMBER' })));
+        fetchStatus.mockImplementation(async () => Response.json({ enabled: false }));
+        legacy.quick.mockResolvedValue({ success: true, message: 'Оновлено' });
+        render(<SyncPage />);
+        fireEvent.change(await screen.findByRole('combobox', {name:'Компанія для перегляду синхронізації'}), {target:{value:'b'}});
+        const quick = await screen.findByRole('button', { name: 'Синхронізувати з останнього завантаження' });
+        expect(screen.getByText('Періоди: b')).toBeVisible();
+        fireEvent.click(quick);
+        expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Тест Б'));
+        expect(legacy.quick).not.toHaveBeenCalled();
+        fireEvent.click(quick);
+        expect(await screen.findByText('Оновлено')).toBeVisible();
+        expect(legacy.quick).toHaveBeenCalledExactlyOnceWith('b');
     });
 
     it('auto-selects a sole reserve company and keeps viewer controls disabled', async () => {

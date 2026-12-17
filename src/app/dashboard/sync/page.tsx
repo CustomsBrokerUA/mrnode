@@ -1,6 +1,6 @@
 'use client';
 
-import { formatSyncHistoryLabel } from "@/lib/sync-display-labels";
+import { formatQuickSyncMessage, formatSyncHistoryLabel } from "@/lib/sync-display-labels";
 import React, { Suspense, useContext, useState, useEffect, useRef, useMemo } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -8,6 +8,7 @@ import { readSyncCompanyLink } from "@/lib/sync-company-link";
 import { Button, Input, Card, CardContent, CardHeader, CardTitle, Label } from "@/components/ui";
 import { RefreshCw, DownloadCloud, Clock, CheckCircle2, AlertCircle, Play, CheckSquare, Square, ChevronDown, Calendar } from "lucide-react";
 import { syncDeclarations, getDeclarationsWithoutDetails, fetchDeclarationDetail, getSyncHistory, syncAllPeriod, syncAllPeriodStaged, getSyncJobStatus, cancelSyncJob } from "@/actions/sync";
+import { syncFromLastSync } from "@/actions/sync-incremental";
 import SyncPeriodsStatusBar from "@/components/sync-periods-status-bar";
 import { ManualAutomaticDetail } from "./manual-automatic-detail";
 import { AutomaticSyncDashboard, SyncUnavailable, useSyncSummary } from "./automatic-sync";
@@ -101,6 +102,8 @@ function LegacySyncPage({ companyId, companyName, canWrite }: {
     companyId: string; companyName: string; canWrite: boolean;
 }) {
     const mounted = useRef(true);
+    const [periodRevision, setPeriodRevision] = useState(0);
+    const [quickMessage, setQuickMessage] = useState<string | null>(null);
     const [isLoading, setIsLoading] = useState(false);
     const [progress, setProgress] = useState(0);
     const [currentAction, setCurrentAction] = useState("");
@@ -133,7 +136,7 @@ function LegacySyncPage({ companyId, companyName, canWrite }: {
     const [showStageDropdown, setShowStageDropdown] = useState(false);
 
     // Load declarations without details
-    const loadDeclarationsWithoutDetails = async () => {
+    const loadDeclarationsWithoutDetails = async (refreshPeriods = false) => {
         setIsLoadingList(true);
         try {
             const result = await getDeclarationsWithoutDetails(companyId);
@@ -142,6 +145,7 @@ function LegacySyncPage({ companyId, companyName, canWrite }: {
                 alert(result.error);
             } else if (result.success) {
                 setDeclarationsWithoutDetails(result.declarations || []);
+                if (refreshPeriods) setPeriodRevision(value => value + 1);
             }
         } catch (e) {
             console.error("Error loading declarations:", e);
@@ -318,6 +322,10 @@ function LegacySyncPage({ companyId, companyName, canWrite }: {
                     // No active job - unlock buttons
                     setSyncJobStatus(null);
                     setIsSyncAllPeriodActive(false);
+                    if (syncJobStatus?.status === "processing") {
+                        void loadDeclarationsWithoutDetails(true);
+                        void loadSyncHistory();
+                    }
                 }
             }
         } catch (e) {
@@ -582,7 +590,7 @@ function LegacySyncPage({ companyId, companyName, canWrite }: {
             
             setSelectedGuids(new Set());
             // Reload the list and history
-            await loadDeclarationsWithoutDetails();
+            await loadDeclarationsWithoutDetails(true);
             await loadSyncHistory();
         } catch (e) {
             // Only show error if not cancelled
@@ -662,7 +670,7 @@ function LegacySyncPage({ companyId, companyName, canWrite }: {
             } else {
                 setCurrentAction("Збереження даних...");
                 // Reload declarations without details after sync
-                await loadDeclarationsWithoutDetails();
+                await loadDeclarationsWithoutDetails(true);
             }
             // Reload history to show new entry
             await loadSyncHistory();
@@ -676,6 +684,25 @@ function LegacySyncPage({ companyId, companyName, canWrite }: {
             }, 2000);
         }
     }
+
+    const runQuickSync = async () => {
+        if (!canWrite || isLoading || !confirm(`Синхронізувати з останнього завантаження для «${companyName}»?`)) return;
+        setQuickMessage(null);
+        setIsLoading(true);
+        try {
+            const result = await syncFromLastSync(companyId);
+            if (!mounted.current) return;
+            if (result.error) setQuickMessage(result.error);
+            else if (result.success) {
+                setQuickMessage(formatQuickSyncMessage(result.message || "Синхронізація завершена."));
+                await Promise.all([loadDeclarationsWithoutDetails(true), loadSyncHistory(), checkSyncJobStatus()]);
+            }
+        } catch {
+            if (mounted.current) setQuickMessage("Не вдалося виконати синхронізацію.");
+        } finally {
+            if (mounted.current) setIsLoading(false);
+        }
+    };
 
     // Ref for status polling interval
     const statusIntervalRef = useRef<NodeJS.Timeout | null>(null);
@@ -770,6 +797,12 @@ function LegacySyncPage({ companyId, companyName, canWrite }: {
 
                             {/* Action Buttons */}
                             <div className="space-y-4 pt-4">
+                                {canWrite && <button type="button" onClick={() => void runQuickSync()}
+                                    disabled={isLoading || isSyncAllPeriodActive || isStagedSyncActive || isLoadingDetails}
+                                    className="w-full min-h-11 rounded-lg border border-slate-300 p-2 text-sm font-medium text-slate-700 disabled:opacity-50 dark:border-slate-600 dark:text-slate-200">
+                                    Синхронізувати з останнього завантаження
+                                </button>}
+                                {quickMessage && <p role="status" className="text-sm text-slate-600 dark:text-slate-300">{quickMessage}</p>}
                                 <button
                                     onClick={() => runSync()}
                                     disabled={isLoading || isSyncAllPeriodActive || isStagedSyncActive}
@@ -1145,7 +1178,7 @@ function LegacySyncPage({ companyId, companyName, canWrite }: {
                                 <Button
                                     variant="outline"
                                     size="sm"
-                                    onClick={loadDeclarationsWithoutDetails}
+                                    onClick={() => void loadDeclarationsWithoutDetails(true)}
                                     disabled={isLoadingList}
                                 >
                                     <RefreshCw className={`w-4 h-4 mr-2 ${isLoadingList ? 'animate-spin' : ''}`} />
@@ -1274,7 +1307,7 @@ function LegacySyncPage({ companyId, companyName, canWrite }: {
                     </Card>
 
                     {/* Periods Status Bar */}
-                    <SyncPeriodsStatusBar />
+                    <SyncPeriodsStatusBar companyId={companyId} revision={periodRevision} />
 
                     {/* API Status Info */}
                     <div className="bg-slate-900 text-slate-300 p-4 rounded-xl text-sm flex items-start gap-3">
