@@ -1,8 +1,8 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { Building2, Plus, Users, Trash2, Edit, Crown, User, Eye, ArrowLeft, RotateCcw, History, Activity } from 'lucide-react';
-import { getUserCompanies, setActiveCompany, deleteCompany, restoreCompany, leaveCompany, getCompanyOperationLogs } from '@/actions/companies';
+import { Building2, Plus, Users, Trash2, Edit, Crown, User, Eye, ArrowLeft, RotateCcw, History } from 'lucide-react';
+import { getUserCompanies, setActiveCompany, deleteCompany, restoreCompany, leaveCompany } from '@/actions/companies';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Button } from '@/components/ui';
@@ -11,6 +11,7 @@ import CompanyAuditLogModal from '@/components/company-audit-log-modal';
 import type { CompanyCustomsStatus } from '@/lib/company-customs-status';
 import { CompanyCustomsConnection } from './company-customs-status';
 import { AddMobileCompany, MobileCompaniesList } from './mobile-companies';
+import { CompanyOperations } from './company-operations';
 import { MOBILE_CABINET_MEDIA_QUERY } from '../mobile/workspace-breakpoint';
 
 interface Company {
@@ -28,25 +29,12 @@ interface Company {
 
 type CompanyTab = 'companies' | 'operations';
 
-interface OperationLogEntry {
-  id: string;
-  operation: string;
-  status: string;
-  details?: string | null;
-  meta?: any;
-  startedAt: Date;
-  finishedAt?: Date | null;
-  durationMs?: number | null;
-  createdAt: Date;
-}
-
 export default function CompaniesPageClient({ pilotCompanyId, mobileCabinetRollout = false }: { pilotCompanyId?: string; mobileCabinetRollout?: boolean } = {}) {
   const [companies, setCompanies] = useState<Company[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [showDeleted, setShowDeleted] = useState(false);
   const [tab, setTab] = useState<CompanyTab>('companies');
-  const [operationLogs, setOperationLogs] = useState<OperationLogEntry[]>([]);
-  const [isLoadingOps, setIsLoadingOps] = useState(false);
+  const [operationCompanyId, setOperationCompanyId] = useState('');
   const router = useRouter();
   const [isPhone, setIsPhone] = useState(false);
   const headerCompany = companies.find(company => company.isActiveCompany && !company.deletedAt);
@@ -66,12 +54,6 @@ export default function CompaniesPageClient({ pilotCompanyId, mobileCabinetRollo
     loadCompanies();
   }, [showDeleted, pilotCompanyId]);
 
-  useEffect(() => {
-    if (tab !== 'operations') return;
-    void loadOperationLogs();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, companies]);
-
   const loadCompanies = async () => {
     try {
       setIsLoading(true);
@@ -90,34 +72,6 @@ export default function CompaniesPageClient({ pilotCompanyId, mobileCabinetRollo
       console.error('Error loading companies:', error);
     } finally {
       setIsLoading(false);
-    }
-  };
-
-  const loadOperationLogs = async () => {
-    try {
-      const active = companies.find(c => c.isActiveCompany);
-      if (!active) {
-        setOperationLogs([]);
-        return;
-      }
-
-      if (active.role !== 'OWNER' && active.role !== 'MEMBER') {
-        setOperationLogs([]);
-        return;
-      }
-
-      setIsLoadingOps(true);
-      const result = await getCompanyOperationLogs(active.id, 100);
-      if ((result as any)?.success && (result as any)?.logs) {
-        setOperationLogs((result as any).logs as OperationLogEntry[]);
-      } else {
-        setOperationLogs([]);
-      }
-    } catch (error) {
-      console.error('Error loading operation logs:', error);
-      setOperationLogs([]);
-    } finally {
-      setIsLoadingOps(false);
     }
   };
 
@@ -526,128 +480,11 @@ export default function CompaniesPageClient({ pilotCompanyId, mobileCabinetRollo
           </div>
         )
       ) : (
-        <div className="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800">
-          <div className={`p-6 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between ${mobilePilot ? 'flex-wrap gap-3' : ''}`}>
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-lg bg-brand-blue/10 dark:bg-brand-teal/20 flex items-center justify-center">
-                <Activity className="w-5 h-5 text-brand-blue dark:text-brand-teal" />
-              </div>
-              <div>
-                <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Операції</h2>
-                <p className="text-sm text-slate-500 dark:text-slate-400">
-                  Історія важких операцій для активної компанії
-                </p>
-              </div>
-            </div>
-            <Button variant="outline" size="sm" onClick={loadOperationLogs}>
-              Оновити
-            </Button>
-          </div>
-
-          <div className="p-6">
-            {(() => {
-              const active = companies.find(c => c.isActiveCompany);
-              if (!active) {
-                return (
-                  <div className="text-center py-12">
-                    <Activity className="w-12 h-12 text-slate-300 dark:text-slate-600 mx-auto mb-4" />
-                    <p className="text-slate-500 dark:text-slate-400">
-                      Активна компанія не вибрана
-                    </p>
-                  </div>
-                );
-              }
-
-              if (active.role !== 'OWNER' && active.role !== 'MEMBER') {
-                return (
-                  <div className="text-center py-12">
-                    <Activity className="w-12 h-12 text-slate-300 dark:text-slate-600 mx-auto mb-4" />
-                    <p className="text-slate-500 dark:text-slate-400">
-                      Перегляд операцій доступний тільки для ролей Власник / Учасник
-                    </p>
-                  </div>
-                );
-              }
-
-              if (isLoadingOps) {
-                return (
-                  <div className="space-y-3">
-                    {[1, 2, 3].map((i) => (
-                      <div key={i} className="h-16 bg-slate-100 dark:bg-slate-800 rounded-lg animate-pulse" />
-                    ))}
-                  </div>
-                );
-              }
-
-              if (!operationLogs || operationLogs.length === 0) {
-                return (
-                  <div className="text-center py-12">
-                    <Activity className="w-12 h-12 text-slate-300 dark:text-slate-600 mx-auto mb-4" />
-                    <p className="text-slate-500 dark:text-slate-400">
-                      Операцій поки немає
-                    </p>
-                  </div>
-                );
-              }
-
-              const formatDate = (date: Date) => {
-                return new Date(date).toLocaleString('uk-UA', {
-                  year: 'numeric',
-                  month: '2-digit',
-                  day: '2-digit',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                  second: '2-digit',
-                });
-              };
-
-              const statusLabel = (status: string) => {
-                if (status === 'started') return 'Виконується';
-                if (status === 'success') return 'Успішно';
-                if (status === 'error') return 'Помилка';
-                if (status === 'blocked') return 'Заблоковано';
-                return status;
-              };
-
-              return (
-                <div className="space-y-3">
-                  {operationLogs.map((log) => (
-                    <div
-                      key={log.id}
-                      className="bg-slate-50 dark:bg-slate-800/50 rounded-lg p-4 border border-slate-200 dark:border-slate-700"
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-medium text-slate-900 dark:text-white">
-                              {log.operation}
-                            </span>
-                            <span className="text-xs px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
-                              {statusLabel(log.status)}
-                            </span>
-                            {typeof log.durationMs === 'number' && (
-                              <span className="text-xs text-slate-500 dark:text-slate-400">
-                                {log.durationMs} ms
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                            {formatDate(log.createdAt)}
-                          </div>
-                          {log.details && (
-                            <div className={`text-sm text-slate-600 dark:text-slate-300 mt-2 ${mobilePilot ? '[overflow-wrap:anywhere]' : ''}`}>
-                              {log.details}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              );
-            })()}
-          </div>
-        </div>
+        <CompanyOperations
+          companies={companies}
+          companyId={operationCompanyId}
+          onCompanyChange={setOperationCompanyId}
+        />
       )}
 
       {selectedCompanyId && selectedCompanyRole && (
