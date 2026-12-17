@@ -344,3 +344,18 @@ it('rejects cross-origin or multiple explicit companies before presence lookups'
     expect(mocks.access).not.toHaveBeenCalled();
     expect(mocks.record).not.toHaveBeenCalled();
 });
+
+it('validates the exact selected company before returning reserve mode', async () => {
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_ENABLED', '0');
+    const request = new Request(endpoint + '?companyId=session-company');
+    mocks.selectedAccess.mockResolvedValueOnce({ success: false });
+    expect((await GET(request)).status).toBe(403);
+    expect(mocks.find).not.toHaveBeenCalled();
+    mocks.selectedAccess.mockResolvedValue({ success: true, companyId: company.id, role: 'MEMBER' });
+    expect(await (await GET(request)).json()).toEqual({ enabled: false });
+    expect(mocks.find).toHaveBeenCalledWith({
+        where: { id: company.id, isActive: true, deletedAt: null }, select: { id: true },
+    });
+    expect(mocks.access).not.toHaveBeenCalled();
+    expect(mocks.record).not.toHaveBeenCalled();
+});

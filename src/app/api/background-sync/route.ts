@@ -14,7 +14,8 @@ const respond = (data: unknown, status = 200) =>
     Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 
 async function handle(announcePresence: boolean, selectedCompanyId?: string) {
-    if (!getBackgroundSyncStatusCompanyWhere()) return respond({ enabled: false });
+    const scope = getBackgroundSyncStatusCompanyWhere();
+    if (!scope && !selectedCompanyId) return respond({ enabled: false });
     const access = selectedCompanyId
         ? await checkCompanyAccess(selectedCompanyId)
         : await getActiveCompanyWithAccess();
@@ -22,8 +23,12 @@ async function handle(announcePresence: boolean, selectedCompanyId?: string) {
         return respond({ enabled: true, status: 'idle' }, selectedCompanyId ? 403 : 401);
     }
     const companyId = access.companyId;
-    const scope = getBackgroundSyncStatusCompanyWhere();
-    if (!scope) return respond({ enabled: false });
+    if (!scope) {
+        const company = await db.company.findFirst({
+            where: { id: companyId, isActive: true, deletedAt: null }, select: { id: true },
+        });
+        return company ? respond({ enabled: false }) : respond({ enabled: true, status: 'idle' }, 403);
+    }
     // The shared demo account must not trigger the real Customs transport.
     const isDemo = announcePresence && (await auth())?.user?.email === 'test@gmail.com';
     const canAnnounce = announcePresence && !isDemo && (access.role === 'OWNER' || access.role === 'MEMBER');
