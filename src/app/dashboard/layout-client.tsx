@@ -1,6 +1,5 @@
 'use client';
 
-import { formatQuickSyncMessage } from "@/lib/sync-display-labels";
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
@@ -19,13 +18,11 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui";
 import ExchangeRatesModal from "@/components/exchange-rates-modal";
-import GlobalSyncProgress from "@/components/global-sync-progress";
 import BackgroundSyncIndicator, { BACKGROUND_SYNC_UPDATED_EVENT } from "@/components/background-sync-indicator";
 import { ScopedBackgroundSync } from "@/components/company-background-sync";
 import CompanySelector from "@/components/company-selector";
 import CompanySwitchingLoader from "@/components/company-switching-loader";
 import NotificationsPopover from "@/components/notifications-popover";
-import { syncFromLastSync, triggerAutoSyncOnLogin } from "@/actions/sync-incremental";
 import { getExchangeRatesForDate } from "@/actions/exchange-rates";
 import { MobileWorkspaceSheet } from "./mobile/workspace-sheet";
 import { MOBILE_CABINET_MEDIA_QUERY } from "./mobile/workspace-breakpoint";
@@ -72,12 +69,10 @@ export default function DashboardLayoutClient({
     const mobileCabinet = isCabinetViewport && (mobileCabinetRollout || pilotMobile);
     // The temporary pilot was status-only. A UI rollout must not remove manual
     // controls from a deployment still using the legacy sync mode.
-    const showManualSync = !automaticSyncOnly && (!mobileCabinet || mobileCabinetRollout);
     const observeCompany = useCallback((companyId: string | null) => {
         setResolvedCompany({ serverCompanyId, companyId });
     }, [serverCompanyId]);
     const [isExchangeRatesModalOpen, setIsExchangeRatesModalOpen] = useState(false);
-    const [isSyncButtonLoading, setIsSyncButtonLoading] = useState(false);
     const [usdRateToday, setUsdRateToday] = useState<number | null>(null);
     const [eurRateToday, setEurRateToday] = useState<number | null>(null);
     const [ratesTodayLoading, setRatesTodayLoading] = useState(false);
@@ -221,11 +216,6 @@ export default function DashboardLayoutClient({
         router.refresh();
     }, [router]);
 
-    // Preserve the existing login behavior only while the server explicitly disables the new feature.
-    const handleBackgroundSyncDisabled = useCallback(() => {
-        if (!automaticSyncOnly) void triggerAutoSyncOnLogin().catch(() => {});
-    }, [automaticSyncOnly]);
-
     useEffect(() => {
         setRatesTodayLoading(true);
         const today = new Date();
@@ -244,25 +234,6 @@ export default function DashboardLayoutClient({
             })
             .finally(() => setRatesTodayLoading(false));
     }, []);
-
-    const handleQuickSync = async () => {
-        setIsSyncButtonLoading(true);
-        try {
-            const result = await syncFromLastSync();
-            if (result.error) {
-                alert(result.error);
-            } else if (result.success) {
-                // @ts-ignore
-                alert(formatQuickSyncMessage(result.message || 'Синхронізація запущена'));
-                router.refresh();
-            }
-        } catch (error: any) {
-            console.error("Error starting quick sync:", error);
-            alert("Помилка запуску синхронізації");
-        } finally {
-            setIsSyncButtonLoading(false);
-        }
-    };
 
     // Get initials for avatar
     const getInitials = () => {
@@ -398,13 +369,10 @@ export default function DashboardLayoutClient({
             <div
                 className={`flex-1 flex flex-col min-w-0 overflow-hidden ml-0 ${isSidebarOpen ? 'lg:ml-64' : 'lg:ml-20'}`}
             >
-                {/* Global Sync Progress Bar */}
-                {(!mobileCabinet || showManualSync) && <GlobalSyncProgress />}
                 {!automaticSyncOnly && userProfile && userProfile.email !== 'test@gmail.com' && (
                     <BackgroundSyncIndicator
                         key={userProfile.email}
                         onDataReady={handleBackgroundSyncDataReady}
-                        onDisabled={handleBackgroundSyncDisabled}
                     />
                 )}
 
@@ -446,13 +414,9 @@ export default function DashboardLayoutClient({
                                         aria-current={pathname === item.href || pathname.startsWith(item.href + '/') && item.href !== '/dashboard' ? 'page' : undefined}
                                         onClick={() => setMobileMenuOpen(false)}>
                                         <item.icon size={19} aria-hidden="true" />
-                                        {!showManualSync && item.href === '/dashboard/sync' ? 'Стан синхронізації' : item.label}
+                                        {(automaticSyncOnly || !mobileCabinetRollout) && item.href === '/dashboard/sync' ? 'Стан синхронізації' : item.label}
                                     </Link>
                                 </li>)}
-                                {showManualSync && <li><button type="button" className={mobileStyles.sheetRow}
-                                    disabled={isSyncButtonLoading} onClick={() => { setMobileMenuOpen(false); void handleQuickSync(); }}>
-                                    <RefreshCw size={19} aria-hidden="true" /> Синхронізувати з останнього завантаження
-                                </button></li>}
                                 <li><button type="button" className={mobileStyles.sheetRow}
                                     onClick={() => { setMobileMenuOpen(false); setIsExchangeRatesModalOpen(true); }}>
                                     <TrendingUp size={19} aria-hidden="true" /> Курси валют
@@ -496,14 +460,14 @@ export default function DashboardLayoutClient({
                                 </div>
                             </div>
                         </button>
-                        {!automaticSyncOnly && <button
-                            onClick={handleQuickSync}
-                            disabled={isSyncButtonLoading}
-                            className="p-2 text-slate-500 dark:text-slate-400 hover:text-brand-blue dark:hover:text-brand-teal hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                            title="Синхронізувати з останнього завантаження"
+                        {!automaticSyncOnly && <Link
+                            href="/dashboard/sync"
+                            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+                            aria-label="Відкрити синхронізацію"
+                            title="Відкрити синхронізацію"
                         >
-                            <RefreshCw className={`w-5 h-5 ${isSyncButtonLoading ? 'animate-spin' : ''}`} />
-                        </button>}
+                            <RefreshCw className="h-5 w-5" aria-hidden="true" />
+                        </Link>}
                         <NotificationsPopover />
                     </div>
                 </header>}

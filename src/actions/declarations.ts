@@ -1416,7 +1416,7 @@ export async function deleteDeclaration(id: string, companyId: string) {
  * @param periodDays - Number of days per period (default: 7 for weekly periods)
  * @returns Array of period status objects
  */
-export async function getPeriodsLoadingStatus(periodDays: number = 7) {
+export async function getPeriodsLoadingStatus(periodDays: number, companyId: string) {
     const session = await auth();
 
     if (!session || !session.user || !session.user.email) {
@@ -1424,12 +1424,16 @@ export async function getPeriodsLoadingStatus(periodDays: number = 7) {
     }
 
     try {
-        const { getActiveCompanyWithAccess } = await import("@/lib/company-access");
-        const access = await getActiveCompanyWithAccess();
-
-        if (!access.success || !access.companyId) {
-            return { error: "Активна компанія не встановлена" };
+        if (!session.user.id || typeof companyId !== 'string' || !/^[\w-]{1,128}$/.test(companyId)
+            || ![7, 30, 90].includes(periodDays)) {
+            return { error: "Оберіть компанію та коректний період." };
         }
+        const membership = await db.userCompany.findFirst({
+            where: { userId: session.user.id, companyId, isActive: true,
+                company: { isActive: true, deletedAt: null } },
+            select: { companyId: true },
+        });
+        if (membership?.companyId !== companyId) return { error: "Доступ до вибраної компанії заборонено." };
 
         // Calculate date range: current year + 3 previous full years (from Jan 1) to today
         const now = new Date();
@@ -1475,7 +1479,7 @@ export async function getPeriodsLoadingStatus(periodDays: number = 7) {
                 SUM(CASE WHEN ds."id" IS NOT NULL THEN 1 ELSE 0 END) AS fullDataCount
             FROM "Declaration" d
             LEFT JOIN "DeclarationSummary" ds ON ds."declarationId" = d."id"
-            WHERE d."companyId" = ${access.companyId}
+            WHERE d."companyId" = ${companyId}
               AND d."date" >= ${dateFrom}
               AND d."date" <= ${dateTo}
             GROUP BY idx
