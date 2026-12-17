@@ -14,10 +14,11 @@ vi.mock('@/actions/deleted-declarations', () => ({
     listDeletedDeclarations: list,
     queueDeletedDeclarationRestores: restore,
 }));
+const legacy = vi.hoisted(() => ({ missing: vi.fn(), history: vi.fn(), job: vi.fn() }));
 vi.mock('@/actions/sync', () => ({
-    getDeclarationsWithoutDetails: async () => ({ success: true, declarations: [] }),
-    getSyncHistory: async () => ({ success: true, history: [] }),
-    getSyncJobStatus: async () => ({ success: true, job: null }),
+    getDeclarationsWithoutDetails: legacy.missing,
+    getSyncHistory: legacy.history,
+    getSyncJobStatus: legacy.job,
 }));
 vi.mock('./company-options', () => ({ getSyncCompanyOptions: companyOptions }));
 vi.mock('@/components/sync-periods-status-bar', () => ({ default: () => null }));
@@ -33,6 +34,9 @@ beforeEach(() => {
     vi.stubGlobal('fetch', fetchStatus);
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+    legacy.missing.mockResolvedValue({ success: true, declarations: [] });
+    legacy.history.mockResolvedValue({ success: true, history: [] });
+    legacy.job.mockResolvedValue({ success: true, job: null });
     list.mockResolvedValue({ success: true, items: [], canRestore: true });
     missingDetails.mockResolvedValue(null);
     companyOptions.mockResolvedValue([]);
@@ -223,16 +227,51 @@ describe('Sync page', () => {
     });
 
     it('only restores legacy controls after the current successful response says disabled', async () => {
+        companyOptions.mockResolvedValue(options.map(option => ({ ...option, role: 'MEMBER' })));
         fetchStatus.mockResolvedValueOnce(Response.json(active))
             .mockResolvedValueOnce(Response.json({}, { status: 503 }))
-            .mockResolvedValueOnce(Response.json({ enabled: false }));
+            .mockImplementation(async () => Response.json({ enabled: false }));
         render(<SyncPage />);
         await screen.findByText('Стан синхронізації');
         act(() => window.dispatchEvent(new Event(BACKGROUND_SYNC_UPDATED_EVENT)));
         expect(await screen.findByText(/Показуємо останні доступні дані/)).toBeInTheDocument();
         expect(screen.queryByText(manualTitle)).not.toBeInTheDocument();
         act(() => window.dispatchEvent(new Event('online')));
-        expect(await screen.findByText(manualTitle)).toBeInTheDocument();
+        await screen.findByRole('option', { name: 'Виберіть компанію' });
+        expect(screen.queryByText(manualTitle)).not.toBeInTheDocument();
+        expect(legacy.history).not.toHaveBeenCalled();
+        fireEvent.change(screen.getByRole('combobox', {name:'Компанія для перегляду синхронізації'}), {target:{value:'b'}});
+        expect(await screen.findByText(manualTitle)).toBeVisible();
+        expect(screen.getByText(/Резервна ручна синхронізація:/)).toHaveTextContent('Тест Б');
+        expect(legacy.history).toHaveBeenCalledExactlyOnceWith(4, 'b');
+        expect(legacy.missing).toHaveBeenCalledExactlyOnceWith('b');
+        expect(legacy.job).toHaveBeenCalledExactlyOnceWith('b');
+        fetchStatus.mockClear();
+        act(() => {
+            window.dispatchEvent(new Event('companySwitchStart'));
+            window.dispatchEvent(new Event('companySwitchEnd'));
+        });
+        expect(screen.getByText(manualTitle)).toBeVisible();
+        expect(fetchStatus).not.toHaveBeenCalled();
+    });
+
+    it('auto-selects a sole reserve company and keeps viewer controls disabled', async () => {
+        companyOptions.mockResolvedValue([{ ...options[0], role: 'VIEWER' }]);
+        fetchStatus.mockImplementation(async () => Response.json({ enabled: false }));
+        render(<SyncPage />);
+        expect(await screen.findByText(/Для цієї ролі доступний лише перегляд/)).toBeVisible();
+        expect(screen.queryByRole('combobox', {name:'Компанія для перегляду синхронізації'})).not.toBeInTheDocument();
+        expect(screen.getByRole('button', {name:/Завантажити список декларацій/})).toBeDisabled();
+        expect(legacy.history).toHaveBeenCalledExactlyOnceWith(4, 'a');
+    });
+
+    it('does not expose the reserve controls in automatic-only mode', async () => {
+        companyOptions.mockResolvedValue([{ ...options[1], role: 'OWNER' }]);
+        fetchStatus.mockImplementation(async () => Response.json({ enabled: false }));
+        render(scoped());
+        expect(await screen.findByText(/Стан синхронізації вибраної компанії недоступний/)).toBeVisible();
+        expect(legacy.history).not.toHaveBeenCalled();
+        expect(screen.queryByText(manualTitle)).not.toBeInTheDocument();
     });
 
     it('never reveals legacy controls on unauthorized responses or stale tenant responses', async () => {

@@ -1,6 +1,8 @@
 'use server';
 
 import { AUTOMATIC_SYNC_ONLY_ERROR, isTokenBasedBackgroundSync } from "@/lib/background-sync-mode";
+import { getBackgroundSyncStatusCompanyWhere } from "@/lib/background-sync-config";
+import type { CompanyFullAccessResult, CompanyAccessResult } from "@/lib/company-access";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { isUnambiguousIdentityBatch, resolveDeclarationIdentity } from "@/lib/declaration-identity";
@@ -11,6 +13,47 @@ import { CustomsService } from "@/lib/customs-api";
 import { revalidatePath } from "next/cache";
 import { updateDeclarationSummary } from "@/lib/declaration-summary";
 import { splitPeriodIntoChunks } from "@/app/dashboard/sync/utils/period-splitter";
+
+type ManualActor = { id?: string | null; email?: string | null };
+const manualRoles = ['OWNER', 'MEMBER'] as const;
+const validManualId = (id: unknown): id is string => typeof id === 'string' && /^[\w-]{1,128}$/.test(id);
+
+async function manualScope(
+    actor: ManualActor,
+    companyId: string | undefined,
+    write = false,
+): Promise<CompanyFullAccessResult> {
+    if (companyId === undefined) {
+        const { getActiveCompanyWithAccess, getActiveCompanyFullAccess } = await import("@/lib/company-access");
+        return write ? getActiveCompanyFullAccess() : getActiveCompanyWithAccess();
+    }
+    if (!validManualId(companyId) || !actor.id || (write && actor.email?.toLowerCase() === 'test@gmail.com')) {
+        return { success: false, error: 'Ручна синхронізація недоступна для вибраної компанії.' };
+    }
+    const member = await db.userCompany.findFirst({
+        where: {
+            userId: actor.id, companyId, isActive: true,
+            ...(write && { role: { in: [...manualRoles] } }),
+            company: { isActive: true, deletedAt: null },
+        },
+        select: { role: true, company: { select: {
+            id: true, edrpou: write, customsToken: write,
+        } } },
+    });
+    if (!member || member.company.id !== companyId) {
+        return { success: false, error: 'Доступ до вибраної компанії заборонено.' };
+    }
+    if (write) {
+        const automaticScope = getBackgroundSyncStatusCompanyWhere();
+        if (automaticScope && await db.company.count({ where: { AND: [{ id: companyId }, automaticScope] } })) {
+            return { success: false, error: AUTOMATIC_SYNC_ONLY_ERROR };
+        }
+    }
+    return {
+        success: true, companyId, role: member.role as CompanyAccessResult['role'],
+        ...(write && { customsToken: member.company.customsToken ?? undefined, edrpou: member.company.edrpou }),
+    };
+}
 
 function legacyIdentity(value: unknown) {
     const row = value && typeof value === 'object' ? value as Record<string, unknown> : {};
@@ -275,7 +318,7 @@ async function processDetails61_1FromDb(
     }
 }
 
-export async function fetchDeclarationDetail(guid: string) {
+export async function fetchDeclarationDetail(guid: string, selectedCompanyId?: string) {
     if (isTokenBasedBackgroundSync()) return { error: AUTOMATIC_SYNC_ONLY_ERROR };
     const session = await auth();
     if (!session || !session.user || !session.user.email) {
@@ -283,11 +326,7 @@ export async function fetchDeclarationDetail(guid: string) {
     }
 
     try {
-        const { requireActiveCompanyFullAccess } = await import("@/lib/company-access");
-        const access = await requireActiveCompanyFullAccess({
-            roles: ['OWNER', 'MEMBER'],
-            requireToken: true,
-        });
+        const access = await manualScope(session.user, selectedCompanyId, true);
 
         if (!access.success || !access.companyId) {
             return { success: false, guid, count: 0, error: access.error || "Активна компанія не встановлена" };
@@ -360,7 +399,7 @@ export async function fetchDeclarationDetail(guid: string) {
 /**
  * Get sync history for current company
  */
-export async function getSyncHistory(limit: number = 50) {
+export async function getSyncHistory(limit: number = 50, selectedCompanyId?: string) {
     const session = await auth();
     if (!session || !session.user || !session.user.email) {
         return { error: "Неавторизований доступ" };
@@ -368,11 +407,10 @@ export async function getSyncHistory(limit: number = 50) {
 
     try {
         // Використовувати activeCompanyId замість user.company
-        const { getActiveCompanyWithAccess } = await import("@/lib/company-access");
-        const access = await getActiveCompanyWithAccess();
+        const access = await manualScope(session.user, selectedCompanyId);
 
         if (!access.success || !access.companyId) {
-            return { error: "Активна компанія не встановлена" };
+            return { error: access.error || "Компанію для синхронізації не вибрано" };
         }
 
         // Check if syncHistory model exists (Prisma Client might need regeneration)
@@ -427,7 +465,7 @@ export async function getSyncHistory(limit: number = 50) {
     }
 }
 
-export async function getDeclarationsWithoutDetails() {
+export async function getDeclarationsWithoutDetails(selectedCompanyId?: string) {
     const session = await auth();
     if (!session || !session.user || !session.user.email) {
         return { error: "Неавторизований доступ" };
@@ -435,11 +473,10 @@ export async function getDeclarationsWithoutDetails() {
 
     try {
         // Використовувати activeCompanyId замість user.company
-        const { getActiveCompanyWithAccess } = await import("@/lib/company-access");
-        const access = await getActiveCompanyWithAccess();
+        const access = await manualScope(session.user, selectedCompanyId);
 
         if (!access.success || !access.companyId) {
-            return { error: "Активна компанія не встановлена" };
+            return { error: access.error || "Компанію для синхронізації не вибрано" };
         }
 
         // IMPORTANT: do NOT select xmlData here (it can be huge on large companies).
@@ -475,7 +512,7 @@ export async function getDeclarationsWithoutDetails() {
     }
 }
 
-export async function syncDeclarations(type: "60.1", dateFrom: Date, dateTo: Date) {
+export async function syncDeclarations(type: "60.1", dateFrom: Date, dateTo: Date, selectedCompanyId?: string) {
     if (isTokenBasedBackgroundSync()) return { error: AUTOMATIC_SYNC_ONLY_ERROR };
     const session = await auth();
     if (!session || !session.user || !session.user.email) {
@@ -505,11 +542,10 @@ export async function syncDeclarations(type: "60.1", dateFrom: Date, dateTo: Dat
     let access: any = null;
     try {
         // Використовувати activeCompanyId замість user.company
-        const { getActiveCompanyFullAccess } = await import("@/lib/company-access");
-        access = await getActiveCompanyFullAccess();
+        access = await manualScope(session.user, selectedCompanyId, true);
 
         if (!access.success || !access.companyId) {
-            return { error: "Активна компанія не встановлена" };
+            return { error: access.error || "Компанію для синхронізації не вибрано" };
         }
 
         // Тільки OWNER та MEMBER можуть синхронізувати
@@ -853,7 +889,7 @@ export async function syncDeclarations(type: "60.1", dateFrom: Date, dateTo: Dat
 /**
  * Get current active sync job status
  */
-export async function getSyncJobStatus() {
+export async function getSyncJobStatus(selectedCompanyId?: string) {
     const session = await auth();
     if (!session || !session.user || !session.user.email) {
         return { error: "Неавторизований доступ" };
@@ -861,11 +897,10 @@ export async function getSyncJobStatus() {
 
     try {
         // Використовувати activeCompanyId замість user.company
-        const { getActiveCompanyWithAccess } = await import("@/lib/company-access");
-        const access = await getActiveCompanyWithAccess();
+        const access = await manualScope(session.user, selectedCompanyId);
 
         if (!access.success || !access.companyId) {
-            return { error: "Активна компанія не встановлена" };
+            return { error: access.error || "Компанію для синхронізації не вибрано" };
         }
 
         // Check if syncJob model exists
@@ -937,7 +972,7 @@ export async function getSyncJobStatus() {
 /**
  * Cancel active sync job
  */
-export async function cancelSyncJob() {
+export async function cancelSyncJob(selectedCompanyId?: string, jobId?: string) {
     const session = await auth();
     if (!session || !session.user || !session.user.email) {
         return { error: "Неавторизований доступ" };
@@ -945,11 +980,31 @@ export async function cancelSyncJob() {
 
     try {
         // Використовувати activeCompanyId замість user.company
-        const { getActiveCompanyWithAccess } = await import("@/lib/company-access");
-        const access = await getActiveCompanyWithAccess();
+        if (selectedCompanyId !== undefined && (!validManualId(jobId) || isTokenBasedBackgroundSync())) {
+            return { error: "Оновіть стан синхронізації перед скасуванням." };
+        }
+        const access = await manualScope(session.user, selectedCompanyId, selectedCompanyId !== undefined);
 
         if (!access.success || !access.companyId) {
-            return { error: "Активна компанія не встановлена" };
+            return { error: access.error || "Компанію для синхронізації не вибрано" };
+        }
+
+        if (selectedCompanyId !== undefined) {
+            const changed = await db.syncJob.updateMany({
+                where: {
+                    id: jobId,
+                    companyId: selectedCompanyId,
+                    status: "processing",
+                    company: {
+                        isActive: true, deletedAt: null,
+                        userCompanies: { some: { userId: session.user.id!, isActive: true, role: { in: [...manualRoles] } } },
+                    },
+                },
+                data: { status: "cancelled", cancelledAt: new Date() },
+            });
+            if (!changed.count) return { error: "Вказане завдання більше недоступне для скасування." };
+            revalidatePath("/dashboard/sync");
+            return { success: true };
         }
 
         if (!('syncJob' in db && db.syncJob)) {
@@ -991,7 +1046,7 @@ export async function cancelSyncJob() {
  * 3. Process each chunk 60.1 sequentially
  * 4. Collect all GUIDs for later 61.1 processing
  */
-export async function syncAllPeriod() {
+export async function syncAllPeriod(selectedCompanyId?: string) {
     if (isTokenBasedBackgroundSync()) return { error: AUTOMATIC_SYNC_ONLY_ERROR };
     const session = await auth();
     if (!session || !session.user || !session.user.email) {
@@ -1000,11 +1055,10 @@ export async function syncAllPeriod() {
 
     try {
         // Використовувати activeCompanyId замість user.company
-        const { getActiveCompanyFullAccess } = await import("@/lib/company-access");
-        const access = await getActiveCompanyFullAccess();
+        const access = await manualScope(session.user, selectedCompanyId, true);
 
         if (!access.success || !access.companyId) {
-            return { error: "Активна компанія не встановлена" };
+            return { error: access.error || "Компанію для синхронізації не вибрано" };
         }
 
         // Тільки OWNER та MEMBER можуть синхронізувати
@@ -1098,7 +1152,7 @@ export async function syncAllPeriod() {
  * @param stage - Stage number (1-5), if not provided, starts from stage 1
  * @returns { success: boolean, jobId?: string, error?: string, stage?: number, stageName?: string, nextStage?: number, daysBack?: number }
  */
-export async function syncAllPeriodStaged(stage: number = 1) {
+export async function syncAllPeriodStaged(stage: number = 1, selectedCompanyId?: string) {
     if (isTokenBasedBackgroundSync()) return { error: AUTOMATIC_SYNC_ONLY_ERROR };
     const session = await auth();
     if (!session || !session.user || !session.user.email) {
@@ -1107,11 +1161,10 @@ export async function syncAllPeriodStaged(stage: number = 1) {
 
     try {
         // Використовувати activeCompanyId замість user.company
-        const { getActiveCompanyFullAccess } = await import("@/lib/company-access");
-        const access = await getActiveCompanyFullAccess();
+        const access = await manualScope(session.user, selectedCompanyId, true);
 
         if (!access.success || !access.companyId) {
-            return { error: "Активна компанія не встановлена" };
+            return { error: access.error || "Компанію для синхронізації не вибрано" };
         }
 
         // Тільки OWNER та MEMBER можуть синхронізувати

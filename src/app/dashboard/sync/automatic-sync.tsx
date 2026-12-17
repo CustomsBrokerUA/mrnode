@@ -89,7 +89,7 @@ function parseGate(value: unknown): Gate | null {
 
 const checking: Gate = { mode: 'checking' };
 
-export function useSyncSummary(companyId = '', enabled = true) {
+export function useSyncSummary(companyId = '', enabled = true, permitSelectedManual = false) {
     const [result, setResult] = useState<{ companyId: string; gate: Gate }>({ companyId, gate: checking });
 
     useEffect(() => {
@@ -130,7 +130,7 @@ export function useSyncSummary(companyId = '', enabled = true) {
                 });
                 const next = response.ok ? parseGate(await response.json()) : null;
                 if (current()) {
-                    if (response.status === 401 || response.status === 403 || (companyId && next?.mode === 'manual')) setGate({ mode: 'unavailable' });
+                    if (response.status === 401 || response.status === 403 || (companyId && !permitSelectedManual && next?.mode === 'manual')) setGate({ mode: 'unavailable' });
                     else if (next) setGate(next);
                     else markUnavailable();
                 }
@@ -163,8 +163,10 @@ export function useSyncSummary(companyId = '', enabled = true) {
         else offline();
 
         const interval = window.setInterval(refresh, 30_000);
-        window.addEventListener('companySwitchStart', startSwitch);
-        window.addEventListener('companySwitchEnd', endSwitch);
+        if (!companyId) {
+            window.addEventListener('companySwitchStart', startSwitch);
+            window.addEventListener('companySwitchEnd', endSwitch);
+        }
         window.addEventListener('online', refresh);
         window.addEventListener('offline', offline);
         window.addEventListener(BACKGROUND_SYNC_UPDATED_EVENT, refresh);
@@ -180,7 +182,7 @@ export function useSyncSummary(companyId = '', enabled = true) {
             window.removeEventListener(BACKGROUND_SYNC_UPDATED_EVENT, refresh);
             document.removeEventListener('visibilitychange', refresh);
         };
-    }, [companyId, enabled]);
+    }, [companyId, enabled, permitSelectedManual]);
     return enabled && result.companyId === companyId ? result.gate : checking;
 }
 

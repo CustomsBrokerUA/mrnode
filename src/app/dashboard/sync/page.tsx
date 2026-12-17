@@ -53,16 +53,24 @@ function SyncCompanyView({ initialCompanyId }: { initialCompanyId?: string }) {
     const explicitOnly = scopedMode || initialCompanyId !== undefined;
     const options = useSyncCompanyOptions();
     const [selection, setSelection] = useState(initialCompanyId);
-    const companyId = selection ?? (explicitOnly && options?.length === 1 ? options[0].id : "");
-    const scoped = companyId !== "";
+    const [manualChoice, setManualChoice] = useState(false);
     const [showPickerAfterChoice, setShowPickerAfterChoice] = useState(false);
-    const gate = useSyncSummary(companyId, !explicitOnly || scoped);
-    const controls = explicitOnly || scoped || showPickerAfterChoice || gate.mode === "automatic"
-        ? <SyncCompanyPicker companyId={companyId} options={options ?? []} explicitOnly={explicitOnly} onChange={(id) => {
+    const requiresChoice = explicitOnly || manualChoice;
+    const companyId = selection ?? (requiresChoice && options?.length === 1 ? options[0].id : "");
+    const scoped = companyId !== "";
+    const gate = useSyncSummary(companyId, !requiresChoice || scoped, !scopedMode);
+    // The unscoped request only discovers compatibility mode. No manual actions are
+    // rendered until an explicit company passes the server-side scope check.
+    useEffect(() => {
+        if (!scopedMode && !scoped && gate.mode === "manual") setManualChoice(true);
+    }, [gate.mode, scoped, scopedMode]);
+    const option = options?.find(candidate => candidate.id === companyId);
+    const controls = requiresChoice || scoped || showPickerAfterChoice || gate.mode === "automatic"
+        ? <SyncCompanyPicker companyId={companyId} options={options ?? []} explicitOnly={requiresChoice} onChange={(id) => {
             setShowPickerAfterChoice(true);
-            setSelection(id);
+            setSelection(id || undefined);
         }} /> : null;
-    if (explicitOnly && !scoped) return (
+    if (requiresChoice && !scoped) return (
         <div className="max-w-5xl mx-auto space-y-4">
             <h1 className="text-2xl font-bold">Синхронізація</h1>
             {options === null ? <p role="status">Завантажуємо компанії…</p> : options.length
@@ -71,9 +79,11 @@ function SyncCompanyView({ initialCompanyId }: { initialCompanyId?: string }) {
         </div>
     );
 
+    const manual = !scopedMode && scoped && !!option && gate.mode === "manual";
     const main = gate.mode === "automatic" ? <AutomaticSyncDashboard snapshot={gate.snapshot} stale={gate.stale} companyId={companyId} />
-        : gate.mode === "manual" && !scoped ? <LegacySyncPage />
-            : <SyncUnavailable loading={gate.mode === "checking"} scoped={scoped} />;
+        : manual ? <LegacySyncPage key={companyId} companyId={companyId} companyName={option.name}
+            canWrite={option.role === 'OWNER' || option.role === 'MEMBER'} />
+            : <SyncUnavailable loading={gate.mode === "checking" || (gate.mode === "manual" && options === null)} scoped={scoped} />;
     return (
         <div className="max-w-5xl mx-auto space-y-8">
             {gate.mode === "automatic" && !gate.stale && <CompanyBackgroundSync key={companyId} companyIds={companyId ? [companyId] : []} syncPage />}
@@ -82,12 +92,15 @@ function SyncCompanyView({ initialCompanyId }: { initialCompanyId?: string }) {
             {initialCompanyId && gate.mode === "unavailable" &&
                 <Link className="underline" href="/dashboard/sync">Відкрити список компаній</Link>}
             {gate.mode === "automatic" && !gate.stale && <ManualAutomaticDetail selectedCompanyId={companyId || undefined} />}
-            {((gate.mode === "automatic" && (!scoped || !gate.stale)) || (gate.mode === "manual" && !scoped)) && <DeletedDeclarations selectedCompanyId={companyId || undefined} />}
+            {((gate.mode === "automatic" && (!scoped || !gate.stale)) || manual) && <DeletedDeclarations selectedCompanyId={companyId || undefined} />}
         </div>
     );
 }
 
-function LegacySyncPage() {
+function LegacySyncPage({ companyId, companyName, canWrite }: {
+    companyId: string; companyName: string; canWrite: boolean;
+}) {
+    const mounted = useRef(true);
     const [isLoading, setIsLoading] = useState(false);
     const [progress, setProgress] = useState(0);
     const [currentAction, setCurrentAction] = useState("");
@@ -123,7 +136,8 @@ function LegacySyncPage() {
     const loadDeclarationsWithoutDetails = async () => {
         setIsLoadingList(true);
         try {
-            const result = await getDeclarationsWithoutDetails();
+            const result = await getDeclarationsWithoutDetails(companyId);
+            if (!mounted.current) return;
             if (result.error) {
                 alert(result.error);
             } else if (result.success) {
@@ -140,7 +154,8 @@ function LegacySyncPage() {
     const loadSyncHistory = async () => {
         setIsLoadingHistory(true);
         try {
-            const result = await getSyncHistory(4);
+            const result = await getSyncHistory(4, companyId);
+            if (!mounted.current) return;
             if (result.error) {
                 console.error("Error loading sync history:", result.error);
             } else if (result.success && result.history) {
@@ -284,7 +299,8 @@ function LegacySyncPage() {
     // Check sync job status
     const checkSyncJobStatus = async () => {
         try {
-            const result = await getSyncJobStatus();
+            const result = await getSyncJobStatus(companyId);
+            if (!mounted.current) return;
             if (result.success) {
                 if (result.job) {
                     setSyncJobStatus(result.job);
@@ -321,7 +337,8 @@ function LegacySyncPage() {
         setSyncJobStatus(null);
 
         try {
-            const result = await syncAllPeriod();
+            const result = await syncAllPeriod(companyId);
+            if (!mounted.current) return;
             
             if (result.error) {
                 alert(result.error);
@@ -348,7 +365,8 @@ function LegacySyncPage() {
         setSyncJobStatus(null);
 
         try {
-            const result = await syncAllPeriodStaged(stage);
+            const result = await syncAllPeriodStaged(stage, companyId);
+            if (!mounted.current) return;
             
             if (result.error) {
                 alert(result.error);
@@ -408,12 +426,13 @@ function LegacySyncPage() {
 
     // Cancel sync all period
     const handleCancelSyncAllPeriod = async () => {
-        if (!confirm("Скасувати завантаження всього періоду?")) {
+        if (!confirm(`Скасувати завантаження для «${companyName}»?`)) {
             return;
         }
 
         try {
-            const result = await cancelSyncJob();
+            const result = await cancelSyncJob(companyId, syncJobStatus?.id);
+            if (!mounted.current) return;
             if (result.error) {
                 alert(result.error);
             } else {
@@ -423,7 +442,7 @@ function LegacySyncPage() {
             }
         } catch (e) {
             console.error("Error cancelling sync job:", e);
-            alert("Помилка скасування");
+            if (mounted.current) alert("Помилка скасування");
         }
     };
 
@@ -433,6 +452,15 @@ function LegacySyncPage() {
     const [isCancelled, setIsCancelled] = useState(false);
     const progressIntervalRef = useRef<NodeJS.Timeout | null>(null);
     const isCancelledRef = useRef(false);
+    useEffect(() => {
+        mounted.current = true;
+        isCancelledRef.current = false;
+        return () => {
+            mounted.current = false;
+            isCancelledRef.current = true;
+            if (progressIntervalRef.current) clearInterval(progressIntervalRef.current);
+        };
+    }, []);
 
     // Cancel 61.1 download
     const cancelDetailsDownload = () => {
@@ -508,7 +536,7 @@ function LegacySyncPage() {
                 setCurrentAction(`Завантаження деталей декларацій: ${processedCount} з ${totalGuids}`);
                 
                 // Fetch details for this GUID
-                const result = await fetchDeclarationDetail(guid);
+                const result = await fetchDeclarationDetail(guid, companyId);
                 
                 // Check if cancelled after request (in case user cancelled during request)
                 if (isCancelledRef.current) {
@@ -617,7 +645,8 @@ function LegacySyncPage() {
         setProgress(30);
 
         try {
-            const result = await syncDeclarations("60.1", start, end);
+            const result = await syncDeclarations("60.1", start, end, companyId);
+            if (!mounted.current) return;
 
             setProgress(80);
 
@@ -702,10 +731,11 @@ function LegacySyncPage() {
         <div className="max-w-5xl mx-auto space-y-8">
             <div>
                 <h1 className="text-2xl font-bold text-slate-900">Центр Синхронізації</h1>
-                <p className="text-slate-500">Керування обміном даними з Державною Митною Службою</p>
+                <p className="text-slate-500">Резервна ручна синхронізація: <strong>{companyName}</strong></p>
+                {!canWrite && <p className="text-sm text-slate-500">Для цієї ролі доступний лише перегляд.</p>}
             </div>
 
-            <div className="grid lg:grid-cols-3 gap-8">
+            <fieldset disabled={!canWrite} className="grid min-w-0 lg:grid-cols-3 gap-8">
                 {/* Control Panel */}
                 <div className="lg:col-span-2 space-y-6">
                     <Card className="border-brand-teal/20 shadow-lg shadow-brand-teal/5">
@@ -1326,7 +1356,7 @@ function LegacySyncPage() {
                         </CardContent>
                     </Card>
                 </div>
-            </div>
+            </fieldset>
         </div>
     );
 }
