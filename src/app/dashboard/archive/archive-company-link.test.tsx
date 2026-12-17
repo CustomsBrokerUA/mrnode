@@ -5,11 +5,11 @@ import { archiveCompanyHref, readArchiveCompanyLink } from '@/lib/archive-compan
 import ArchivePage from './page';
 
 const fixtures = vi.hoisted(() => ({
-    context: vi.fn(), allow: vi.fn(), rows: vi.fn(), notice: vi.fn(), legacy: vi.fn(),
+    rollout: vi.fn(), context: vi.fn(), allow: vi.fn(), rows: vi.fn(), notice: vi.fn(), legacy: vi.fn(),
 }));
 vi.mock('server-only', () => ({}));
 vi.mock('@/lib/archive-form-pilot-access', () => ({getArchiveFormContext: fixtures.context}));
-vi.mock('@/lib/archive-form-pilot', () => ({isArchiveFormRolloutEnabled: () => true}));
+vi.mock('@/lib/archive-form-pilot', () => ({isArchiveFormRolloutEnabled: fixtures.rollout}));
 vi.mock('@/auth', () => ({auth: async () => ({user: {id:'a-user', email:'fixture@example.test'}})}));
 vi.mock('@/lib/company-access', () => ({filterAllowedCompanyIds: fixtures.allow}));
 vi.mock('@/actions/notifications', () => ({getNoticeArchiveCompany: fixtures.notice}));
@@ -24,6 +24,7 @@ async function content(query: {company?: string | string[]; notice?: string}) {
 
 beforeEach(() => {
     vi.resetAllMocks();
+    fixtures.rollout.mockReturnValue(true);
     fixtures.context.mockResolvedValue({companyId: "header-only"});
     fixtures.allow.mockImplementation(async (ids: string[]) => ids);
     fixtures.rows.mockResolvedValue({declarations:[], total: 0,totalPages:0});
@@ -73,4 +74,33 @@ it('opens a permitted company link without a header selection, but still denies 
     await content({company: 'just-joined'});
     expect(fixtures.rows).toHaveBeenCalledTimes(1);
     expect(fixtures.legacy).not.toHaveBeenCalled();
+});
+
+it.each([
+    {company: 'scope-b'}, {company: ['scope-b', 'scope-c']},
+    {notice: 'fixture-notice'}, {company: ''},
+])('never opens a header company for an explicit link in reserve mode: %j', async query => {
+    fixtures.rollout.mockReturnValue(false);
+    const page = await content(query);
+    const message = page.type();
+    expect(message.props.children[1].props.role).toBe('alert');
+    expect(message.props.children[1].props.children).toMatch(/резервному режимі/);
+    expect(message.props.children[2].props.href).toBe('/dashboard/archive');
+    expect(fixtures.context).not.toHaveBeenCalled();
+    expect(fixtures.notice).not.toHaveBeenCalled();
+    expect(fixtures.rows).not.toHaveBeenCalled();
+    expect(fixtures.legacy).not.toHaveBeenCalled();
+});
+
+it('keeps both ordinary reserve paths without repurposing scoped links', async () => {
+    fixtures.rollout.mockReturnValue(false);
+    const pilot = await content({});
+    expect(pilot.props.activeCompanyId).toBe('header-only');
+    expect(pilot.props.archiveFormPilot).toBe(true);
+    expect(fixtures.rows).toHaveBeenCalledExactlyOnceWith(1,20,{},null,'desc','list61',['header-only'],false);
+    fixtures.context.mockResolvedValue(null);
+    fixtures.legacy.mockResolvedValue([]);
+    const classic = await content({});
+    expect(classic.props.independentCompanyScope).toBeUndefined();
+    expect(fixtures.legacy).toHaveBeenCalledOnce();
 });
