@@ -20,12 +20,23 @@ function UnavailableArchiveLink() {
     </div>;
 }
 
+function ScopedArchiveTemporarilyUnavailable() {
+    return <div className="space-y-3">
+        <h1 className="text-2xl font-bold">Архів декларацій</h1>
+        <p role="alert">Архів тимчасово працює в резервному режимі. Посилання на конкретні компанії зараз недоступні.</p>
+        <Link className="underline" href="/dashboard/archive">Відкрити звичайний архів</Link>
+    </div>;
+}
+
 async function ArchiveContent({ notice, company }: { notice?: string | string[]; company?: string | string[] }) {
     const rollout = isArchiveFormRolloutEnabled();
+    const hasExplicitScope = notice !== undefined || company !== undefined;
+    // The legacy screen is bound to the header company and cannot honor link scope.
+    // Keep the ordinary fallback, but never silently replace a linked selection.
+    if (!rollout && hasExplicitScope) return <ScopedArchiveTemporarilyUnavailable />;
     const session = await auth();
     if (rollout) {
         if (!session?.user?.id || !session.user.email) return <UnavailableArchiveLink />;
-        const hasExplicitScope = notice !== undefined || company !== undefined;
         let initialCompanyIds: string[] | undefined;
         if (hasExplicitScope) {
             if (notice !== undefined) {
