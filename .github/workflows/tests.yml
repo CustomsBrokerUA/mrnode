@@ -34,7 +34,8 @@ jobs:
 
   postgres-integration:
     name: PostgreSQL integration tests
-    runs-on: ubuntu-latest
+    # Noble provides the matching PostgreSQL 16 client in its official archive.
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     services:
       postgres:
