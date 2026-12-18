@@ -6,10 +6,11 @@ import { PassThrough, Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createEncryptedDatabaseBackup } from './export';
 
-vi.mock('node:child_process', async original => ({
-    ...await original<typeof import('node:child_process')>(),
-    spawn: vi.fn(),
-}));
+vi.mock('node:child_process', async original => {
+    const actual = await original<typeof import('node:child_process')>();
+    const spawn = vi.fn();
+    return { ...actual, spawn, default: { ...actual.default, spawn } };
+});
 
 const spawnMock = vi.mocked(spawn);
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
