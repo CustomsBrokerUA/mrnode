@@ -44,6 +44,21 @@ describe('mobile cabinet route entry points', () => {
         expect(pilot).toHaveBeenCalledTimes(2);
     });
 
+    const modernModes = [
+        'MRNODE_MOBILE_CABINET_ROLLOUT_ENABLED',
+        'MRNODE_ARCHIVE_FORM_ROLLOUT_ENABLED',
+        'MRNODE_OVERVIEW_ROLLOUT_ENABLED',
+        'MRNODE_BACKGROUND_SYNC_ENABLED',
+        'MRNODE_BACKGROUND_SYNC_ALL_WITH_TOKEN',
+    ] as const;
+
+    it.each([undefined, ...modernModes])('only hides the header picker with every modern mode enabled (disabled: %s)', async missing => {
+        for (const mode of modernModes) vi.stubEnv(mode, mode === missing ? '0' : '1');
+        profile.mockResolvedValue({email: 'member@example.invalid', activeCompanyId: 'another-company'});
+        const layout = await DashboardLayout({children: null});
+        expect(layout.props.showHeaderCompanyPicker).toBe(missing !== undefined);
+    });
+
     it('does not mount the released cabinet without a user profile', async () => {
         profile.mockResolvedValue(null);
         expect((await DashboardLayout({ children: null })).props.mobileCabinetRollout).toBe(false);
