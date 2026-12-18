@@ -246,7 +246,8 @@ describe.runIf(enabled)('combined archive and reports on isolated PostgreSQL', (
             topRepresentatives: [{ name: 'Тестове представництво', count: 3, totalValue: 600 }],
             topHSCodes: [{ code: '0101000000', count: 3, totalValue: 600 }],
         });
-        expect(await dashboard({ ...reportDates, companyIds: scope })).toMatchObject({
+        expect(await dashboard({ ...reportDates, companyIds: scope })).toBeNull();
+        expect(await dashboard({ ...reportDates, companyIds: [own, client] })).toMatchObject({
             total: 3, totalCustomsValue: 600, totalInvoiceValueUah: 600, totalItems: 4,
             comparison: { lastPeriodCount: 1, lastPeriodValue: 40 },
         });
@@ -336,6 +337,10 @@ describe.runIf(enabled)('combined archive and reports on isolated PostgreSQL', (
         expect((await page()).declarations.map(row => row.id).sort()).toEqual(['own-a', 'own-b']);
         expect(await list(1,20,dates,null,'desc','list61',[own,client],true))
             .toMatchObject({ declarations: [], total: 0, scopeUnavailable: true });
+        expect(await dashboard({ ...reportDates, companyIds: [own, client] })).toBeNull();
+        expect(await dashboard({ ...reportDates, companyIds: [own] })).toMatchObject({
+            total: 2, totalCustomsValue: 1000,
+        });
         expect(await details('client-b')).toBeNull();
         expect((await list(1, 20, dates, null, 'desc', 'list61', [client])).declarations).toEqual([]);
         vi.stubEnv('MRNODE_ARCHIVE_FORM_ROLLOUT_ENABLED', '1');

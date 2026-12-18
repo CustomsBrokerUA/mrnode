@@ -5,7 +5,10 @@ import DashboardPageClient from '../page-client';
 import { getDashboardAnalytics } from '@/actions/analytics';
 
 vi.mock('@/actions/analytics', () => ({ getDashboardAnalytics: vi.fn() }));
-vi.mock('@/components/company-filter', () => ({ default: () => null }));
+vi.mock('@/components/company-filter', () => ({ default: ({ onFilterChange }: { onFilterChange: (ids: string[]) => void }) => <>
+    <button onClick={() => onFilterChange(['company-a', 'company-b'])}>Дві тестові компанії</button>
+    <button onClick={() => onFilterChange(['company-a'])}>Одна тестова компанія</button>
+</> }));
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
@@ -92,4 +95,22 @@ it('controls legacy dashboard lists independently and updates them from storage'
     } finally {
         localStorage.removeItem('dashboardSettings');
     }
+});
+
+it('hides the previous company totals if the new selection has lost access and allows another choice', async () => {
+    const get = vi.mocked(getDashboardAnalytics);
+    let deny!: (value: null) => void;
+    get.mockImplementationOnce(() => new Promise(resolve => { deny = resolve; }));
+    render(<DashboardPageClient analytics={{ total: 42 }} />);
+    expect(screen.getByRole('heading', { name: /^42$/ })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Дві тестові компанії' }));
+    await waitFor(() => expect(get).toHaveBeenCalledWith(expect.objectContaining({ companyIds: ['company-a', 'company-b'] })));
+    expect(screen.queryByRole('heading', { name: /^42$/ })).not.toBeInTheDocument();
+    await act(async () => deny(null));
+    expect(screen.getByRole('alert')).toHaveTextContent('для всіх вибраних компаній');
+    expect(screen.queryByRole('heading', { name: /^42$/ })).not.toBeInTheDocument();
+    get.mockResolvedValueOnce({ total: 23 } as Awaited<ReturnType<typeof getDashboardAnalytics>>);
+    fireEvent.click(screen.getByRole('button', { name: 'Одна тестова компанія' }));
+    expect(await screen.findByRole('heading', { name: /^23$/ })).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
