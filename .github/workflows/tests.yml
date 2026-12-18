@@ -226,7 +226,13 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq age postgresql-client
+          sudo apt-get install -y -qq age postgresql-client-16
+          # pg_wrapper may prefer a newer preinstalled client on the hosted runner.
+          # Pin the same major as the PostgreSQL service, for this CI worker only.
+          for tool in pg_dump pg_restore; do
+            sudo ln -sfn "/usr/lib/postgresql/16/bin/$tool" "/usr/bin/$tool"
+            "/usr/bin/$tool" --version | grep -E '^pg_(dump|restore) \(PostgreSQL\) 16\.'
+          done
           tls="$(mktemp -d)"
           result="$(mktemp)"
           trap 'rm -rf "$tls"; rm -f "$result"' EXIT
