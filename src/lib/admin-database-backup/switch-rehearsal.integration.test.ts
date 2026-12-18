@@ -54,9 +54,10 @@ describe.skipIf(!enabled)('synthetic rehearsal: restored data and fenced switchi
                 comparePassword: bcrypt.compare,
             }, async command => {
                 if (command.kind !== 'switch') throw new Error('Only the synthetic switching command is wired');
+                const { fromId, toId, toRevision, catalogRevision, confirmation } = command;
                 const checkedAtMs = Date.now();
                 const admitted = await registry.startSwitch({
-                    intent: command, authorizedOwner: true, reauthenticated: true, deploymentSupported: true, expectedWorkerCount: 1,
+                    intent: { fromId, toId, toRevision, catalogRevision, confirmation }, authorizedOwner: true, reauthenticated: true, deploymentSupported: true, expectedWorkerCount: 1,
                     currentRecovery: { databaseId: from, databaseRevision: current.revision, checkedAtMs,
                         downloadable: true, testedRestoration: true },
                     targetVerification: { databaseId: to, databaseRevision: target.revision, checkedAtMs,
