@@ -1,4 +1,4 @@
-// Offline verifier/extractor (Node 24+). Only the locally pinned PUBLIC signing key
+// Offline verifier/extractor (Node 20.10+). Only the locally pinned PUBLIC signing key
 // is read. The owner identity and any database configuration are not accepted here.
 import { createPublicKey } from "node:crypto";
 import { constants, createReadStream, createWriteStream } from "node:fs";
@@ -7,7 +7,7 @@ import { pipeline } from "node:stream/promises";
 import {
   DATABASE_BACKUP_ENVELOPE_HEADER_BYTES,
   stageVerifiedDatabaseBackup,
-} from "../src/lib/admin-database-backup/import.ts";
+} from "../src/lib/admin-database-backup/envelope-validator.mjs";
 
 async function main(args) {
   if (args.length !== 3) {
