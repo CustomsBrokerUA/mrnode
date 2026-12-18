@@ -80,21 +80,16 @@ export async function getDashboardAnalytics(params?: {
         return null;
     }
 
-    let targetCompanyIds: string[];
-
-    if (companyIds && companyIds.length > 0) {
-        const validIds = companyIds.filter(id => id && id.trim() !== '');
-        if (validIds.length === 0) {
-            targetCompanyIds = [access.companyId];
-        } else {
-            targetCompanyIds = await filterAllowedCompanyIds(validIds);
+    let targetCompanyIds = [access.companyId];
+    if (companyIds !== undefined) {
+        if (!Array.isArray(companyIds) || companyIds.some(id => typeof id !== 'string' || !id.trim() || id !== id.trim())) return null;
+        if (companyIds.length > 0) {
+            const requested = [...new Set(companyIds)];
+            const allowed = new Set(await filterAllowedCompanyIds(requested));
+            // Do not render a partial overview as though every selected company was included.
+            if (!requested.every(id => allowed.has(id))) return null;
+            targetCompanyIds = requested;
         }
-    } else {
-        targetCompanyIds = [access.companyId];
-    }
-
-    if (targetCompanyIds.length === 0) {
-        return null;
     }
 
     const comparisonPilot = await isReportDatesFiltersPilot(targetCompanyIds);

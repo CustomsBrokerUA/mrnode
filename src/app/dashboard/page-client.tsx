@@ -42,7 +42,11 @@ export default function DashboardPageClient({
 }) {
     const [analytics, setAnalytics] = useState<Analytics>(initialAnalytics);
     const [isRefreshing, setIsRefreshing] = useState(false);
+    const [unavailable, setUnavailable] = useState(false);
+    const [validatedSelection, setValidatedSelection] = useState<string | null>('[]');
     const [selectedCompanyIds, setSelectedCompanyIds] = useState<string[]>([]);
+    const selectionKey = JSON.stringify(selectedCompanyIds);
+    const currentSelection = useRef(selectionKey);
 
     // Date range state
     const [dateRange, setDateRange] = useState<string>('all');
@@ -53,7 +57,7 @@ export default function DashboardPageClient({
 
     // Sync state with props when server-side data changes
     useEffect(() => {
-        if (initialAnalytics) {
+        if (initialAnalytics && lastRefresh.current === 0) {
             setAnalytics(initialAnalytics);
         }
     }, [initialAnalytics]);
@@ -124,17 +128,29 @@ export default function DashboardPageClient({
                 dateTo,
                 ...(isReportPreset(targetRange) ? { preset: targetRange } : {}),
             });
-            if (newAnalytics && request === lastRefresh.current) {
-                setAnalytics(newAnalytics);
-            }
+            if (request !== lastRefresh.current) return;
+            setAnalytics(newAnalytics);
+            setUnavailable(newAnalytics === null);
+            setValidatedSelection(JSON.stringify(targetCompanyIds));
         } catch (error) {
             console.error("Error refreshing analytics:", error);
+            if (request === lastRefresh.current) {
+                setAnalytics(null);
+                setUnavailable(true);
+            }
         } finally {
             if (request === lastRefresh.current) setIsRefreshing(false);
         }
     }, [customDates, dateRange, selectedCompanyIds]);
 
     const handleFilterChange = (companyIds: string[]) => {
+        const next = JSON.stringify(companyIds);
+        if (next === currentSelection.current) return;
+        currentSelection.current = next;
+        ++lastRefresh.current;
+        setUnavailable(false);
+        setValidatedSelection(null);
+        setIsRefreshing(true);
         setSelectedCompanyIds(companyIds);
     };
 
@@ -145,10 +161,11 @@ export default function DashboardPageClient({
     useEffect(() => {
         // Avoid overriding SSR analytics immediately after hydration.
         // This prevents a brief "has data" -> "0" transition on new accounts or when local storage has stale filters.
-        if (!didSkipInitialAutoRefresh.current && initialAnalytics) {
+        if (!didSkipInitialAutoRefresh.current && initialAnalytics && selectedCompanyIds.length === 0) {
             didSkipInitialAutoRefresh.current = true;
             return;
         }
+        didSkipInitialAutoRefresh.current = true;
         if (dateRange === 'custom') {
             if (customDates.from && customDates.to) {
                 refreshAnalytics(undefined, 'custom', customDates);
@@ -182,19 +199,6 @@ export default function DashboardPageClient({
         };
     }, []);
 
-    if (!analytics) {
-        return (
-            <div className="space-y-8 max-w-7xl mx-auto">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div>
-                        <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-100">Дашборд</h2>
-                        <p className="text-slate-500 dark:text-slate-400">Завантаження даних...</p>
-                    </div>
-                </div>
-            </div>
-        );
-    }
-
     return (
         <div className="space-y-8 max-w-7xl mx-auto">
             {/* Header Section */}
@@ -215,7 +219,7 @@ export default function DashboardPageClient({
                             { id: '7d', label: '7 днів' },
                             { id: '30d', label: '30 днів' },
                             { id: 'month', label: 'Цей місяць' },
-                            { id: 'year', label: analytics.trendScope ? '365 днів' : 'Рік' },
+                            { id: 'year', label: analytics?.trendScope ? '365 днів' : 'Рік' },
                             { id: 'all', label: 'Все' }
                         ].map((range) => (
                             <button
@@ -240,6 +244,9 @@ export default function DashboardPageClient({
                 </div>
             </div>
 
+            {unavailable && <p role="alert">Не вдалося показати дані для всіх вибраних компаній. Перевірте доступ або змініть вибір.</p>}
+            {!unavailable && (!analytics || validatedSelection !== selectionKey) && <p role="status">Завантаження даних...</p>}
+            {analytics && !unavailable && validatedSelection === selectionKey && <>
             {/* Stats Grid */}
             {dashboardSettings.statsGrid && (
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -408,6 +415,7 @@ export default function DashboardPageClient({
                     />}
                 </div>
             )}
+            </>}
         </div>
     );
 }
