@@ -272,3 +272,35 @@ jobs:
               throw new Error("The encrypted recovery rehearsal did not run or pass");
             }
           ' "$result"
+
+  backup-ui-fixture:
+    name: Backup admin browser fixture
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Install isolated Chromium fixture dependencies
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/backup-browser" --ignore-scripts --no-audit --no-fund playwright@1.58.2
+          "$RUNNER_TEMP/backup-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Check desktop and mobile backup controls against the fixture only
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_modules/.bin/vite --host 127.0.0.1 --port 4174 --strictPort > "$RUNNER_TEMP/backup-vite.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4174/test-support/backup-browser/index.html >/dev/null; then break; fi
+            sleep 1
+          done
+          if ! MRNODE_PLAYWRIGHT_MODULE="$RUNNER_TEMP/backup-browser/node_modules/playwright/index.mjs" node test-support/backup-browser/smoke.mjs; then
+            tail -40 "$RUNNER_TEMP/backup-vite.log"
+            exit 1
+          fi
