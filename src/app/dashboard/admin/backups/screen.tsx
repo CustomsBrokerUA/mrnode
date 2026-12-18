@@ -1,0 +1,58 @@
+import type { RegistryView } from '@/lib/admin-database-backup/control-registry';
+import { DatabaseInventory } from './database-inventory';
+
+const phases = {
+    freeze: 'Зупинення записів у попередню базу',
+    'activate-target': 'Підготовка нового підключення',
+    'verify-target': 'Перевірка нового підключення',
+    'open-target': 'Перевірка відкриття записів у нову базу',
+    rollback: 'Підготовка до повернення',
+    'verify-original': 'Перевірка попереднього підключення',
+    'open-original': 'Перевірка відкриття записів у попередню базу',
+    done: 'Перемикання завершено',
+    'rolled-back': 'Попереднє підключення відновлено',
+    'needs-recovery': 'Потрібна перевірка перед відновленням',
+} as const;
+
+export function DatabaseBackupScreen({ inventory }: { inventory: RegistryView | null }) {
+    return (
+        <section className="w-full min-w-0 max-w-5xl space-y-5">
+            <header className="space-y-2">
+                <a className="inline-flex min-h-11 items-center rounded-md border px-3 focus-visible:ring-2" href="/dashboard/admin">
+                    До адмінпанелі
+                </a>
+                <h1 className="text-2xl font-semibold">Резервні копії та бази</h1>
+                <p className="text-sm text-slate-600 dark:text-slate-300">
+                    Відновлення створює окрему базу. Поточна база не замінюється під час завантаження файла.
+                </p>
+            </header>
+            <aside role="status" className="rounded-lg border p-4">
+                <p className="font-medium">Лише перегляд</p>
+                <p className="text-sm text-slate-600 dark:text-slate-300">
+                    Завантаження, перемикання та видалення тут ще недоступні. Цей екран не змінює дані.
+                </p>
+            </aside>
+            {inventory?.operation && (
+                <aside role="status" className="space-y-1 rounded-lg border p-4">
+                    <p className="font-medium">{phases[inventory.operation.state.phase]}</p>
+                    <p className="text-sm">{inventory.operation.state.phase === 'needs-recovery'
+                        ? 'Спочатку потрібно перевірити, чи не з’явилися нові записи. Наступне перемикання заблоковане.'
+                        : 'Реєстр ще не підтвердив завершення операції.'}</p>
+                </aside>
+            )}
+            {inventory ? <DatabaseInventory catalog={inventory.catalog} />
+                : <p role="status" className="rounded-lg border p-4">Не вдалося підтвердити перелік баз. Перезавантаж сторінку пізніше.</p>}
+            <section aria-labelledby="recovery-steps" className="space-y-2">
+                <h2 id="recovery-steps" className="text-xl font-semibold">Як працюватиме відновлення</h2>
+                <details className="rounded-lg border p-4">
+                    <summary className="cursor-pointer rounded focus-visible:ring-2">Зберегти копію на комп’ютер</summary>
+                    <p className="mt-2 text-sm">У копію входить вміст бази. Файл зашифровано; ключ для відновлення зберігається окремо.</p>
+                </details>
+                <details className="rounded-lg border p-4">
+                    <summary className="cursor-pointer rounded focus-visible:ring-2">Відновити з файла</summary>
+                    <p className="mt-2 text-sm">Спочатку перевіряється файл, після чого створюється окрема база. MRNode продовжує працювати зі старою, доки ти не підтвердиш перемикання.</p>
+                </details>
+            </section>
+        </section>
+    );
+}

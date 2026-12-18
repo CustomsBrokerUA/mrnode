@@ -1,7 +1,7 @@
 import type { DatabaseCatalog, DatabaseState } from '@/lib/admin-database-backup/catalog-policy';
 
 const stateNames: Record<DatabaseState, string> = {
-    active: 'Зараз робоча',
+    active: 'Робоча за реєстром',
     restored: 'Відновлена копія',
     retired: 'Попередня робоча база',
     restoring: 'Відновлюється в окремому середовищі',
@@ -13,7 +13,7 @@ export function DatabaseInventory({ catalog }: { catalog: DatabaseCatalog }) {
         <section aria-labelledby="database-inventory-heading" className="space-y-4">
             <div>
                 <h2 id="database-inventory-heading" className="text-xl font-semibold">Бази даних</h2>
-                <p className="text-sm text-slate-600 dark:text-slate-300">MRNode використовує лише одну робочу базу. Інші бази залишаються окремими та не синхронізуються з митницею.</p>
+                <p className="text-sm text-slate-600 dark:text-slate-300">MRNode використовує лише одну робочу базу. Відновлення та перемикання є окремими діями.</p>
             </div>
             {catalog.entries.length === 0 && <p role="status">Поки немає підтверджених підключень.</p>}
             <ul className="grid gap-3 md:grid-cols-2">
@@ -26,6 +26,12 @@ export function DatabaseInventory({ catalog }: { catalog: DatabaseCatalog }) {
                             : entry.retentionHold
                                 ? <p className="text-sm text-slate-600 dark:text-slate-300">Збережено для можливого повернення.</p>
                                 : null}
+                        {(entry.state === 'restored' || entry.state === 'retired') && entry.managed && (
+                            <details className="rounded-md border p-2 text-sm">
+                                <summary className="cursor-pointer rounded focus-visible:ring-2">Що станеться при перемиканні</summary>
+                                <p className="mt-2">MRNode перевірить копію, тимчасово зупинить записи й перевірить саме цю базу. Нові записи між базами автоматично не переносяться.</p>
+                            </details>
+                        )}
                     </li>
                 ))}
             </ul>
