@@ -273,6 +273,23 @@ jobs:
             }
           ' "$result"
 
+          sql 'CREATE DATABASE mrnode_admin_flow_control'
+          sql 'CREATE DATABASE mrnode_admin_flow_a'
+          sql 'CREATE DATABASE mrnode_admin_flow_b'
+          sql 'CREATE DATABASE mrnode_admin_flow_spare'
+          fixture psql -X -v ON_ERROR_STOP=1 -U audit -d mrnode_admin_flow_control < ops/database-control/001_registry.sql
+          fixture psql -X -v ON_ERROR_STOP=1 -U audit -d mrnode_admin_flow_control < ops/database-control/002_reauth_window.sql
+          fixture psql -X -v ON_ERROR_STOP=1 -U audit -d mrnode_admin_flow_a < test-support/database-switch-fixture.sql
+          MRNODE_ADMIN_FLOW_REHEARSAL=1 MRNODE_ENVELOPE_TEST_CA="$tls/server.crt" npx --no-install vitest run \
+            --reporter=default --reporter=json --outputFile.json="$result" \
+            src/lib/admin-database-backup/admin-recovery-flow.integration.test.tsx
+          node -e '
+            const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            if (!r.success || r.numPassedTests !== 1 || r.numTotalTests !== 1) {
+              throw new Error("The integrated admin controls rehearsal did not run or pass");
+            }
+          ' "$result"
+
   backup-ui-fixture:
     name: Backup admin browser fixture
     runs-on: ubuntu-24.04

@@ -3,15 +3,20 @@ import { PrismaClient, type Prisma } from '@prisma/client';
 /** CI-only harness. URLs and DB names are fixed and never accepted as inputs. */
 export type FixtureId = 'original' | 'restored';
 const databases: Record<FixtureId, string> = { original: 'mrnode_rehearsal_a', restored: 'mrnode_rehearsal_b' };
+const adminDatabases: Record<FixtureId, string> = { original: 'mrnode_admin_flow_a', restored: 'mrnode_admin_flow_b' };
 const fixturePrefix = 'postgresql://audit@127.0.0.1:55432/';
 
 export class SyntheticDatabase {
     private readonly client: PrismaClient;
-    constructor(readonly id: FixtureId) {
-        if (process.env.MRNODE_SWITCH_REHEARSAL !== '1' || !Object.hasOwn(databases, id)) {
+    private readonly dbName: string;
+    constructor(readonly id: FixtureId, suite: 'switch' | 'admin' = 'switch') {
+        const group = suite === 'admin' ? adminDatabases : databases;
+        const flag = suite === 'admin' ? 'MRNODE_ADMIN_FLOW_REHEARSAL' : 'MRNODE_SWITCH_REHEARSAL';
+        if (process.env[flag] !== '1' || !Object.hasOwn(group, id)) {
             throw new Error('Database rehearsal requires an isolated fixture');
         }
-        this.client = new PrismaClient({ datasources: { db: { url: fixturePrefix + databases[id] } } });
+        this.dbName = group[id];
+        this.client = new PrismaClient({ datasources: { db: { url: fixturePrefix + this.dbName + '?sslmode=disable' } } });
     }
 
     close() { return this.client.$disconnect(); }
@@ -22,7 +27,7 @@ export class SyntheticDatabase {
                 FROM rehearsal.fence WHERE singleton FOR UPDATE`
             : await db.$queryRaw<FenceRow[]>`SELECT current_database() AS name, epoch, writable, worker
                 FROM rehearsal.fence WHERE singleton FOR SHARE`;
-        if (rows.length !== 1 || rows[0].name !== databases[this.id]) throw new Error('Wrong synthetic database');
+        if (rows.length !== 1 || rows[0].name !== this.dbName) throw new Error('Wrong synthetic database');
         return rows[0];
     }
 

@@ -17,7 +17,7 @@ export class PostgresBackupAttemptWindow {
             SET attempts = CASE WHEN w.blocked_until <= statement_timestamp() THEN 1 ELSE w.attempts + 1 END,
                 blocked_until = CASE WHEN w.blocked_until <= statement_timestamp()
                     THEN statement_timestamp() + INTERVAL '10 minutes' ELSE w.blocked_until END
-            WHERE w.blocked_until <= statement_timestamp() OR w.attempts < 4
+            WHERE w.blocked_until <= statement_timestamp() OR w.attempts < 8
             RETURNING attempts
         `;
         // No operation, success or failure, refills the budget prematurely.

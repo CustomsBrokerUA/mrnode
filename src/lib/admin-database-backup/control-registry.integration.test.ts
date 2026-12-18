@@ -119,14 +119,14 @@ describe.skipIf(!enabled)('independent PostgreSQL database connection registry',
         expect((await f.audit()).map(x => x.phase)).toEqual(['freeze', 'needs-recovery']);
     });
 
-    it('shares four attempts across two workers and reopens an expired window', async () => {
+    it('shares eight attempts across two workers and reopens an expired window', async () => {
         const { id } = await fixture();
         const otherClient = new PrismaClient({ datasources: { db: { url: url! } } });
         try {
             const first = new PostgresBackupAttemptWindow(client!, id);
             const other = new PostgresBackupAttemptWindow(otherClient, id);
-            const claimed = await Promise.all(Array.from({ length: 8 }, (_, i) => (i % 2 ? other : first).claim()));
-            expect(claimed.filter(Boolean)).toHaveLength(4);
+            const claimed = await Promise.all(Array.from({ length: 12 }, (_, i) => (i % 2 ? other : first).claim()));
+            expect(claimed.filter(Boolean)).toHaveLength(8);
             expect(await first.claim()).toBe(false);
             await client!.$executeRaw`
                 UPDATE mrnode_control.reauth_window SET blocked_until = statement_timestamp() - INTERVAL '1 second'
