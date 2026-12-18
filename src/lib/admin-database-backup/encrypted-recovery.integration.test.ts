@@ -20,10 +20,10 @@ const database = (name: string) => new PrismaClient({
     datasources: { db: { url: `postgresql://audit@${host}:${port}/${name}?sslmode=disable` } },
 });
 
-function childSuccess(child: ReturnType<typeof spawn>) {
+function childSuccess(tool: 'age' | 'pg_restore', child: ReturnType<typeof spawn>) {
     return new Promise<void>((resolve, reject) => {
-        child.once('error', () => reject(new Error('Fixture executable could not start')));
-        child.once('close', code => code === 0 ? resolve() : reject(new Error('Fixture executable failed')));
+        child.once('error', () => reject(new Error(`Fixture ${tool} could not start`)));
+        child.once('close', (code, signal) => code === 0 ? resolve() : reject(new Error(`Fixture ${tool} failed (status ${code ?? signal})`)));
     });
 }
 
@@ -84,12 +84,12 @@ it.skipIf(!enabled)('exports and verifies a real encrypted file, restores only t
         // process. Pipe decrypted bytes, never put a plaintext dump on disk.
         const decrypt = spawn('/usr/bin/age', ['--decrypt', '-i', identity, payload], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 });
         const restore = spawn('/usr/bin/pg_restore', [
-            '--single-transaction', '--exit-on-error', '--no-owner', '--no-privileges', '--no-password',
+            '--dbname', targetName, '--single-transaction', '--exit-on-error', '--no-owner', '--no-privileges', '--no-password',
         ], { stdio: ['pipe', 'ignore', 'ignore'], timeout: 10_000, env: {
             PATH: '/usr/bin:/bin', HOME: '/nonexistent', PGHOST: host, PGPORT: port,
             PGUSER: 'audit', PGDATABASE: targetName, PGSSLMODE: 'verify-full', PGSSLROOTCERT: ca,
         } });
-        await Promise.all([childSuccess(decrypt), childSuccess(restore), pipeline(decrypt.stdout, restore.stdin)]);
+        await Promise.all([childSuccess('age', decrypt), childSuccess('pg_restore', restore), pipeline(decrypt.stdout, restore.stdin)]);
         const rows = await dst.$queryRaw<Array<{ name: string; token: string; note: string }>>`
             SELECT current_database() AS name, token, note FROM public.recovery_fixture WHERE id = 1`;
         expect(rows).toEqual([{ name: targetName, token: protectedToken, note: 'synthetic declaration' }]);
