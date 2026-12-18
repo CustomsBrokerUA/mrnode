@@ -173,3 +173,22 @@ jobs:
           rm -rf "$cards_baseline"
           rm -f "$cards_result"
           printf 'PostgreSQL: %s tests passed across %s files.\n' "$tests_passed" "$suites_run"
+
+      - name: Verify the standalone backup control registry
+        shell: bash
+        run: |
+          addr='127.0.0.1:55432'
+          printf 'CREATE DATABASE mrnode_control_test;\n' | npx --no-install prisma db execute --url "postgresql://audit@$addr/postgres" --stdin
+          url="postgresql://audit@$addr/mrnode_control_test"
+          npx --no-install prisma db execute --url "$url" --file ops/database-control/001_registry.sql
+          result="$(mktemp)"
+          MRNODE_CONTROL_TEST_DB=1 MRNODE_CONTROL_TEST_URL="$url" npx --no-install vitest run \
+            --reporter=default --reporter=json --outputFile.json="$result" \
+            src/lib/admin-database-backup/control-registry.integration.test.ts
+          node -e '
+            const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            if (!r.success || r.numPassedTests !== 6 || r.numPassedTests !== r.numTotalTests) {
+              throw new Error("A control-registry verification did not run or pass");
+            }
+          ' "$result"
+          rm -f "$result"
