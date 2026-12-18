@@ -54,7 +54,7 @@ export async function stageVerifiedDatabaseBackup(source, options) {
   const digest = createHash("sha256");
   let bytes = 0;
   const guard = new Transform({
-    transform(chunk: Buffer, _encoding, callback) {
+    transform(chunk, _encoding, callback) {
       if (chunk.length > maxBytes - bytes) {
         callback(new BackupUploadError("backup_too_large"));
         return;
