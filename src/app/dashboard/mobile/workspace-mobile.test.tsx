@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useContext } from 'react';
+import { ScopedBackgroundSync } from '@/components/company-background-sync';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import DashboardLayoutClient from '../layout-client';
@@ -46,11 +47,16 @@ vi.mock('@/components/company-switching-loader', () => ({ default: () => null })
 
 const fop = { fullName: 'Демо', email: 'audit@example.invalid', activeCompanyId: 'fop', company: { name: 'Довга пілотна назва ФОП' } };
 const legacyCompany = { ...fop, activeCompanyId: 'outside', company: { name: 'Інша компанія' } };
-function Page({ mobilePilotCompanyId, outside = false, mobileCabinetRollout, automaticSyncOnly }: {
-    mobilePilotCompanyId?: string; outside?: boolean; mobileCabinetRollout?: boolean; automaticSyncOnly?: boolean;
+function SyncScope() {
+    const scope = useContext(ScopedBackgroundSync);
+    return <output aria-label="Компанія синхронізації">{scope === null ? 'Без глобальної компанії' : scope ?? 'Резерв'}</output>;
+}
+function Page({ mobilePilotCompanyId, outside = false, mobileCabinetRollout, automaticSyncOnly, showHeaderCompanyPicker }: {
+    mobilePilotCompanyId?: string; outside?: boolean; mobileCabinetRollout?: boolean; automaticSyncOnly?: boolean; showHeaderCompanyPicker?: boolean;
 }) {
     return <DashboardLayoutClient userProfile={outside ? legacyCompany : fop} mobilePilotCompanyId={mobilePilotCompanyId}
-        mobileCabinetRollout={mobileCabinetRollout} automaticSyncOnly={automaticSyncOnly}>
+        mobileCabinetRollout={mobileCabinetRollout} automaticSyncOnly={automaticSyncOnly} showHeaderCompanyPicker={showHeaderCompanyPicker}>
+        <SyncScope />
         <h2>Архів для перевірки</h2>
     </DashboardLayoutClient>;
 }
@@ -171,6 +177,21 @@ describe('mobile workspace scope and controls', () => {
         if (width < 768) fireEvent.click(within(header).getByRole('button', { name: 'Меню кабінету' }));
         expect(screen.getByRole('link', { name: 'Мої компанії' })).toHaveAttribute('href', '/dashboard/companies');
         expect(mock.switchCompany).not.toHaveBeenCalled();
+    });
+
+    it.each([320, 390, 1280])('hides the header switch without changing menu or scoped synchronization at %spx', async width => {
+        mock.width = width;
+        const { rerender } = render(<Page mobileCabinetRollout automaticSyncOnly showHeaderCompanyPicker={false} />);
+        expect(await screen.findByRole('heading', { name: 'Архів для перевірки' })).toBeVisible();
+        const header = screen.getByRole('banner');
+        expect(within(header).queryByText('Довга пілотна назва ФОП')).not.toBeInTheDocument();
+        expect(screen.getByLabelText('Компанія синхронізації')).toHaveTextContent('Без глобальної компанії');
+        if (width < 768) fireEvent.click(within(header).getByRole('button', { name: 'Меню кабінету' }));
+        expect(screen.getByRole('link', { name: 'Мої компанії' })).toHaveAttribute('href', '/dashboard/companies');
+        expect(mock.switchCompany).not.toHaveBeenCalled();
+        rerender(<Page mobileCabinetRollout automaticSyncOnly />);
+        expect(await within(header).findByText('Довга пілотна назва ФОП')).toBeVisible();
+        expect(screen.getByLabelText('Компанія синхронізації')).toHaveTextContent('fop');
     });
 
     it('offers a direct company-management action rather than an empty mobile selector', async () => {

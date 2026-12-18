@@ -2,6 +2,7 @@ import { getUserProfile } from "@/actions/user";
 import { isTokenBasedBackgroundSync } from "@/lib/background-sync-mode";
 import { isMobileCabinetRolloutEnabled } from "@/lib/mobile-cabinet-rollout";
 import DashboardLayoutClient from "./layout-client";
+import { isArchiveFormRolloutEnabled } from "@/lib/archive-form-pilot";
 import { getArchiveFormPilotContext } from "@/lib/archive-form-pilot-access";
 
 import { AdminInviteMailBanner } from "@/components/admin-invite-mail-banner";
@@ -21,6 +22,10 @@ export default async function DashboardLayout({
         rolloutConfigured ? null : getArchiveFormPilotContext(),
     ]);
     const mobileCabinetRollout = !!userProfile && rolloutConfigured;
+    const automaticSyncOnly = isTokenBasedBackgroundSync();
+    // Keep the recovery control if any of the header-dependent compatibility modes is active.
+    const showHeaderCompanyPicker = !(mobileCabinetRollout && isArchiveFormRolloutEnabled()
+        && process.env.MRNODE_OVERVIEW_ROLLOUT_ENABLED === '1' && automaticSyncOnly);
     const mobilePilotCompanyId = mobilePilot?.companyId === userProfile?.activeCompanyId
         ? mobilePilot?.companyId
         : undefined;
@@ -46,7 +51,8 @@ export default async function DashboardLayout({
 
     return (
         <DashboardLayoutClient userProfile={userProfile} mobilePilotCompanyId={mobilePilotCompanyId}
-            mobileCabinetRollout={mobileCabinetRollout} automaticSyncOnly={isTokenBasedBackgroundSync()}>
+            mobileCabinetRollout={mobileCabinetRollout} automaticSyncOnly={automaticSyncOnly}
+            showHeaderCompanyPicker={showHeaderCompanyPicker}>
             {mailAdmin && <AdminInviteMailBanner initial={await getInviteMailBanner()} />}
             {children}
         </DashboardLayoutClient>

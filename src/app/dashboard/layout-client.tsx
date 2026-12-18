@@ -51,12 +51,14 @@ export default function DashboardLayoutClient({
     mobilePilotCompanyId,
     mobileCabinetRollout = false,
     automaticSyncOnly = false,
+    showHeaderCompanyPicker = true,
 }: {
     children: React.ReactNode;
     userProfile: UserProfile;
     mobilePilotCompanyId?: string;
     mobileCabinetRollout?: boolean;
     automaticSyncOnly?: boolean;
+    showHeaderCompanyPicker?: boolean;
 }) {
     const [isSidebarOpen, setIsSidebarOpen] = useState(true);
     const [isMobileNav, setIsMobileNav] = useState(false);
@@ -396,12 +398,12 @@ export default function DashboardLayoutClient({
                 {/* Top Header */}
                 {mobileCabinet ? <header className={mobileStyles.header} aria-label="Панель кабінету">
                     <div className={mobileStyles.brand}><span className={mobileStyles.logo} aria-hidden="true">M</span> MRNode</div>
-                    <div className={mobileStyles.actions}>
+                    <div className={showHeaderCompanyPicker ? mobileStyles.actions : `${mobileStyles.actions} ${mobileStyles.actionsWithoutCompany}`}>
                         <button type="button" aria-label="Меню кабінету" aria-haspopup="dialog" aria-expanded={mobileMenuOpen}
                             className={mobileStyles.control} onClick={() => setMobileMenuOpen(true)}>
                             <Menu size={22} aria-hidden="true" />
                         </button>
-                        <CompanySelector mobileSheet onActiveCompanyResolved={observeCompany} />
+                        {showHeaderCompanyPicker && <CompanySelector mobileSheet onActiveCompanyResolved={observeCompany} />}
                         <NotificationsPopover mobileSheet />
                     </div>
                     <MobileWorkspaceSheet open={mobileMenuOpen} onClose={() => setMobileMenuOpen(false)} title="Меню кабінету"
@@ -439,7 +441,7 @@ export default function DashboardLayoutClient({
                     </div>
 
                     <div className="flex items-center gap-2">
-                        <CompanySelector onActiveCompanyResolved={legacyMobilePilot ? observeCompany : undefined} />
+                        {showHeaderCompanyPicker && <CompanySelector onActiveCompanyResolved={legacyMobilePilot ? observeCompany : undefined} />}
                         <button
                             onClick={() => setIsExchangeRatesModalOpen(true)}
                             className="px-3 py-2 text-slate-700 dark:text-slate-200 hover:text-brand-blue dark:hover:text-brand-teal hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"
@@ -488,7 +490,7 @@ export default function DashboardLayoutClient({
                         </div>
                     ) : (
                         <ScopedBackgroundSync.Provider value={automaticSyncOnly && userProfile && userProfile.email !== 'test@gmail.com'
-                            ? selectedCompanyId : undefined}>{children}</ScopedBackgroundSync.Provider>
+                            ? (showHeaderCompanyPicker ? selectedCompanyId : null) : undefined}>{children}</ScopedBackgroundSync.Provider>
                     )}
                 </main>
             </div>

@@ -10,6 +10,7 @@
 .brand { display: flex; align-items: center; gap: 6px; font-weight: 760; font-size: .95rem; margin-bottom: 6px; }
 .logo { display: grid; place-items: center; inline-size: 25px; block-size: 25px; flex: none; border-radius: 6px; background: #187c90; font-size: .78rem; }
 .actions { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; align-items: stretch; min-inline-size: 0; gap: 6px; }
+.actionsWithoutCompany { grid-template-columns: 44px 44px; justify-content: space-between; }
 .control {
     position: relative;
     min-inline-size: 0;
