@@ -218,3 +218,50 @@ jobs:
             }
           ' "$result"
           rm -f "$result"
+
+      - name: Rehearse encrypted file and saved synthetic token recovery
+        shell: bash
+        env:
+          FIXTURE_PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq age postgresql-client
+          tls="$(mktemp -d)"
+          result="$(mktemp)"
+          trap 'rm -rf "$tls"; rm -f "$result"' EXIT
+          openssl req -new -newkey rsa:2048 -x509 -nodes -sha256 -days 1 \
+            -subj '/CN=mrnode-envelope-fixture' -addext 'subjectAltName=IP:127.0.0.1' \
+            -keyout "$tls/server.key" -out "$tls/server.crt" 2>/dev/null
+          fixture() { docker exec -i "$FIXTURE_PG_CONTAINER" "$@"; }
+          sql() { fixture psql -X -v ON_ERROR_STOP=1 -q -U audit -d postgres -c "$1"; }
+          docker cp "$tls/server.key" "$FIXTURE_PG_CONTAINER:/tmp/mrnode-fixture.key"
+          docker cp "$tls/server.crt" "$FIXTURE_PG_CONTAINER:/tmp/mrnode-fixture.crt"
+          docker exec -u root "$FIXTURE_PG_CONTAINER" install -o postgres -g postgres -m 0600 /tmp/mrnode-fixture.key /var/lib/postgresql/data/mrnode-fixture.key
+          docker exec -u root "$FIXTURE_PG_CONTAINER" install -o postgres -g postgres -m 0644 /tmp/mrnode-fixture.crt /var/lib/postgresql/data/mrnode-fixture.crt
+          docker exec -u root "$FIXTURE_PG_CONTAINER" rm /tmp/mrnode-fixture.key /tmp/mrnode-fixture.crt
+          sql "ALTER SYSTEM SET ssl_cert_file = 'mrnode-fixture.crt'"
+          sql "ALTER SYSTEM SET ssl_key_file = 'mrnode-fixture.key'"
+          sql "ALTER SYSTEM SET ssl = 'on'"
+          sql 'SELECT pg_reload_conf()'
+          tls_ok=0
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            if PGSSLMODE=verify-full PGSSLROOTCERT="$tls/server.crt" psql -X -w -qtA -U audit -h 127.0.0.1 -p 55432 -d postgres \
+              -c 'SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()' 2>/dev/null | grep -qx t; then
+              tls_ok=1
+              break
+            fi
+            sleep 1
+          done
+          test "$tls_ok" = 1
+          sql 'CREATE DATABASE mrnode_envelope_a'
+          sql 'CREATE DATABASE mrnode_envelope_b'
+          MRNODE_ENCRYPTED_RECOVERY_REHEARSAL=1 MRNODE_ENVELOPE_TEST_CA="$tls/server.crt" npx --no-install vitest run \
+            --reporter=default --reporter=json --outputFile.json="$result" \
+            src/lib/admin-database-backup/encrypted-recovery.integration.test.ts
+          node -e '
+            const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            if (!r.success || r.numPassedTests !== 1 || r.numTotalTests !== 1) {
+              throw new Error("The encrypted recovery rehearsal did not run or pass");
+            }
+          ' "$result"
