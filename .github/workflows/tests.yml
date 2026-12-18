@@ -34,7 +34,8 @@ jobs:
 
   postgres-integration:
     name: PostgreSQL integration tests
-    runs-on: ubuntu-latest
+    # Noble provides the matching PostgreSQL 16 client in its official archive.
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     services:
       postgres:
@@ -173,3 +174,150 @@ jobs:
           rm -rf "$cards_baseline"
           rm -f "$cards_result"
           printf 'PostgreSQL: %s tests passed across %s files.\n' "$tests_passed" "$suites_run"
+
+      - name: Verify the standalone backup control registry
+        shell: bash
+        run: |
+          addr='127.0.0.1:55432'
+          printf 'CREATE DATABASE mrnode_control_test;\n' | npx --no-install prisma db execute --url "postgresql://audit@$addr/postgres" --stdin
+          url="postgresql://audit@$addr/mrnode_control_test"
+          npx --no-install prisma db execute --url "$url" --file ops/database-control/001_registry.sql
+          npx --no-install prisma db execute --url "$url" --file ops/database-control/002_reauth_window.sql
+          result="$(mktemp)"
+          MRNODE_CONTROL_TEST_DB=1 MRNODE_CONTROL_TEST_URL="$url" npx --no-install vitest run \
+            --reporter=default --reporter=json --outputFile.json="$result" \
+            src/lib/admin-database-backup/control-registry.integration.test.ts
+          node -e '
+            const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            if (!r.success || r.numPassedTests !== 7 || r.numPassedTests !== r.numTotalTests) {
+              throw new Error("A control-registry verification did not run or pass");
+            }
+          ' "$result"
+          rm -f "$result"
+
+      - name: Rehearse backup recovery on two isolated fixture databases
+        shell: bash
+        env:
+          FIXTURE_PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          fixture() { docker exec -i "$FIXTURE_PG_CONTAINER" "$@"; }
+          printf '%s\n' 'CREATE DATABASE mrnode_rehearsal_control;' 'CREATE DATABASE mrnode_rehearsal_a;' 'CREATE DATABASE mrnode_rehearsal_b;' |
+            fixture psql -X -v ON_ERROR_STOP=1 -U audit -d postgres
+          fixture psql -X -v ON_ERROR_STOP=1 -U audit -d mrnode_rehearsal_control < ops/database-control/001_registry.sql
+          fixture psql -X -v ON_ERROR_STOP=1 -U audit -d mrnode_rehearsal_control < ops/database-control/002_reauth_window.sql
+          fixture psql -X -v ON_ERROR_STOP=1 -U audit -d mrnode_rehearsal_a < test-support/database-switch-fixture.sql
+          fixture pg_dump -U audit --format=custom --no-owner --no-acl mrnode_rehearsal_a |
+            fixture pg_restore -U audit --single-transaction --no-owner --no-acl --dbname=mrnode_rehearsal_b
+          result="$(mktemp)"
+          MRNODE_SWITCH_REHEARSAL=1 npx --no-install vitest run --reporter=default --reporter=json --outputFile.json="$result" \
+            src/lib/admin-database-backup/switch-rehearsal.integration.test.ts
+          node -e '
+            const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            if (!r.success || r.numPassedTests !== 1 || r.numTotalTests !== 1) {
+              throw new Error("The two-database rehearsal did not run or pass");
+            }
+          ' "$result"
+          rm -f "$result"
+
+      - name: Rehearse encrypted file and saved synthetic token recovery
+        shell: bash
+        env:
+          FIXTURE_PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq age postgresql-client-16
+          # pg_wrapper may prefer a newer preinstalled client on the hosted runner.
+          # Pin the same major as the PostgreSQL service, for this CI worker only.
+          for tool in pg_dump pg_restore; do
+            sudo ln -sfn "/usr/lib/postgresql/16/bin/$tool" "/usr/bin/$tool"
+            "/usr/bin/$tool" --version | grep -E '^pg_(dump|restore) \(PostgreSQL\) 16\.'
+          done
+          tls="$(mktemp -d)"
+          result="$(mktemp)"
+          trap 'rm -rf "$tls"; rm -f "$result"' EXIT
+          openssl req -new -newkey rsa:2048 -x509 -nodes -sha256 -days 1 \
+            -subj '/CN=mrnode-envelope-fixture' -addext 'subjectAltName=IP:127.0.0.1' \
+            -keyout "$tls/server.key" -out "$tls/server.crt" 2>/dev/null
+          fixture() { docker exec -i "$FIXTURE_PG_CONTAINER" "$@"; }
+          sql() { fixture psql -X -v ON_ERROR_STOP=1 -q -U audit -d postgres -c "$1"; }
+          docker cp "$tls/server.key" "$FIXTURE_PG_CONTAINER:/tmp/mrnode-fixture.key"
+          docker cp "$tls/server.crt" "$FIXTURE_PG_CONTAINER:/tmp/mrnode-fixture.crt"
+          docker exec -u root "$FIXTURE_PG_CONTAINER" install -o postgres -g postgres -m 0600 /tmp/mrnode-fixture.key /var/lib/postgresql/data/mrnode-fixture.key
+          docker exec -u root "$FIXTURE_PG_CONTAINER" install -o postgres -g postgres -m 0644 /tmp/mrnode-fixture.crt /var/lib/postgresql/data/mrnode-fixture.crt
+          docker exec -u root "$FIXTURE_PG_CONTAINER" rm /tmp/mrnode-fixture.key /tmp/mrnode-fixture.crt
+          sql "ALTER SYSTEM SET ssl_cert_file = 'mrnode-fixture.crt'"
+          sql "ALTER SYSTEM SET ssl_key_file = 'mrnode-fixture.key'"
+          sql "ALTER SYSTEM SET ssl = 'on'"
+          sql 'SELECT pg_reload_conf()'
+          tls_ok=0
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            if PGSSLMODE=verify-full PGSSLROOTCERT="$tls/server.crt" psql -X -w -qtA -U audit -h 127.0.0.1 -p 55432 -d postgres \
+              -c 'SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()' 2>/dev/null | grep -qx t; then
+              tls_ok=1
+              break
+            fi
+            sleep 1
+          done
+          test "$tls_ok" = 1
+          sql 'CREATE DATABASE mrnode_envelope_a'
+          sql 'CREATE DATABASE mrnode_envelope_b'
+          MRNODE_ENCRYPTED_RECOVERY_REHEARSAL=1 MRNODE_ENVELOPE_TEST_CA="$tls/server.crt" npx --no-install vitest run \
+            --reporter=default --reporter=json --outputFile.json="$result" \
+            src/lib/admin-database-backup/encrypted-recovery.integration.test.ts
+          node -e '
+            const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            if (!r.success || r.numPassedTests !== 1 || r.numTotalTests !== 1) {
+              throw new Error("The encrypted recovery rehearsal did not run or pass");
+            }
+          ' "$result"
+
+          sql 'CREATE DATABASE mrnode_admin_flow_control'
+          sql 'CREATE DATABASE mrnode_admin_flow_a'
+          sql 'CREATE DATABASE mrnode_admin_flow_b'
+          sql 'CREATE DATABASE mrnode_admin_flow_spare'
+          fixture psql -X -v ON_ERROR_STOP=1 -U audit -d mrnode_admin_flow_control < ops/database-control/001_registry.sql
+          fixture psql -X -v ON_ERROR_STOP=1 -U audit -d mrnode_admin_flow_control < ops/database-control/002_reauth_window.sql
+          fixture psql -X -v ON_ERROR_STOP=1 -U audit -d mrnode_admin_flow_a < test-support/database-switch-fixture.sql
+          MRNODE_ADMIN_FLOW_REHEARSAL=1 MRNODE_ENVELOPE_TEST_CA="$tls/server.crt" npx --no-install vitest run \
+            --reporter=default --reporter=json --outputFile.json="$result" \
+            src/lib/admin-database-backup/admin-recovery-flow.integration.test.tsx
+          node -e '
+            const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            if (!r.success || r.numPassedTests !== 1 || r.numTotalTests !== 1) {
+              throw new Error("The integrated admin controls rehearsal did not run or pass");
+            }
+          ' "$result"
+
+  backup-ui-fixture:
+    name: Backup admin browser fixture
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Install isolated Chromium fixture dependencies
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/backup-browser" --ignore-scripts --no-audit --no-fund playwright@1.58.2
+          "$RUNNER_TEMP/backup-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Check desktop and mobile backup controls against the fixture only
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_modules/.bin/vite --host 127.0.0.1 --port 4174 --strictPort > "$RUNNER_TEMP/backup-vite.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4174/test-support/backup-browser/index.html >/dev/null; then break; fi
+            sleep 1
+          done
+          if ! MRNODE_PLAYWRIGHT_MODULE="$RUNNER_TEMP/backup-browser/node_modules/playwright/index.mjs" node test-support/backup-browser/smoke.mjs; then
+            tail -40 "$RUNNER_TEMP/backup-vite.log"
+            exit 1
+          fi
