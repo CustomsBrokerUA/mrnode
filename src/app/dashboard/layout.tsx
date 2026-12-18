@@ -15,10 +15,12 @@ export default async function DashboardLayout({
 }: {
     children: React.ReactNode;
 }) {
+    const rolloutConfigured = isMobileCabinetRolloutEnabled(true);
     const [userProfile, mobilePilot] = await Promise.all([
         getUserProfile(),
-        getArchiveFormPilotContext(),
+        rolloutConfigured ? null : getArchiveFormPilotContext(),
     ]);
+    const mobileCabinetRollout = !!userProfile && rolloutConfigured;
     const mobilePilotCompanyId = mobilePilot?.companyId === userProfile?.activeCompanyId
         ? mobilePilot?.companyId
         : undefined;
@@ -44,7 +46,7 @@ export default async function DashboardLayout({
 
     return (
         <DashboardLayoutClient userProfile={userProfile} mobilePilotCompanyId={mobilePilotCompanyId}
-            mobileCabinetRollout={isMobileCabinetRolloutEnabled(!!userProfile)} automaticSyncOnly={isTokenBasedBackgroundSync()}>
+            mobileCabinetRollout={mobileCabinetRollout} automaticSyncOnly={isTokenBasedBackgroundSync()}>
             {mailAdmin && <AdminInviteMailBanner initial={await getInviteMailBanner()} />}
             {children}
         </DashboardLayoutClient>

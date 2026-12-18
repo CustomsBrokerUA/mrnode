@@ -11,6 +11,7 @@ export default async function CompaniesPage() {
     redirect("/login");
   }
 
-  const pilot = await getArchiveFormPilotContext();
-  return <CompaniesPageClient pilotCompanyId={pilot?.companyId} mobileCabinetRollout={isMobileCabinetRolloutEnabled(true)} />;
+  const mobileCabinetRollout = isMobileCabinetRolloutEnabled(true);
+  const pilot = mobileCabinetRollout ? null : await getArchiveFormPilotContext();
+  return <CompaniesPageClient pilotCompanyId={pilot?.companyId} mobileCabinetRollout={mobileCabinetRollout} />;
 }
