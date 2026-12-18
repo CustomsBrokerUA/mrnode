@@ -9,7 +9,7 @@ import { filterAllowedCompanyIds, getActiveCompanyWithAccess } from '@/lib/compa
 import { readArchiveCompanyLink } from '@/lib/archive-company-link';
 import { getArchiveFormContext } from '@/lib/archive-form-pilot-access';
 import { isArchiveFormRolloutEnabled } from '@/lib/archive-form-pilot';
-import { isReportDatesFiltersPilot } from '@/lib/report-dates-filters-pilot';
+import { useFixedArchiveCalendar } from '@/lib/report-dates-filters-pilot';
 import { getArchiveDayBound } from '@/lib/report-periods';
 import { mapXmlToDeclaration } from '@/lib/xml-mapper';
 import { getCustomsValueUsdPerKg, getDeclarationRateDate } from '@/lib/customs-value-usd-kg';
@@ -406,8 +406,8 @@ export async function GET(req: Request) {
   }
 
   const datesRequested = Boolean(getQueryStringParam(url, 'dateFrom') || getQueryStringParam(url, 'dateTo'));
-  const fixedCalendar = (previewFlow || datesRequested) && await isReportDatesFiltersPilot(targetCompanyIds);
-  // The established calendar gate is independent of the preview release.
+  const fixedCalendar = await useFixedArchiveCalendar(previewFlow || datesRequested, independent, targetCompanyIds);
+  // Legacy previews keep their existing calendar/preview gate.
   const needsExpandedPreview = previewFlow && (independent || !fixedCalendar || expectedSelection !== null);
   if (needsExpandedPreview && !independent) {
     const rollout = isArchiveFormRolloutEnabled() ? await getArchiveFormContext() : null;

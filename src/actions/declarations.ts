@@ -5,7 +5,7 @@ import { isArchiveFormRolloutEnabled } from "@/lib/archive-form-pilot";
 import { readArchiveCompanyLink } from "@/lib/archive-company-link";
 import { readLocalAliasHiddenIds } from "@/lib/local-alias-read-pilot";
 import { db } from "@/lib/db";
-import { isReportDatesFiltersPilot } from "@/lib/report-dates-filters-pilot";
+import { useFixedArchiveCalendar } from "@/lib/report-dates-filters-pilot";
 import { getArchiveDayBound } from "@/lib/report-periods";
 import { getArchivePartySummaryFilters } from "@/lib/archive-party-filters";
 import { archiveVisibleDeclaration, archiveVisibleSql } from "@/lib/archive-visibility";
@@ -201,7 +201,7 @@ export async function getDeclarationsPaginated(
     }
 
     // Date range filter - check both date and summary.registeredDate
-    const fixedCalendar = Boolean((filters.dateFrom || filters.dateTo) && await isReportDatesFiltersPilot(targetCompanyIds));
+    const fixedCalendar = await useFixedArchiveCalendar(Boolean(filters.dateFrom || filters.dateTo), independent, targetCompanyIds);
     if (filters.dateFrom || filters.dateTo) {
         const dateFilter: any = {};
         const summaryDateFilter: any = {};
@@ -471,7 +471,7 @@ export async function getArchiveStatistics(
         if (!requested?.length) return null;
         const { filterAllowedCompanyIds } = await import("@/lib/company-access");
         if ((await filterAllowedCompanyIds(requested)).length !== requested.length) return null;
-        const fixedCalendar = Boolean((filters.dateFrom || filters.dateTo) && await isReportDatesFiltersPilot(requested));
+        const fixedCalendar = await useFixedArchiveCalendar(Boolean(filters.dateFrom || filters.dateTo), true, requested);
         const hidden = await readLocalAliasHiddenIds(session.user.email, requested);
         const data = await readMultiCompanyArchiveStatistics({
             companyIds: requested, activeCompanyId: '', email: session.user.email,
@@ -539,7 +539,7 @@ export async function getArchiveStatistics(
     }
 
     // Date range filter
-    const fixedCalendar = Boolean((filters.dateFrom || filters.dateTo) && await isReportDatesFiltersPilot(targetCompanyIds));
+    const fixedCalendar = await useFixedArchiveCalendar(Boolean(filters.dateFrom || filters.dateTo), false, targetCompanyIds);
     if (new Set(targetCompanyIds).size > 1) {
         // Do not reuse the legacy statistics cache for delegated access.
         return readMultiCompanyArchiveStatistics({
@@ -1195,7 +1195,7 @@ export async function getArchiveAutocompleteSuggestions(
         }
     }
 
-    const fixedCalendar = Boolean((filters.dateFrom || filters.dateTo) && await isReportDatesFiltersPilot(targetCompanyIds));
+    const fixedCalendar = await useFixedArchiveCalendar(Boolean(filters.dateFrom || filters.dateTo), independent, targetCompanyIds);
     if (filters.dateFrom || filters.dateTo) {
         const dateFilter: any = {};
         const summaryDateFilter: any = {};
