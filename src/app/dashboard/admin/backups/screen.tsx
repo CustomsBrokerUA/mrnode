@@ -1,4 +1,5 @@
 import type { RegistryView } from '@/lib/admin-database-backup/control-registry';
+import { BackupActionPanel, type BackupPanelAdapter } from './action-panel';
 import { DatabaseInventory } from './database-inventory';
 
 const phases = {
@@ -14,7 +15,7 @@ const phases = {
     'needs-recovery': 'Потрібна перевірка перед відновленням',
 } as const;
 
-export function DatabaseBackupScreen({ inventory }: { inventory: RegistryView | null }) {
+export function DatabaseBackupScreen({ inventory, fixtureAdapter }: { inventory: RegistryView | null; fixtureAdapter?: BackupPanelAdapter }) {
     return (
         <section className="w-full min-w-0 max-w-5xl space-y-5">
             <header className="space-y-2">
@@ -26,12 +27,12 @@ export function DatabaseBackupScreen({ inventory }: { inventory: RegistryView | 
                     Відновлення створює окрему базу. Поточна база не замінюється під час завантаження файла.
                 </p>
             </header>
-            <aside role="status" className="rounded-lg border p-4">
+            {!fixtureAdapter && <aside role="status" className="rounded-lg border p-4">
                 <p className="font-medium">Лише перегляд</p>
                 <p className="text-sm text-slate-600 dark:text-slate-300">
                     Завантаження, перемикання та видалення тут ще недоступні. Цей екран не змінює дані.
                 </p>
-            </aside>
+            </aside>}
             {inventory?.operation && (
                 <aside role="status" className="space-y-1 rounded-lg border p-4">
                     <p className="font-medium">{phases[inventory.operation.state.phase]}</p>
@@ -40,7 +41,8 @@ export function DatabaseBackupScreen({ inventory }: { inventory: RegistryView | 
                         : 'Реєстр ще не підтвердив завершення операції.'}</p>
                 </aside>
             )}
-            {inventory ? <DatabaseInventory catalog={inventory.catalog} />
+            {inventory && fixtureAdapter && !inventory.operation ? <BackupActionPanel initialCatalog={inventory.catalog} adapter={fixtureAdapter} />
+                : inventory ? <DatabaseInventory catalog={inventory.catalog} />
                 : <p role="status" className="rounded-lg border p-4">Не вдалося підтвердити перелік баз. Перезавантаж сторінку пізніше.</p>}
             <section aria-labelledby="recovery-steps" className="space-y-2">
                 <h2 id="recovery-steps" className="text-xl font-semibold">Як працюватиме відновлення</h2>
