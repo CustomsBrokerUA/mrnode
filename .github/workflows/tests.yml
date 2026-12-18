@@ -181,13 +181,14 @@ jobs:
           printf 'CREATE DATABASE mrnode_control_test;\n' | npx --no-install prisma db execute --url "postgresql://audit@$addr/postgres" --stdin
           url="postgresql://audit@$addr/mrnode_control_test"
           npx --no-install prisma db execute --url "$url" --file ops/database-control/001_registry.sql
+          npx --no-install prisma db execute --url "$url" --file ops/database-control/002_reauth_window.sql
           result="$(mktemp)"
           MRNODE_CONTROL_TEST_DB=1 MRNODE_CONTROL_TEST_URL="$url" npx --no-install vitest run \
             --reporter=default --reporter=json --outputFile.json="$result" \
             src/lib/admin-database-backup/control-registry.integration.test.ts
           node -e '
             const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
-            if (!r.success || r.numPassedTests !== 6 || r.numPassedTests !== r.numTotalTests) {
+            if (!r.success || r.numPassedTests !== 7 || r.numPassedTests !== r.numTotalTests) {
               throw new Error("A control-registry verification did not run or pass");
             }
           ' "$result"

@@ -4,6 +4,8 @@ import { PrismaClient } from '@prisma/client';
 import { afterAll, describe, expect, it } from 'vitest';
 import { PostgresControlRegistry, type TrustedSwitchInput } from './control-registry';
 
+import { PostgresBackupAttemptWindow } from './reauth-window';
+
 const url = process.env.MRNODE_CONTROL_TEST_URL;
 const enabled = process.env.MRNODE_CONTROL_TEST_DB === '1';
 if (enabled && (!url || !/^postgresql:\/\/audit@127\.0\.0\.1:55432\/mrnode_control_test$/.test(url))) {
@@ -115,6 +117,27 @@ describe.skipIf(!enabled)('independent PostgreSQL database connection registry',
         expect(await f.registry.startSwitch(f.input())).toEqual({ decision: 'unavailable' });
         expect((await f.registry.read())?.operation?.state.phase).toBe('needs-recovery');
         expect((await f.audit()).map(x => x.phase)).toEqual(['freeze', 'needs-recovery']);
+    });
+
+    it('shares four attempts across two workers and reopens an expired window', async () => {
+        const { id } = await fixture();
+        const otherClient = new PrismaClient({ datasources: { db: { url: url! } } });
+        try {
+            const first = new PostgresBackupAttemptWindow(client!, id);
+            const other = new PostgresBackupAttemptWindow(otherClient, id);
+            const claimed = await Promise.all(Array.from({ length: 8 }, (_, i) => (i % 2 ? other : first).claim()));
+            expect(claimed.filter(Boolean)).toHaveLength(4);
+            expect(await first.claim()).toBe(false);
+            await client!.$executeRaw`
+                UPDATE mrnode_control.reauth_window SET blocked_until = statement_timestamp() - INTERVAL '1 second'
+                WHERE installation_id = ${id}::uuid
+            `;
+            expect(await other.claim()).toBe(true);
+            const rows = await client!.$queryRaw<Array<{ attempts: number }>>`
+                SELECT attempts FROM mrnode_control.reauth_window WHERE installation_id = ${id}::uuid
+            `;
+            expect(rows[0]?.attempts).toBe(1);
+        } finally { await otherClient.$disconnect(); }
     });
 
     it('rejects a corrupt persisted catalog with duplicate identifiers', async () => {
