@@ -65,10 +65,11 @@ export default function DashboardLayoutClient({
     const [resolvedCompany, setResolvedCompany] = useState<{ serverCompanyId: string | null; companyId: string | null } | null>(null);
     const serverCompanyId = userProfile?.activeCompanyId ?? null;
     const selectedCompanyId = resolvedCompany?.serverCompanyId === serverCompanyId ? resolvedCompany.companyId : serverCompanyId;
-    const pilotMobile = isCabinetViewport && !!mobilePilotCompanyId && mobilePilotCompanyId === selectedCompanyId;
+    const legacyMobilePilot = !mobileCabinetRollout && !!mobilePilotCompanyId;
+    const pilotMobile = isCabinetViewport && legacyMobilePilot && mobilePilotCompanyId === selectedCompanyId;
     const mobileCabinet = isCabinetViewport && (mobileCabinetRollout || pilotMobile);
-    // The temporary pilot was status-only. A UI rollout must not remove manual
-    // controls from a deployment still using the legacy sync mode.
+    // Legacy sync consumers still need the verified header company.
+    // Released mobile presentation must not depend on it.
     const observeCompany = useCallback((companyId: string | null) => {
         setResolvedCompany({ serverCompanyId, companyId });
     }, [serverCompanyId]);
@@ -127,13 +128,13 @@ export default function DashboardLayoutClient({
     }, []);
 
     useEffect(() => {
-        if (!mobilePilotCompanyId && !mobileCabinetRollout) return;
+        if (!legacyMobilePilot && !mobileCabinetRollout) return;
         const mq = window.matchMedia(MOBILE_CABINET_MEDIA_QUERY);
         const update = () => setIsCabinetViewport(mq.matches);
         update();
         mq.addEventListener('change', update);
         return () => mq.removeEventListener('change', update);
-    }, [mobilePilotCompanyId, mobileCabinetRollout]);
+    }, [legacyMobilePilot, mobileCabinetRollout]);
 
     useEffect(() => {
         if (!mobileCabinet) setMobileMenuOpen(false);
@@ -438,7 +439,7 @@ export default function DashboardLayoutClient({
                     </div>
 
                     <div className="flex items-center gap-2">
-                        <CompanySelector onActiveCompanyResolved={mobilePilotCompanyId ? observeCompany : undefined} />
+                        <CompanySelector onActiveCompanyResolved={legacyMobilePilot ? observeCompany : undefined} />
                         <button
                             onClick={() => setIsExchangeRatesModalOpen(true)}
                             className="px-3 py-2 text-slate-700 dark:text-slate-200 hover:text-brand-blue dark:hover:text-brand-teal hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"

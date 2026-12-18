@@ -182,12 +182,15 @@ describe('mobile workspace scope and controls', () => {
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
 
-    it('keeps only the sync navigation after switching companies on mobile', async () => {
+    it('ignores a legacy pilot in the released cabinet before and after a company switch', async () => {
         render(<Page mobileCabinetRollout mobilePilotCompanyId="fop" />);
+        expect(await screen.findByRole('button', { name: 'Меню кабінету' })).toBeVisible();
+        expect(document.querySelector('[data-mobile-workspace-pilot]')).toBeNull();
         fireEvent.click(await screen.findByRole('button', { name: /Активна компанія: Довга/ }));
         fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Інша компанія/ }));
         await waitFor(() => expect(mock.switchCompany).toHaveBeenCalledWith('outside'));
         const menu = await screen.findByRole('button', { name: 'Меню кабінету' });
+        expect(document.querySelector('[data-mobile-workspace-pilot]')).toBeNull();
         fireEvent.click(menu);
         const sheet = screen.getByRole('dialog', { name: 'Меню кабінету' });
         expect(within(sheet).getByRole('link', { name: 'Синхронізація' })).toBeVisible();
