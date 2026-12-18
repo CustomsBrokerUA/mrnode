@@ -193,3 +193,28 @@ jobs:
             }
           ' "$result"
           rm -f "$result"
+
+      - name: Rehearse backup recovery on two isolated fixture databases
+        shell: bash
+        env:
+          FIXTURE_PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          fixture() { docker exec -i "$FIXTURE_PG_CONTAINER" "$@"; }
+          printf '%s\n' 'CREATE DATABASE mrnode_rehearsal_control;' 'CREATE DATABASE mrnode_rehearsal_a;' 'CREATE DATABASE mrnode_rehearsal_b;' |
+            fixture psql -X -v ON_ERROR_STOP=1 -U audit -d postgres
+          fixture psql -X -v ON_ERROR_STOP=1 -U audit -d mrnode_rehearsal_control < ops/database-control/001_registry.sql
+          fixture psql -X -v ON_ERROR_STOP=1 -U audit -d mrnode_rehearsal_control < ops/database-control/002_reauth_window.sql
+          fixture psql -X -v ON_ERROR_STOP=1 -U audit -d mrnode_rehearsal_a < test-support/database-switch-fixture.sql
+          fixture pg_dump -U audit --format=custom --no-owner --no-acl mrnode_rehearsal_a |
+            fixture pg_restore -U audit --single-transaction --no-owner --no-acl --dbname=mrnode_rehearsal_b
+          result="$(mktemp)"
+          MRNODE_SWITCH_REHEARSAL=1 npx --no-install vitest run --reporter=default --reporter=json --outputFile.json="$result" \
+            src/lib/admin-database-backup/switch-rehearsal.integration.test.ts
+          node -e '
+            const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            if (!r.success || r.numPassedTests !== 1 || r.numTotalTests !== 1) {
+              throw new Error("The two-database rehearsal did not run or pass");
+            }
+          ' "$result"
+          rm -f "$result"
