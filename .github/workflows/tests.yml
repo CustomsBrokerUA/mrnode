@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - qa/131-source-outage
   pull_request:
     branches:
       - main
