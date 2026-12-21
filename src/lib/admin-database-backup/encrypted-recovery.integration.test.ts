@@ -27,11 +27,12 @@ function childSuccess(tool: 'age' | 'pg_restore', child: ReturnType<typeof spawn
     });
 }
 
-it.skipIf(!enabled)('exports and verifies a real encrypted file, restores only to the fixture, and reads a saved synthetic token', async () => {
+it.skipIf(!enabled)('exports and verifies a real encrypted file, restores with the source offline, and reads a saved synthetic token', async () => {
     const ca = process.env.MRNODE_ENVELOPE_TEST_CA;
     if (!ca || !ca.startsWith('/')) throw new Error('Fixture TLS CA is required');
     const temp = await mkdtemp(join(tmpdir(), 'mrnode-envelope-test-'));
-    const src = database(sourceName), dst = database(targetName);
+    const src = database(sourceName), dst = database(targetName), control = database('postgres');
+    let sourceDisabled = false;
     const identity = join(temp, 'identity.txt'), wrongIdentity = join(temp, 'wrong-identity.txt');
     const pem = join(temp, 'signer.pem'), envelope = join(temp, 'copy.mrnode'), payload = join(temp, 'copy.age');
     const { publicKey, privateKey } = generateKeyPairSync('ed25519');
@@ -61,6 +62,22 @@ it.skipIf(!enabled)('exports and verifies a real encrypted file, restores only t
         } finally { await backup.dispose(); }
         expect(bytes.subarray(0, 8).toString('ascii')).toBe('MRNODE01');
         expect(bytes.includes(Buffer.from(fakeToken))).toBe(false);
+
+        // Shut off only the hard-coded disposable source, after the file exists.
+        // The operator performs the rest of this test through separate connections.
+        await src.$disconnect();
+        await control.$executeRaw`ALTER DATABASE mrnode_envelope_a WITH ALLOW_CONNECTIONS false`;
+        sourceDisabled = true;
+        const assertSourceOffline = async () => {
+            const flags = await control.$queryRaw<Array<{ datallowconn: boolean }>>`
+                SELECT datallowconn FROM pg_database WHERE datname = ${sourceName}`;
+            expect(flags).toEqual([{ datallowconn: false }]);
+            await expect(execFile('/usr/bin/psql', [
+                '-X', '-w', '-h', host, '-p', port, '-U', 'audit', '-d', sourceName, '-c', 'SELECT 1',
+            ], { timeout: 5_000, env: { PATH: '/usr/bin:/bin', LANG: 'C', PGSSLMODE: 'disable' } }))
+                .rejects.toMatchObject({ code: 2, stderr: expect.stringMatching(/not currently accepting connections/) });
+        };
+        await assertSourceOffline();
 
         const tampered = Buffer.from(bytes);
         tampered[tampered.length - 1] ^= 1;
@@ -100,9 +117,14 @@ it.skipIf(!enabled)('exports and verifies a real encrypted file, restores only t
         vi.stubEnv('ENCRYPTION_KEY', fixtureSecret);
         vi.resetModules();
         expect(await (await import('@/lib/crypto')).decrypt(rows[0].token)).toBe(fakeToken);
+        await assertSourceOffline();
     } finally {
         vi.unstubAllEnvs();
-        await Promise.all([src.$disconnect(), dst.$disconnect()]);
-        await rm(temp, { recursive: true, force: true });
+        try {
+            if (sourceDisabled) await control.$executeRaw`ALTER DATABASE mrnode_envelope_a WITH ALLOW_CONNECTIONS true`;
+        } finally {
+            await Promise.all([src.$disconnect(), dst.$disconnect(), control.$disconnect()]);
+            await rm(temp, { recursive: true, force: true });
+        }
     }
 }, 45_000);
