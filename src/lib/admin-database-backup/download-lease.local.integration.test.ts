@@ -4,6 +4,7 @@ import { createBackupDownloadController, type DownloadControllerDependencies } f
 import { withBackupReauthentication } from './protected-command';
 import { expect, it, vi } from 'vitest';
 import { PostgresControlRegistry } from './control-registry';
+import { authorizeBackupTarget } from './target-binding';
 import type { DatabaseCatalog } from './catalog-policy';
 
 vi.mock('server-only', () => ({}));
@@ -26,10 +27,10 @@ const catalog: DatabaseCatalog = { revision: 4, activeDatabaseId: 'source', entr
     { id: 'source', label: 'Synthetic source', revision: 4, state: 'active', managed: true, retentionHold: false },
     { id: 'restored', label: 'Synthetic target', revision: 4, state: 'restored', managed: true, retentionHold: false },
 ] };
-type Identity = { db: string; cluster: string };
+type Identity = { db: string; cluster: string; port: number };
 async function observePhysical(client: PrismaClient) {
     const [id] = await client.$queryRaw<Identity[]>`
-        SELECT current_database() AS db, system_identifier::text AS cluster FROM pg_control_system()
+        SELECT current_database() AS db, system_identifier::text AS cluster, inet_server_port() AS port FROM pg_control_system()
     `;
     return id;
 }
@@ -48,6 +49,10 @@ it.runIf(fixtureMode)('uses real PostgreSQL sessions to exclude switching from a
     const counterfeit = await observePhysical(other);
     expect(syntheticIdentity.db).toBe(counterfeit.db);
     expect(syntheticIdentity.cluster).not.toBe(counterfeit.cluster);
+    expect(syntheticIdentity.port).toBe(38532);
+    expect(counterfeit.port).toBe(38533);
+    const expected = { entryId: 'source', entryRevision: 4, providerResource: 'fixture/source',
+        destination: { host: '127.0.0.1', port: 38532, database: 'qa_physical' } };
 
     // Test-only lease acquires the same registry row lock as the draft switch.
     // This is not a production identity scheme or streaming transaction budget.
@@ -59,7 +64,16 @@ it.runIf(fixtureMode)('uses real PostgreSQL sessions to exclude switching from a
             `;
             if (!snap || snap.pending || snap.revision !== 4 || snap.catalog.activeDatabaseId !== 'source') return false;
             const actual = candidate ? await observePhysical(candidate) : null;
-            if (actual?.cluster !== syntheticIdentity.cluster || actual.db !== syntheticIdentity.db) return false;
+            if (!actual) return false;
+            // The local harness models provider metadata using known distinct ports.
+            // This deliberately keeps the resource label the same, to exercise the
+            // independent endpoint guard even if a stale catalog reuses that label.
+            const destination = { host: '127.0.0.1', port: actual.port, database: actual.db };
+            const verified = authorizeBackupTarget({
+                inventory: { revision: snap.revision, catalog: snap.catalog, operation: null },
+                expected, observed: { binding: 'exclusive-direct', providerResource: 'fixture/source', destination },
+            }, destination);
+            if (!verified) return false;
             await run();
             return true;
         }, { maxWait: 1000, timeout: 10000 });

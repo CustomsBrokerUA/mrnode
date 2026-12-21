@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 import bcrypt from 'bcryptjs';
 import { PrismaClient } from '@prisma/client';
 import { expect, it, vi } from 'vitest';
-import { createEncryptedDatabaseBackup } from './export';
+import { prepareBoundBackup } from './target-binding';
 import { stageVerifiedDatabaseBackup } from './import';
 import { createBackupDownloadController } from './download-controller';
 import { withBackupReauthentication } from './protected-command';
@@ -69,10 +69,17 @@ it.skipIf(!enabled)('downloads a real encrypted file through the owner controlle
         } };
         const release = vi.fn(async () => 'verified' as const);
         const leaseSignal = new AbortController().signal;
-        const generate = vi.fn((signal: AbortSignal) => createEncryptedDatabaseBackup({
+        // Out-of-band binding is supplied by the isolated CI setup in this rehearsal.
+        const destination = { host, port: Number(port), database: sourceName };
+        const expected = { entryId: sourceName, entryRevision: revision, providerResource: 'fixture/source', destination };
+        const bound = prepareBoundBackup({ inventory, expected, observed: {
+            binding: 'exclusive-direct', providerResource: 'fixture/source', destination,
+        } }, {
             databaseUrl: `postgresql://audit:fixture-only@${host}:${port}/${sourceName}?sslmode=verify-full`,
             databaseCaFile: ca, ageRecipient: stdout.trim(), signingKey: privateKey,
-        }, signal));
+        });
+        if (!bound) throw new Error('Fixture binding declined');
+        const generate = vi.fn(bound.generate);
         const handle = createBackupDownloadController({
             enabled: true, trustedOrigin: origin, currentOwner,
             reauthenticate(input, dispatch) {
@@ -85,7 +92,7 @@ it.skipIf(!enabled)('downloads a real encrypted file through the owner controlle
                 if (intent.activeDatabaseId !== sourceName || intent.catalogRevision !== revision || actor.id !== owner.id) return null;
                 const rows = await src.$queryRaw<Array<{ name: string }>>`SELECT current_database() AS name`;
                 if (rows[0]?.name !== sourceName) return null;
-                return { inventory, observedDatabaseId: sourceName, lost: leaseSignal, generate, release };
+                return { inventory, observedDatabaseId: bound.observedDatabaseId, lost: leaseSignal, generate, release };
             },
         });
         const submit = (value: string) => handle(new Request(origin + '/fixture-only', {

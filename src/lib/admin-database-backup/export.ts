@@ -80,6 +80,12 @@ function postgresEnvironment(connection: string, caFile?: string): NodeJS.Proces
     }
 }
 
+/** Report only the exact server endpoint parsed for pg_dump, without credentials. */
+export function backupDatabaseDestination(connection: string, caFile?: string) {
+    const env = postgresEnvironment(connection, caFile);
+    return { host: env.PGHOST!, port: Number(env.PGPORT), database: env.PGDATABASE! };
+}
+
 function success(child: ChildProcess): Promise<boolean> {
     return new Promise(resolve => {
         child.once('error', () => resolve(false));
