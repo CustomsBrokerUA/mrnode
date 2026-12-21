@@ -214,7 +214,7 @@ jobs:
             src/lib/admin-database-backup/switch-rehearsal.integration.test.ts
           node -e '
             const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
-            if (!r.success || r.numPassedTests !== 1 || r.numTotalTests !== 1) {
+            if (!r.success || r.numPassedTests !== 2 || r.numTotalTests !== 2) {
               throw new Error("The two-database rehearsal did not run or pass");
             }
           ' "$result"

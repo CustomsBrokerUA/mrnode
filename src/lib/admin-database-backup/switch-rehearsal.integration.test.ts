@@ -119,4 +119,39 @@ describe.skipIf(!enabled)('synthetic rehearsal: restored data and fenced switchi
         expect((await original.inspect()).workerCount).toBe(0);
         expect((await restored.inspect()).workerCount).toBe(1);
     });
+    it('waits for an already-running worker before freezing, then rejects old worker and normal writes', async () => {
+        const epoch = await original.setWritable(true);
+        let release!: () => void;
+        let admitted!: (pid: number) => void;
+        const hold = new Promise<void>(resolve => { release = resolve; });
+        const workerPid = new Promise<number>(resolve => { admitted = resolve; });
+        const worker = original.drainFixtureWorker(epoch, hold, admitted);
+        let freeze: Promise<number> | undefined;
+        try {
+            const pid = await Promise.race([workerPid, worker.then(() => {
+                throw new Error('Synthetic worker finished before signalling admission');
+            })]);
+            freeze = original.setWritable(false);
+            // Observe PostgreSQL waiting on the actual worker rather than relying
+            // on timing or guessing whether the second transaction has started.
+            let blocked = false;
+            for (let attempt = 0; attempt < 40; attempt++) {
+                if (await original.hasBlockedFenceRequest(pid)) { blocked = true; break; }
+                await new Promise(resolve => setTimeout(resolve, 25));
+            }
+            expect(blocked).toBe(true);
+        } finally {
+            release();
+            await Promise.all([worker, freeze]);
+        }
+        expect(await worker).toBe(true);
+        const state = await original.inspect();
+        expect(state).toMatchObject({ writable: false, workerCount: 0, epoch: epoch + 1 });
+        expect(state.record).toContainEqual({
+            id: 'in-flight-during-freeze', value: 'committed before the freeze completed',
+        });
+        expect(await original.save(epoch, 'stale-worker-after-freeze', 'denied')).toBe(false);
+        expect(await original.revoke(epoch + 1, 'member')).toBe(false);
+        expect((await original.inspect()).access).toEqual(state.access);
+    }, 15000);
 });

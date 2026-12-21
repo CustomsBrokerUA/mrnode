@@ -61,6 +61,31 @@ export class SyntheticDatabase {
         });
     }
 
+    /** Holds an already-admitted synthetic worker until the fixture releases it.
+     * The row lock remains held through the final write and transaction commit.
+     */
+    async drainFixtureWorker(epoch: number, release: Promise<void>, onAdmitted: (pid: number) => void) {
+        return this.client.$transaction(async tx => {
+            const state = await this.fence(tx, false);
+            if (!state.writable || !state.worker || state.epoch !== epoch) return false;
+            const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+            onAdmitted(pid);
+            await release;
+            await tx.$executeRaw`INSERT INTO rehearsal.record (id, value)
+                VALUES ('in-flight-during-freeze', 'committed before the freeze completed')`;
+            return true;
+        }, { timeout: 10000 });
+    }
+
+    async hasBlockedFenceRequest(workerPid: number) {
+        const [{ waiting }] = await this.client.$queryRaw<Array<{ waiting: boolean }>>`
+            SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                WHERE datname=current_database() AND ${workerPid}::int = ANY(pg_blocking_pids(pid)))
+            AS waiting
+        `;
+        return waiting;
+    }
+
     async revoke(epoch: number, subject: string) {
         return this.client.$transaction(async tx => {
             const state = await this.fence(tx, false);
