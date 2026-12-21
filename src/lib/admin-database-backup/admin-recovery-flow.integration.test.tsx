@@ -14,7 +14,8 @@ import { DatabaseBackupScreen } from '@/app/dashboard/admin/backups/screen';
 import type { BackupPanelAdapter, BackupPanelResult } from '@/app/dashboard/admin/backups/action-panel';
 import { decideDatabaseDeletion, type DatabaseCatalog } from './catalog-policy';
 import { PostgresControlRegistry } from './control-registry';
-import { createEncryptedDatabaseBackup } from './export';
+import { createBackupDownloadController } from './download-controller';
+import { prepareBoundBackup } from './target-binding';
 import { stageVerifiedDatabaseBackup, type VerifiedEncryptedBackup } from './import';
 import { withBackupReauthentication } from './protected-command';
 import { executeRegisteredPermanentPromotion } from './permanent-promotion-command';
@@ -104,6 +105,32 @@ it.skipIf(!enabled)('connects backup UI actions to real isolated PostgreSQL and 
         await primary.setWritable(true);
         expect(await countSpare()).toBe(1);
 
+        const origin = 'https://backup-admin.fixture.invalid';
+        const sourceName = 'mrnode_admin_flow_a';
+        const destination = { host: '127.0.0.1', port: 55432, database: sourceName };
+        const fixtureLease = new AbortController();
+        const handleDownload = createBackupDownloadController({
+            enabled: true,
+            trustedOrigin: origin,
+            currentOwner: gate.currentOwner,
+            reauthenticate: (input, dispatch) => withBackupReauthentication(input, gate, dispatch),
+            async acquireVerifiedTarget(command) {
+                // Opt-in CI harness models the provider proof and lease. The real
+                // PostgreSQL inventory and actual dump are used, but no app route.
+                const inventory = await registry.read();
+                if (!inventory || command.activeDatabaseId !== 'original') return null;
+                const bound = prepareBoundBackup({
+                    inventory,
+                    expected: { entryId: 'original', entryRevision: 0, providerResource: 'ci/admin-flow-source', destination },
+                    observed: { binding: 'exclusive-direct', providerResource: 'ci/admin-flow-source', destination },
+                }, {
+                    databaseUrl: prefix.replace('audit@', 'audit:synthetic@') + sourceName + '?sslmode=verify-full',
+                    databaseCaFile: ca, ageRecipient: recipient, signingKey: privateKey,
+                });
+                return bound && { ...bound, inventory, lost: fixtureLease.signal, release: async () => 'verified' as const };
+            },
+        });
+
         const adapter: BackupPanelAdapter = {
             permanentPromotionEnabled: true,
             async stage(input) {
@@ -121,6 +148,22 @@ it.skipIf(!enabled)('connects backup UI actions to real isolated PostgreSQL and 
                 return auth.status === 'submitted' ? auth.result : { status: 'denied' };
             },
             async submit(input: CommandInput) {
+                if (input.command.kind === 'download') {
+                    const response = await handleDownload(new Request(origin + '/fixture-only', {
+                        method: 'POST',
+                        headers: { Origin: origin, 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'same-origin' },
+                        body: JSON.stringify(input),
+                    }));
+                    if (response.status !== 200) {
+                        expect(response.headers.has('Content-Disposition')).toBe(false);
+                        return { status: response.status === 429 ? 'throttled' : 'denied' };
+                    }
+                    expect(response.headers.get('Cache-Control')).toBe('no-store');
+                    expect(response.headers.get('Content-Disposition')).toBe('attachment; filename="mrnode-backup.mrnode"');
+                    downloaded = Buffer.from(await response.arrayBuffer());
+                    expect(Number(response.headers.get('Content-Length'))).toBe(downloaded.length);
+                    return { status: 'accepted', download: new Blob([Uint8Array.from(downloaded)]) };
+                }
                 if (input.command.kind === 'make-active-permanent') {
                     const auth = await executeRegisteredPermanentPromotion(input, { gate, registry });
                     return auth.status === 'submitted' && auth.result.decision === 'ready'
@@ -131,19 +174,6 @@ it.skipIf(!enabled)('connects backup UI actions to real isolated PostgreSQL and 
                     const current = await catalog();
                     if (command.catalogRevision !== current.revision) return { status: 'stale' };
                     const revision = current.revision + 1;
-                    if (command.kind === 'download') {
-                        if (command.activeDatabaseId !== 'original' || current.activeDatabaseId !== 'original') return { status: 'denied' };
-                        const backup = await createEncryptedDatabaseBackup({
-                            databaseUrl: prefix.replace('audit@', 'audit:synthetic@') + 'mrnode_admin_flow_a?sslmode=verify-full',
-                            databaseCaFile: ca, ageRecipient: recipient, signingKey: privateKey,
-                        });
-                        try {
-                            const chunks: Buffer[] = [];
-                            for await (const chunk of backup.openDownload()) chunks.push(Buffer.from(chunk));
-                            downloaded = Buffer.concat(chunks);
-                        } finally { await backup.dispose(); }
-                        return { status: 'accepted', download: new Blob([Uint8Array.from(downloaded!)]) };
-                    }
                     if (command.kind === 'restore-separate') {
                         const staged = receipts.get(command.receiptId);
                         if (!staged || current.entries.some(e => e.id === 'restored')) return { status: 'denied' };
@@ -218,15 +248,20 @@ it.skipIf(!enabled)('connects backup UI actions to real isolated PostgreSQL and 
         };
         render(<DatabaseBackupScreen inventory={{ revision: 0, catalog: initial, operation: null }} fixtureAdapter={adapter} />);
         const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
-        const confirm = () => {
-            fireEvent.change(screen.getByLabelText('Пароль MRNode'), { target: { value: password } });
+        const confirm = (typed = password) => {
+            fireEvent.change(screen.getByLabelText('Пароль MRNode'), { target: { value: typed } });
             fireEvent.submit(screen.getByRole('form', { name: 'Підтвердження дії з базою' }));
         };
         const code = (id: FixtureId | 'spare') => fireEvent.change(screen.getByLabelText('Код бази'), { target: { value: id } });
         click('Зберегти зашифровану копію');
+        confirm('incorrect fixture password');
+        await screen.findByText('Дію не підтверджено. Перевір стан підключення перед повтором.');
+        expect(downloaded).toBeUndefined();
+        expect(anchor).not.toHaveBeenCalled();
         confirm();
         await screen.findByText('Завантаження копії запущено.', {}, { timeout: 15_000 });
         expect(downloaded?.subarray(0, 8).toString()).toBe('MRNODE01');
+        expect(anchor).toHaveBeenCalledTimes(1);
         click('Перевірити файл копії');
         fireEvent.change(screen.getByLabelText('Файл копії'), {
             target: { files: [new File([Uint8Array.from(downloaded!)], 'test.mrnode')] },

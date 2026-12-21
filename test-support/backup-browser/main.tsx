@@ -9,11 +9,12 @@ let catalog: DatabaseCatalog = { revision: 1, activeDatabaseId: 'old', entries: 
     { id: 'spare', label: 'Окрема копія', state: 'restored', revision: 1, managed: true, retentionHold: false },
 ] };
 let verifiedReceipt: string | null = null;
-const demoContent = 'SYNTHETIC-BROWSER-FIXTURE-ONLY';
+const demoContent = 'SYNTHETIC-BROWSER-FIXTURE-ONLY '.repeat(3);
 const password = 'browser fixture only';
 
-// Local-only browser fixture. The real verifier, authentication, registry and
-// PostgreSQL are exercised separately; here the browser validates UI behavior.
+// Local-only browser fixture. Download goes through the real controller via
+// loopback middleware with a synthetic owner and bytes. Other actions here
+// remain UI simulations; separately tested PostgreSQL actions are not exposed.
 const adapter: BackupPanelAdapter = {
     async stage(input) {
         if (input.password !== password || input.catalogRevision !== catalog.revision) return { status: 'denied' };
@@ -22,11 +23,17 @@ const adapter: BackupPanelAdapter = {
         return { status: 'verified', receiptId: verifiedReceipt };
     },
     async submit({ command, password: typed }) {
+        if (command.kind === 'download') {
+            const response = await fetch('/__mrnode_fixture/backup-download', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ command, password: typed }),
+            });
+            if (response.status === 403) return { status: 'denied' };
+            if (!response.ok) return { status: 'unavailable' };
+            return { status: 'accepted', download: await response.blob() };
+        }
         if (typed !== password) return { status: 'denied' };
         if (command.catalogRevision !== catalog.revision) return { status: 'stale' };
-        if (command.kind === 'download') return command.activeDatabaseId === catalog.activeDatabaseId
-            ? { status: 'accepted', download: new Blob([demoContent], { type: 'application/octet-stream' }) }
-            : { status: 'denied' };
         const revision = catalog.revision + 1;
         if (command.kind === 'restore-separate') {
             if (command.receiptId !== verifiedReceipt) return { status: 'denied' };

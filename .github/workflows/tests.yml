@@ -312,7 +312,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node_modules/.bin/vite --host 127.0.0.1 --port 4174 --strictPort > "$RUNNER_TEMP/backup-vite.log" 2>&1 &
+          MRNODE_BACKUP_BROWSER_FIXTURE=1 node_modules/.bin/vite --config test-support/backup-browser/vite.config.mts > "$RUNNER_TEMP/backup-vite.log" 2>&1 &
           server=$!
           trap 'kill "$server" 2>/dev/null || true' EXIT
           for attempt in $(seq 1 30); do
