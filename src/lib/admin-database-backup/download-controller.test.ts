@@ -29,10 +29,11 @@ function request(options: { body?: unknown; origin?: string; type?: string; meth
 function setup() {
     const open = vi.fn((): Readable => Readable.from([bytes]));
     const dispose = vi.fn(async () => {});
-    const release = vi.fn(async () => {});
+    const release = vi.fn<() => Promise<'verified' | 'lost'>>().mockResolvedValue('verified');
+    const lost = new AbortController();
     const snapshot = view();
     const generate = vi.fn(async (_signal: AbortSignal) => ({ contentLength: bytes.length, openDownload: open, dispose }));
-    const lease = { inventory: snapshot, observedDatabaseId: 'original', generate, release };
+    const lease = { inventory: snapshot, observedDatabaseId: 'original', lost: lost.signal, generate, release };
     const acquire = vi.fn<DownloadControllerDependencies['acquireVerifiedTarget']>().mockResolvedValue(lease);
     const currentOwner = vi.fn<DownloadControllerDependencies['currentOwner']>().mockResolvedValue(owner);
     const budget = vi.fn(async () => true);
@@ -47,7 +48,7 @@ function setup() {
         currentOwner,
         acquireVerifiedTarget: acquire,
     };
-    return { open, dispose, release, snapshot, lease, generate, acquire, currentOwner, budget, credentialFor, comparePassword, deps,
+    return { open, dispose, release, lost, snapshot, lease, generate, acquire, currentOwner, budget, credentialFor, comparePassword, deps,
         handle: createBackupDownloadController(deps) };
 }
 
@@ -142,6 +143,62 @@ describe('server-only database backup download controller', () => {
         expect(releaseFailed.dispose).toHaveBeenCalledOnce();
         expect(releaseFailed.open).not.toHaveBeenCalled();
     });
+    it('never starts export if the lease is already lost', async () => {
+        const x = setup();
+        x.lost.abort();
+        expect((await x.handle(request())).status).toBe(503);
+        expect(x.generate).not.toHaveBeenCalled();
+        expect(x.release).toHaveBeenCalledOnce();
+    });
+    it('aborts a running exporter when the independent registry lease is lost', async () => {
+        const x = setup();
+        let start!: () => void;
+        const started = new Promise<void>(resolve => { start = resolve; });
+        const exporterStopped = vi.fn();
+        x.generate.mockImplementation(signal => new Promise((_, reject) => {
+            signal.addEventListener('abort', () => { exporterStopped(); reject(new Error('fixture canceled')); }, { once: true });
+            start();
+        }));
+        const req = request();
+        const result = x.handle(req);
+        await started;
+        x.lost.abort();
+        const r = await result;
+        expect(exporterStopped).toHaveBeenCalledOnce();
+        expect(req.signal.aborted).toBe(false);
+        expect(r.status).toBe(503);
+        expect(r.headers.has('Content-Disposition')).toBe(false);
+        expect(await r.text()).toBe('');
+        expect(x.release).toHaveBeenCalledOnce();
+    });
+    it('disposes a late file if the exporter completed after the lease was lost', async () => {
+        const x = setup();
+        let publish!: (archive: Awaited<ReturnType<typeof x.generate>>) => void;
+        const late = new Promise<Awaited<ReturnType<typeof x.generate>>>(resolve => { publish = resolve; });
+        x.generate.mockReturnValue(late);
+        const req = request();
+        const pending = x.handle(req);
+        await vi.waitFor(() => expect(x.generate).toHaveBeenCalledOnce());
+        x.lost.abort();
+        publish({ contentLength: bytes.length, openDownload: x.open, dispose: x.dispose });
+        expect((await pending).status).toBe(503);
+        expect(x.dispose).toHaveBeenCalledOnce();
+        expect(x.open).not.toHaveBeenCalled();
+    });
+    it('rejects lost status returned from release even if the exporter completed', async () => {
+        const x = setup();
+        x.release.mockResolvedValue('lost');
+        expect((await x.handle(request())).status).toBe(503);
+        expect(x.dispose).toHaveBeenCalledOnce();
+        expect(x.open).not.toHaveBeenCalled();
+    });
+    it('does not publish if the signal is lost during release even if release resolved', async () => {
+        const x = setup();
+        x.release.mockImplementation(async () => { x.lost.abort(); return 'verified'; });
+        expect((await x.handle(request())).status).toBe(503);
+        expect(x.dispose).toHaveBeenCalledOnce();
+        expect(x.open).not.toHaveBeenCalled();
+    });
     it('cleans up when the caller disconnects while downloading', async () => {
         const x = setup();
         const stream = new Readable({ read() {} });
@@ -150,8 +207,11 @@ describe('server-only database backup download controller', () => {
         const req = request({ signal: abort.signal });
         const r = await x.handle(req);
         expect(r.status).toBe(200);
-        expect(x.generate).toHaveBeenCalledWith(req.signal);
+        const signal = x.generate.mock.calls[0][0];
+        expect(signal.aborted).toBe(false);
+        expect(req.signal.aborted).toBe(false);
         abort.abort();
+        expect(signal.aborted).toBe(true);
         await vi.waitFor(() => expect(stream.destroyed).toBe(true));
         await vi.waitFor(() => expect(x.dispose).toHaveBeenCalledOnce());
     });

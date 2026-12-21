@@ -23,8 +23,12 @@ type VerifiedDownloadLease = {
     inventory: RegistryView;
     /** Independently observed identity for the exact connection bound to generate(). */
     observedDatabaseId: string;
+    /** Aborted on involuntary lock loss, including watchdog/transaction failure.
+     * Must not abort merely because a verified release succeeded. */
+    lost: AbortSignal;
     generate(signal: AbortSignal): Promise<EncryptedDatabaseBackup>;
-    release(): Promise<void>;
+    /** Return verified only if the registry proves the lock lasted until release. */
+    release(): Promise<'verified' | 'lost'>;
 };
 
 export type DownloadControllerDependencies = {
@@ -118,26 +122,34 @@ export function createBackupDownloadController(deps: DownloadControllerDependenc
         const input = await readInput(request);
         if (!input) return denied(400);
 
-        const prepared: { archive?: EncryptedDatabaseBackup } = {};
+        const prepared: { archive?: EncryptedDatabaseBackup; signal?: AbortSignal } = {};
         let streaming = false;
         try {
             const outcome = await deps.reauthenticate(input, async (command, owner) => {
                 if (command.kind !== 'download' || request.signal.aborted) return 409;
                 const lease = await deps.acquireVerifiedTarget(command, owner, request.signal);
                 if (!lease) return 503;
+                const signal = AbortSignal.any([request.signal, lease.lost]);
+                prepared.signal = signal;
                 try {
+                    if (signal.aborted) return 503;
                     const { inventory, observedDatabaseId } = lease;
-                    if (request.signal.aborted || inventory.operation !== null ||
+                    if (inventory.operation !== null ||
                         inventory.revision !== command.catalogRevision ||
                         inventory.catalog.revision !== command.catalogRevision ||
                         inventory.catalog.activeDatabaseId !== command.activeDatabaseId ||
                         observedDatabaseId !== command.activeDatabaseId ||
                         !inventory.catalog.entries.some(entry => entry.id === observedDatabaseId &&
                             entry.state === 'active' && entry.managed)) return 409;
-                    if (!sameOwner(owner, await deps.currentOwner()) || request.signal.aborted) return 403;
-                    prepared.archive = await lease.generate(request.signal);
-                    return !request.signal.aborted && sameOwner(owner, await deps.currentOwner()) ? 200 : 403;
-                } finally { await lease.release(); }
+                    if (!sameOwner(owner, await deps.currentOwner())) return 403;
+                    if (signal.aborted) return 503;
+                    prepared.archive = await lease.generate(signal);
+                    if (signal.aborted) return 503;
+                    const stillOwner = sameOwner(owner, await deps.currentOwner());
+                    return signal.aborted ? 503 : stillOwner ? 200 : 403;
+                } finally {
+                    if (await lease.release() !== 'verified') throw new Error('Unverified download lease');
+                }
             });
             if (outcome.status !== 'submitted') return denied(
                 outcome.status === 'throttled' ? 429 :
@@ -145,8 +157,8 @@ export function createBackupDownloadController(deps: DownloadControllerDependenc
                     outcome.status === 'unavailable' ? 503 : 403,
             );
             if (outcome.result !== 200) return denied(outcome.result);
-            if (!prepared.archive) return denied(503);
-            const response = downloadResponse(prepared.archive, request.signal);
+            if (!prepared.archive || !prepared.signal || prepared.signal.aborted) return denied(503);
+            const response = downloadResponse(prepared.archive, prepared.signal);
             streaming = true;
             return response;
         } catch {

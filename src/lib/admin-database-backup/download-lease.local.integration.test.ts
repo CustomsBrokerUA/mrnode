@@ -1,4 +1,7 @@
 import { PrismaClient } from '@prisma/client';
+import { Readable } from 'node:stream';
+import { createBackupDownloadController, type DownloadControllerDependencies } from './download-controller';
+import { withBackupReauthentication } from './protected-command';
 import { expect, it, vi } from 'vitest';
 import { PostgresControlRegistry } from './control-registry';
 import type { DatabaseCatalog } from './catalog-policy';
@@ -77,6 +80,81 @@ it.runIf(fixtureMode)('uses real PostgreSQL sessions to exclude switching from a
         const cancelled = new Error('fixture download cancellation');
         await expect(withLease(source, async () => { throw cancelled; })).rejects.toBe(cancelled);
         expect(await withLease(source, exportWork)).toBe(true);
+
+        // Kill only the exact connection holding this disposable fixture lock.
+        // No production monitor or PostgreSQL privileges are configured here.
+        const lost = new AbortController();
+        const releaseLostRun = deferred();
+        const signerReady = deferred();
+        const sawAbort = vi.fn();
+        const dispose = vi.fn(async () => {});
+        const openDownload = vi.fn(() => Readable.from([]));
+        const proofOwner = { id: 'fixture-owner', email: 'owner@fixture.invalid', sessionVersion: 1 };
+        let targetPid: number | undefined;
+        const acquire: DownloadControllerDependencies['acquireVerifiedTarget'] = async () => {
+            let publish!: (lease: Awaited<ReturnType<DownloadControllerDependencies['acquireVerifiedTarget']>>) => void;
+            const ready = new Promise<Awaited<ReturnType<DownloadControllerDependencies['acquireVerifiedTarget']>>>(resolve => { publish = resolve; });
+            const finishRegistry = deferred();
+            const txResult = leaseClient.$transaction(async tx => {
+                const [row] = await tx.$queryRaw<Array<{ pid: number }>>`
+                    SELECT pg_backend_pid() AS pid FROM mrnode_control.registry
+                    WHERE installation_id=${install}::uuid FOR UPDATE
+                `;
+                targetPid = row.pid;
+                publish({
+                    inventory: { revision: 4, catalog, operation: null }, observedDatabaseId: 'source', lost: lost.signal,
+                    async generate(signal) {
+                        signal.addEventListener('abort', sawAbort, { once: true });
+                        signerReady.resolve();
+                        await releaseLostRun.promise;
+                        try { await tx.$queryRaw`SELECT 1 AS lock_probe`; }
+                        catch { lost.abort(); }
+                        // Deliberately simulate a late result even as the registry connection dies.
+                        return { contentLength: 80, openDownload, dispose };
+                    },
+                    async release() {
+                        finishRegistry.resolve();
+                        return await observedTx;
+                    },
+                });
+                await finishRegistry.promise;
+            }, { maxWait: 1000, timeout: 8000 });
+            const observedTx = txResult.then(() => 'verified' as const, () => {
+                lost.abort();
+                publish(null);
+                return 'lost' as const;
+            });
+            return ready;
+        };
+        const handler = createBackupDownloadController({
+            enabled: true, trustedOrigin: 'https://fixture.invalid',
+            currentOwner: async () => proofOwner,
+            reauthenticate: (input, dispatch) => withBackupReauthentication(input, {
+                currentOwner: async () => proofOwner, claimAttempt: async () => true,
+                credentialFor: async () => ({ passwordHash: 'fixture', sessionVersion: 1 }),
+                comparePassword: async () => true,
+            }, dispatch),
+            acquireVerifiedTarget: acquire,
+        });
+        const pendingLoss = handler(new Request('https://fixture.invalid/fixture-only', {
+            method: 'POST', headers: { Origin: 'https://fixture.invalid', 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password: 'fixture', command: { kind: 'download', activeDatabaseId: 'source', catalogRevision: 4 } }),
+        }));
+        try {
+            await signerReady.promise;
+            expect(targetPid).toBeDefined();
+            const [terminated] = await admin.$queryRaw<Array<{ stopped: boolean }>>`
+                SELECT pg_terminate_backend(pid) AS stopped FROM pg_stat_activity
+                WHERE pid=${targetPid}::int AND datname='qa_control' AND usename='qa_download'
+            `;
+            expect(terminated?.stopped).toBe(true);
+        } finally { releaseLostRun.resolve(); }
+        const denied = await pendingLoss;
+        expect(denied.status).toBe(503);
+        expect(denied.headers.has('Content-Disposition')).toBe(false);
+        expect(sawAbort).toHaveBeenCalledOnce();
+        expect(dispose).toHaveBeenCalledOnce();
+        expect(openDownload).not.toHaveBeenCalled();
 
         const download = withLease(source, async () => { entered.resolve(); await release.promise; });
         await entered.promise;
