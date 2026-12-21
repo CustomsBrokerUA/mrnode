@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Standalone local PostgreSQL opt-in, never reuses an existing database.
+set -euo pipefail
+umask 077
+[[ ${MRNODE_SYNTHETIC_HANDOFF:-} == 1 ]] || exit 2
+[[ -z ${DATABASE_URL:-}${PGHOST:-}${PGSERVICE:-} ]] || exit 2
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+cd "$repo"
+pg=${MRNODE_TEST_POSTGRES_BIN:-/usr/lib/postgresql/16/bin}
+for port in 38531 38532 38533; do
+    if timeout 1 bash -c "echo >/dev/tcp/127.0.0.1/$port" 2>/dev/null; then
+        printf 'Synthetic test port %s already occupied; nothing started.\n' "$port" >&2
+        exit 2
+    fi
+done
+root=$(mktemp -d /tmp/mrnode-lease-db.XXXXXX)
+started=''
+cleanup(){ for inst in $started; do "$pg/pg_ctl" -D "$root/$inst" -m fast stop >/dev/null 2>&1 || true; done; rm -rf -- "$root"; }
+trap cleanup EXIT
+printf 'fixture-local-only\n' >"$root/pw"
+for inst in control source other; do
+  "$pg/initdb" -D "$root/$inst" -U qaprovision --pwfile="$root/pw" --auth-local=trust --auth-host=scram-sha-256 --no-locale >"$root/$inst-init.log"
+done
+rm "$root/pw"
+run(){ inst=$1; shift; { cat; printf "\n"; } | "$pg/postgres" --single -j -D "$root/$inst" "$1" >"$root/$inst-sql.log" 2>&1; ! grep -Ei '(ERROR|FATAL|PANIC):' "$root/$inst-sql.log"; }
+printf 'CREATE DATABASE qa_control;\n' | run control postgres
+for inst in source other; do
+  printf "CREATE DATABASE qa_physical;\n\nCREATE ROLE qa_identity LOGIN PASSWORD 'fixture-local-only';\n" | run "$inst" postgres
+  printf 'GRANT EXECUTE ON FUNCTION pg_control_system() TO qa_identity;\n' | run "$inst" qa_physical
+done
+sed '/^[[:space:]]*$/d' ops/database-control/001_registry.sql | run control qa_control
+run control qa_control <<'SQL'
+CREATE ROLE qa_download LOGIN PASSWORD 'fixture-local-only';
+CREATE ROLE qa_reader LOGIN PASSWORD 'fixture-local-only';
+CREATE ROLE qa_switch LOGIN PASSWORD 'fixture-local-only';
+GRANT USAGE ON SCHEMA mrnode_control TO qa_download,qa_reader,qa_switch;
+GRANT SELECT ON mrnode_control.registry TO qa_download,qa_reader,qa_switch;
+GRANT UPDATE (revision) ON mrnode_control.registry TO qa_download;
+GRANT UPDATE (revision,catalog,operation_id,operation) ON mrnode_control.registry TO qa_switch;
+GRANT INSERT ON mrnode_control.switch_audit TO qa_switch;
+INSERT INTO mrnode_control.registry(installation_id,revision,catalog) VALUES ('1ff4eff6-e926-46c8-a967-5f6901de50b9',4,'{"revision":4,"activeDatabaseId":"source","entries":[{"id":"source","label":"Synthetic source","revision":4,"state":"active","managed":true,"retentionHold":false},{"id":"restored","label":"Synthetic target","revision":4,"state":"restored","managed":true,"retentionHold":false}]}');
+SQL
+for spec in control:38531 source:38532 other:38533; do
+    inst=${spec%:*}; port=${spec#*:}
+    "$pg/pg_ctl" -D "$root/$inst" -o "-h 127.0.0.1 -p $port -c unix_socket_directories=" -l "$root/$inst-server.log" -w start
+    started="$inst $started"
+done
+env -i PATH="$PATH" HOME="$root" MRNODE_LOCAL_DOWNLOAD_LEASE_FIXTURE=1 timeout 35 node_modules/.bin/vitest run src/lib/admin-database-backup/download-lease.local.integration.test.ts
