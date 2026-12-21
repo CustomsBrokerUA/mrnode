@@ -153,7 +153,7 @@ it.skipIf(!enabled)('connects backup UI actions to real isolated PostgreSQL and 
                             await execFile(process.execPath, ['scripts/verify-encrypted-database-backup.mjs', signerFile, staged.path, payload], { timeout: 10_000 });
                             const age = spawn('/usr/bin/age', ['-d', '-i', idFile, payload], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 });
                             const pg = spawn('/usr/bin/pg_restore', ['--dbname', 'mrnode_admin_flow_b', '--single-transaction', '--exit-on-error', '--no-owner', '--no-acl'], {
-                                env: { PATH: '/usr/bin:/bin', PGHOST: '127.0.0.1', PGPORT: '55432', PGUSER: 'audit', PGSSLMODE: 'verify-full', PGSSLROOTCERT: ca },
+                                env: { NODE_ENV: 'test', PATH: '/usr/bin:/bin', PGHOST: '127.0.0.1', PGPORT: '55432', PGUSER: 'audit', PGSSLMODE: 'verify-full', PGSSLROOTCERT: ca },
                                 stdio: ['pipe', 'ignore', 'ignore'], timeout: 10_000,
                             });
                             await Promise.all([settled(age, 'age'), settled(pg, 'pg_restore'), pipeline(age.stdout, pg.stdin)]);
@@ -175,10 +175,11 @@ it.skipIf(!enabled)('connects backup UI actions to real isolated PostgreSQL and 
                         }) !== 'allowed') return { status: 'denied' };
                         // Only this literal disposable CI database is ever dropped.
                         await execFile('/usr/bin/dropdb', ['--host', '127.0.0.1', '--port', '55432', '--username', 'audit', '--no-password', 'mrnode_admin_flow_spare'], {
-                            env: { PATH: '/usr/bin:/bin', PGSSLMODE: 'verify-full', PGSSLROOTCERT: ca }, timeout: 10_000,
+                            env: { NODE_ENV: 'test', PATH: '/usr/bin:/bin', PGSSLMODE: 'verify-full', PGSSLROOTCERT: ca }, timeout: 10_000,
                         });
                         return { status: 'accepted', catalog: await fixtureCatalogChange(current, { ...current, revision, entries: current.entries.filter(e => e.id !== 'spare') }) };
                     }
+                    if (command.kind !== 'switch') return { status: 'denied' };
                     const { fromId, toId, catalogRevision, toRevision, confirmation } = command;
                     const source = choose(fromId), target = choose(toId);
                     const from = await source.inspect(), to = await target.inspect(), at = Date.now();
@@ -192,9 +193,10 @@ it.skipIf(!enabled)('connects backup UI actions to real isolated PostgreSQL and 
                             isolated: true, schemaCompatible: true, backgroundSyncDisabled: to.workerCount === 0 },
                     });
                     if (admitted.decision !== 'ready') return { status: 'denied' };
+                    const { operationId } = admitted;
                     let state = admitted.state;
                     async function observe(event: Omit<DeploymentObservation, 'revision'>) {
-                        const next = await registry.recordObservation(admitted.operationId, { ...event, revision: state.revision });
+                        const next = await registry.recordObservation(operationId, { ...event, revision: state.revision });
                         if (!next) throw new Error('Fixture registry refused an observation');
                         state = next;
                     }
@@ -215,7 +217,7 @@ it.skipIf(!enabled)('connects backup UI actions to real isolated PostgreSQL and 
             },
         };
         render(<DatabaseBackupScreen inventory={{ revision: 0, catalog: initial, operation: null }} fixtureAdapter={adapter} />);
-        const click = (name: string) => fireEvent.click(screen.getByRole('button', { name, exact: true }));
+        const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
         const confirm = () => {
             fireEvent.change(screen.getByLabelText('Пароль MRNode'), { target: { value: password } });
             fireEvent.submit(screen.getByRole('form', { name: 'Підтвердження дії з базою' }));
@@ -265,14 +267,14 @@ it.skipIf(!enabled)('connects backup UI actions to real isolated PostgreSQL and 
                  outside_database_instance,active_connection_healthy,candidate_snapshot)
             VALUES (${installation}::uuid,'restored',${activeRevision},1,now(),true,true,true,${JSON.stringify(active)}::jsonb)
         `;
-        expect(screen.queryByRole('button', { name: 'Видалити Основна', exact: true })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Видалити Основна' })).toBeNull();
         click('Зробити поточну базу основною замість Основна'); code('original'); confirm();
         await screen.findByText('Поточну базу закріплено як основну. Попередню не видалено.', {}, { timeout: 15_000 });
         expect((await catalog()).activeDatabaseId).toBe('restored');
         expect((await catalog()).entries.find(x => x.id === 'original')?.retentionHold).toBe(false);
         expect((await primary.inspect()).record.length).toBeGreaterThan(0);
-        expect(screen.queryByRole('button', { name: 'Видалити Відновлена', exact: true })).toBeNull();
-        expect(screen.getByRole('button', { name: 'Видалити Основна', exact: true })).toBeTruthy();
+        expect(screen.queryByRole('button', { name: 'Видалити Відновлена' })).toBeNull();
+        expect(screen.getByRole('button', { name: 'Видалити Основна' })).toBeTruthy();
         const audits = await control.$queryRaw<Array<{ active_database_id: string; previous_database_id: string }>>`
             SELECT active_database_id, previous_database_id FROM mrnode_control.permanent_promotion_audit
             WHERE installation_id=${installation}::uuid

@@ -54,7 +54,7 @@ function testAdapter(isOwner = true) {
             } else if (c.kind === 'delete') {
                 if (decideDatabaseDeletion({ authorizedOwner: true, reauthenticated: true, catalog, intent: c }) !== 'allowed') return { status: 'denied' };
                 catalog = { ...catalog, revision, entries: catalog.entries.filter(e => e.id !== c.databaseId) };
-            } else {
+            } else if (c.kind === 'switch') {
                 const item = catalog.entries.find(e => e.id === c.toId && e.revision === c.toRevision);
                 if (catalog.activeDatabaseId !== c.fromId || !item?.managed || !['restored', 'retired'].includes(item.state)) return { status: 'denied' };
                 // This fixture models only the UI response. The separate PostgreSQL
@@ -62,6 +62,8 @@ function testAdapter(isOwner = true) {
                 catalog = { ...catalog, revision, activeDatabaseId: item.id, entries: catalog.entries.map(e =>
                     e.id === item.id ? { ...e, revision, state: 'active' } :
                         e.id === c.fromId ? { ...e, revision, state: 'retired', retentionHold: true } : e) };
+            } else {
+                return { status: 'denied' };
             }
             return { status: 'accepted', catalog };
         });

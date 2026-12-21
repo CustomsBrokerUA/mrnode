@@ -86,7 +86,7 @@ it.skipIf(!enabled)('exports and verifies a real encrypted file, restores only t
         const restore = spawn('/usr/bin/pg_restore', [
             '--dbname', targetName, '--single-transaction', '--exit-on-error', '--no-owner', '--no-privileges', '--no-password',
         ], { stdio: ['pipe', 'ignore', 'ignore'], timeout: 10_000, env: {
-            PATH: '/usr/bin:/bin', HOME: '/nonexistent', PGHOST: host, PGPORT: port,
+            NODE_ENV: 'test', PATH: '/usr/bin:/bin', HOME: '/nonexistent', PGHOST: host, PGPORT: port,
             PGUSER: 'audit', PGDATABASE: targetName, PGSSLMODE: 'verify-full', PGSSLROOTCERT: ca,
         } });
         await Promise.all([childSuccess('age', decrypt), childSuccess('pg_restore', restore), pipeline(decrypt.stdout, restore.stdin)]);

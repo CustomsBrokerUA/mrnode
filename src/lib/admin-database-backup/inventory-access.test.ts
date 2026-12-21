@@ -9,6 +9,7 @@ vi.mock('./control-registry', () => ({
 import { parseInventoryConfig, readDatabaseBackupInventory } from './inventory-access';
 
 const base = {
+    NODE_ENV: 'test' as const,
     MRNODE_DATABASE_BACKUP_UI_ENABLED: '1',
     MRNODE_DATABASE_CONTROL_INSTALLATION_ID: '54963df5-3199-45f5-9c43-faf6a2342097',
     MRNODE_DATABASE_CONTROL_READ_URL: 'postgresql://readonly:synthetic@control.example.invalid/control?sslmode=require&sslaccept=strict',

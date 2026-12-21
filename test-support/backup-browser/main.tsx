@@ -40,10 +40,12 @@ const adapter: BackupPanelAdapter = {
             catalog = { ...catalog, revision, activeDatabaseId: target.id, entries: catalog.entries.map(entry =>
                 entry.id === target.id ? { ...entry, revision, state: 'active' } :
                     entry.id === command.fromId ? { ...entry, revision, state: 'retired', retentionHold: true } : entry) };
-        } else {
+        } else if (command.kind === 'delete') {
             const target = catalog.entries.find(e => e.id === command.databaseId && e.id === command.confirmation && e.revision === command.databaseRevision);
             if (!target || target.id === catalog.activeDatabaseId || target.retentionHold || !target.managed) return { status: 'denied' };
             catalog = { ...catalog, revision, entries: catalog.entries.filter(e => e.id !== target.id) };
+        } else {
+            return { status: 'denied' };
         }
         return { status: 'accepted', catalog };
     },

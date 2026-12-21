@@ -14,7 +14,7 @@ const AGE_MARKER = Buffer.from('age-encryption.org/v1\n', 'ascii');
 const MAX_CIPHERTEXT = 256 * 1024 * 1024 - (MAGIC.length + 64);
 const GENERATE_TIMEOUT_MS = 120_000;
 const DOWNLOAD_TTL_MS = 300_000;
-const CHILD_ENV = { PATH: '/usr/bin:/bin', HOME: '/nonexistent', LANG: 'C' };
+const CHILD_ENV = { NODE_ENV: 'production', PATH: '/usr/bin:/bin', HOME: '/nonexistent', LANG: 'C' } satisfies NodeJS.ProcessEnv;
 
 export class DatabaseBackupError extends Error {
     readonly code: 'configuration' | 'unavailable' | 'expired';

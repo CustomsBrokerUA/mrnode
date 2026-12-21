@@ -9,7 +9,7 @@ import { createEncryptedDatabaseBackup } from './export';
 vi.mock('node:child_process', async original => {
     const actual = await original<typeof import('node:child_process')>();
     const spawn = vi.fn();
-    return { ...actual, spawn, default: { ...actual.default, spawn } };
+    return { ...actual, spawn, default: { ...actual, spawn } };
 });
 
 const spawnMock = vi.mocked(spawn);

@@ -66,9 +66,10 @@ describe.skipIf(!enabled)('synthetic rehearsal: restored data and fenced switchi
                 if (admitted.decision !== 'ready') throw new Error(admitted.decision);
                 // The gate proofs here are synthetic fixture inputs; the rehearsal never attests production state.
                 const source = sources[from], destination = sources[to];
+                const { operationId } = admitted;
                 let state: SwitchState = admitted.state;
                 async function observe(event: Omit<DeploymentObservation, 'revision'>) {
-                    const result = await registry.recordObservation(admitted.operationId, { ...event, revision: state.revision });
+                    const result = await registry.recordObservation(operationId, { ...event, revision: state.revision });
                     if (!result) throw new Error('Synthetic transition was not recorded');
                     state = result;
                 }
