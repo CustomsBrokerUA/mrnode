@@ -51,14 +51,30 @@ const adapter: BackupPanelAdapter = {
 
 // This client path is enabled only inside the loopback browser rehearsal.
 const postgresFixture = location.hostname === '127.0.0.1' && new URLSearchParams(location.search).get('postgres-fixture') === '1';
+const adminFlow = postgresFixture && new URLSearchParams(location.search).get('admin-flow') === '1';
+if (adminFlow) catalog = { revision: 0, activeDatabaseId: 'original', entries: [
+    { id: 'original', label: 'Основна', state: 'active', revision: 0, retentionHold: false, managed: true },
+    { id: 'spare', label: 'Зайва копія', state: 'restored', revision: 0, retentionHold: false, managed: true },
+] };
+
+async function postFixture(input: unknown) {
+    return fetch('/__fixture/backup-download', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+        cache: 'no-store', redirect: 'error', credentials: 'same-origin',
+    });
+}
+
 const postgresAdapter: BackupPanelAdapter = {
-    async stage() { return { status: 'unavailable' }; },
+    async stage({file, password, catalogRevision}) {
+        if (!adminFlow || file.size > 64 * 1024) return { status: 'unavailable' };
+        const body = btoa(Array.from(new Uint8Array(await file.arrayBuffer()), byte => String.fromCharCode(byte)).join(''));
+        const response = await postFixture({stage: {password, catalogRevision, body}});
+        return response.ok ? await response.json() : {status: response.status === 403 ? 'denied' : 'unavailable'};
+    },
     async submit(input) {
-        if (input.command.kind !== 'download') return { status: 'unavailable' };
-        const response = await fetch('/__fixture/backup-download', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
-            cache: 'no-store', redirect: 'error', credentials: 'same-origin',
-        });
+        if (!adminFlow && input.command.kind !== 'download') return { status: 'unavailable' };
+        const response = await postFixture(input);
+        if (adminFlow && response.ok && input.command.kind !== 'download') return await response.json();
         if (response.status === 403) return { status: 'denied' };
         if (response.status === 409) return { status: 'stale' };
         if (response.status === 429) return { status: 'busy' };

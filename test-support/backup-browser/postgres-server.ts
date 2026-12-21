@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
-export async function downloadFromBackupScreen(port: number, temp: string, handle: (request: Request) => Promise<Response>) {
+async function runBackupBrowser(port: number, temp: string, handle: (request: Request) => Promise<Response>, script: string) {
     const playwright = process.env.MRNODE_PLAYWRIGHT_MODULE;
     if (!playwright) throw new Error('Playwright path is required for the browser/PostgreSQL rehearsal');
     const { createServer } = await import('vite');
@@ -37,7 +37,7 @@ export async function downloadFromBackupScreen(port: number, temp: string, handl
     try {
         await server.listen();
         await new Promise<void>((resolve, reject) => {
-            const child = spawn(process.execPath, ['test-support/backup-browser/postgres-download.mjs', origin, path], {
+            const child = spawn(process.execPath, ['test-support/backup-browser/' + script, origin, path], {
                 env: { ...process.env, MRNODE_PLAYWRIGHT_MODULE: playwright },
                 stdio: ['ignore', 'inherit', 'inherit'], timeout: 40_000,
             });
@@ -46,4 +46,12 @@ export async function downloadFromBackupScreen(port: number, temp: string, handl
         });
         return await readFile(path);
     } finally { await server.close(); }
+}
+
+export function downloadFromBackupScreen(port: number, temp: string, handle: (request: Request) => Promise<Response>) {
+    return runBackupBrowser(port, temp, handle, 'postgres-download.mjs');
+}
+
+export function recoverFromBackupScreen(port: number, temp: string, handle: (request: Request) => Promise<Response>) {
+    return runBackupBrowser(port, temp, handle, 'postgres-admin-flow.mjs');
 }

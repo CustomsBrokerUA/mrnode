@@ -19,6 +19,7 @@ import { stageVerifiedDatabaseBackup, type VerifiedEncryptedBackup } from './imp
 import { withBackupReauthentication } from './protected-command';
 import { PostgresBackupAttemptWindow } from './reauth-window';
 import type { DeploymentObservation } from './switch-state';
+import { recoverFromBackupScreen } from '../../../test-support/backup-browser/postgres-server';
 import { SyntheticDatabase, type FixtureId } from '../../../test-support/database-switch-rehearsal';
 
 const enabled = process.env.MRNODE_ADMIN_FLOW_REHEARSAL === '1';
@@ -29,6 +30,7 @@ const owner = { id: 'synthetic-owner', email: 'owner@example.invalid', sessionVe
 type CommandInput = Parameters<BackupPanelAdapter['submit']>[0];
 
 function readBrowserFile(file: File): Promise<Buffer> {
+    if (typeof file.arrayBuffer === 'function') return file.arrayBuffer().then(bytes => Buffer.from(bytes));
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onerror = () => reject(new Error('Fixture file read failed'));
@@ -68,10 +70,13 @@ it.skipIf(!enabled)('connects backup UI actions to real isolated PostgreSQL and 
     ] };
     const receipts = new Map<string, VerifiedEncryptedBackup>();
     let downloaded: Buffer | undefined;
-    const anchor = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const browserMode = Boolean(process.env.MRNODE_PLAYWRIGHT_MODULE);
+    const anchor = browserMode ? null : vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
     const createUrl = URL.createObjectURL, revokeUrl = URL.revokeObjectURL;
-    URL.createObjectURL = vi.fn(() => 'blob:synthetic-admin-flow');
-    URL.revokeObjectURL = vi.fn();
+    if (!browserMode) {
+        URL.createObjectURL = vi.fn(() => 'blob:synthetic-admin-flow');
+        URL.revokeObjectURL = vi.fn();
+    }
 
     // Fixture provisioning only. App/production catalog mutations are not wired here.
     async function fixtureCatalogChange(old: DatabaseCatalog, next: DatabaseCatalog) {
@@ -205,44 +210,92 @@ it.skipIf(!enabled)('connects backup UI actions to real isolated PostgreSQL and 
                 return auth.status === 'submitted' ? auth.result : { status: 'denied' };
             },
         };
-        render(<DatabaseBackupScreen inventory={{ revision: 0, catalog: initial, operation: null }} fixtureAdapter={adapter} />);
-        const click = (name: string) => fireEvent.click(screen.getByRole('button', { name, exact: true }));
-        const confirm = () => {
-            fireEvent.change(screen.getByLabelText('Пароль MRNode'), { target: { value: password } });
-            fireEvent.submit(screen.getByRole('form', { name: 'Підтвердження дії з базою' }));
-        };
-        const code = (id: FixtureId | 'spare') => fireEvent.change(screen.getByLabelText('Код бази'), { target: { value: id } });
-        click('Зберегти зашифровану копію');
-        confirm();
-        await screen.findByText('Завантаження копії запущено.', {}, { timeout: 15_000 });
-        expect(downloaded?.subarray(0, 8).toString()).toBe('MRNODE01');
-        click('Перевірити файл копії');
-        fireEvent.change(screen.getByLabelText('Файл копії'), {
-            target: { files: [new File([Uint8Array.from(downloaded!)], 'test.mrnode')] },
-        });
-        confirm();
-        await screen.findByText('Файл перевірено. Базу ще не створено і робоче підключення не змінилось.', {}, { timeout: 15_000 });
-        expect((await catalog()).entries.some(e => e.id === 'restored')).toBe(false);
-        confirm();
-        await screen.findByRole('button', { name: 'Перемкнутися на Відновлена' }, { timeout: 15_000 });
-        expect((await catalog()).activeDatabaseId).toBe('original');
-        click('Перемкнутися на Відновлена'); code('restored'); confirm();
-        await screen.findByText('Робоча база на стенді: Відновлена.', {}, { timeout: 15_000 });
-        expect((await primary.inspect()).workerCount).toBe(0);
-        expect((await restored.inspect()).workerCount).toBe(1);
-        click('Перемкнутися на Основна'); code('original'); confirm();
-        await screen.findByText('Робоча база на стенді: Основна.', {}, { timeout: 15_000 });
-        expect((await primary.inspect()).workerCount).toBe(1);
-        expect((await restored.inspect()).workerCount).toBe(0);
-        click('Видалити Зайва копія'); code('spare'); confirm();
-        await screen.findByText('Реєстр оновлено. Перевір робочу базу в списку.', {}, { timeout: 15_000 });
-        expect(await countSpare()).toBe(0);
-        expect((await catalog()).entries.map(e => e.id)).toEqual(['original', 'restored']);
-        expect(anchor).toHaveBeenCalledTimes(1);
+        if (browserMode) {
+            const origin = 'http://127.0.0.1:33414';
+            let verifiedBeforeRestore = false;
+            let switched = false;
+            let returned = false;
+            const bytes = await recoverFromBackupScreen(33414, root, async req => {
+                const headers = {'Cache-Control': 'no-store'};
+                const json = (body: unknown, status = 200) => Response.json(body, {status, headers});
+                if (req.method !== 'POST' || req.headers.get('origin') !== origin ||
+                    req.headers.get('content-type') !== 'application/json') return json({status: 'denied'}, 403);
+                const size = Number(req.headers.get('content-length'));
+                if (!Number.isSafeInteger(size) || size < 1 || size > 100_000) return json({status:'denied'}, 413);
+                const input = await req.json();
+                if (input?.stage) {
+                    const { password, catalogRevision, body } = input.stage;
+                    if (typeof body !== 'string' || body.length > 90_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(body)) {
+                        return json({status:'invalid-file'});
+                    }
+                    const file = new File([Uint8Array.from(Buffer.from(body, 'base64'))], 'fixture.mrnode');
+                    const result = await adapter.stage({file, password, catalogRevision});
+                    if (result.status === 'verified') {
+                        expect((await catalog()).entries.some(e => e.id === 'restored')).toBe(false);
+                        verifiedBeforeRestore = true;
+                    }
+                    return json(result);
+                }
+                const result = await adapter.submit(input);
+                if (result.status !== 'accepted') return json(result, result.status === 'stale' ? 409 : 403);
+                if (input.command.kind === 'download') {
+                    return new Response(Uint8Array.from(downloaded!), {headers: {
+                        ...headers, 'Content-Type':'application/octet-stream', 'Content-Disposition':'attachment; filename="backup.mrnode"',
+                    }});
+                }
+                if (input.command.kind === 'restore-separate') expect((await catalog()).activeDatabaseId).toBe('original');
+                if (input.command.kind === 'switch') {
+                    const toOriginal = input.command.toId === 'original';
+                    expect((await primary.inspect()).workerCount).toBe(toOriginal ? 1 : 0);
+                    expect((await restored.inspect()).workerCount).toBe(toOriginal ? 0 : 1);
+                    if (toOriginal) returned = true; else switched = true;
+                }
+                return json(result);
+            });
+            expect(bytes).toEqual(downloaded);
+            expect(verifiedBeforeRestore && switched && returned).toBe(true);
+            expect(await countSpare()).toBe(0);
+            expect((await catalog()).entries.map(e => e.id)).toEqual(['original', 'restored']);
+        } else {
+            render(<DatabaseBackupScreen inventory={{ revision: 0, catalog: initial, operation: null }} fixtureAdapter={adapter} />);
+            const click = (name: string) => fireEvent.click(screen.getByRole('button', { name, exact: true }));
+            const confirm = () => {
+                fireEvent.change(screen.getByLabelText('Пароль MRNode'), { target: { value: password } });
+                fireEvent.submit(screen.getByRole('form', { name: 'Підтвердження дії з базою' }));
+            };
+            const code = (id: FixtureId | 'spare') => fireEvent.change(screen.getByLabelText('Код бази'), { target: { value: id } });
+            click('Зберегти зашифровану копію');
+            confirm();
+            await screen.findByText('Завантаження копії запущено.', {}, { timeout: 15_000 });
+            expect(downloaded?.subarray(0, 8).toString()).toBe('MRNODE01');
+            click('Перевірити файл копії');
+            fireEvent.change(screen.getByLabelText('Файл копії'), {
+                target: { files: [new File([Uint8Array.from(downloaded!)], 'test.mrnode')] },
+            });
+            confirm();
+            await screen.findByText('Файл перевірено. Базу ще не створено і робоче підключення не змінилось.', {}, { timeout: 15_000 });
+            expect((await catalog()).entries.some(e => e.id === 'restored')).toBe(false);
+            confirm();
+            await screen.findByRole('button', { name: 'Перемкнутися на Відновлена' }, { timeout: 15_000 });
+            expect((await catalog()).activeDatabaseId).toBe('original');
+            click('Перемкнутися на Відновлена'); code('restored'); confirm();
+            await screen.findByText('Робоча база на стенді: Відновлена.', {}, { timeout: 15_000 });
+            expect((await primary.inspect()).workerCount).toBe(0);
+            expect((await restored.inspect()).workerCount).toBe(1);
+            click('Перемкнутися на Основна'); code('original'); confirm();
+            await screen.findByText('Робоча база на стенді: Основна.', {}, { timeout: 15_000 });
+            expect((await primary.inspect()).workerCount).toBe(1);
+            expect((await restored.inspect()).workerCount).toBe(0);
+            click('Видалити Зайва копія'); code('spare'); confirm();
+            await screen.findByText('Реєстр оновлено. Перевір робочу базу в списку.', {}, { timeout: 15_000 });
+            expect(await countSpare()).toBe(0);
+            expect((await catalog()).entries.map(e => e.id)).toEqual(['original', 'restored']);
+            expect(anchor).toHaveBeenCalledTimes(1);
+        }
     } finally {
-        anchor.mockRestore();
+        anchor?.mockRestore();
         URL.createObjectURL = createUrl; URL.revokeObjectURL = revokeUrl;
         await Promise.all([...Array.from(receipts.values(), x => x.release()), control.$disconnect(), primary.close(), restored.close()]);
         await rm(root, { recursive: true, force: true });
     }
-}, 75_000);
+}, 100_000);
