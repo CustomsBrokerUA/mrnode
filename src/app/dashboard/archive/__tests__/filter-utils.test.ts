@@ -11,6 +11,7 @@ describe('Filter Utils', () => {
     xmlData: null,
     date: new Date('2025-01-16'),
     updatedAt: new Date(),
+    companyId: 'fixture-company',
     summary: null,
     rawData: {
       MRN: 'MRN123',
