@@ -17,6 +17,8 @@ import { PostgresControlRegistry } from './control-registry';
 import { createEncryptedDatabaseBackup } from './export';
 import { stageVerifiedDatabaseBackup, type VerifiedEncryptedBackup } from './import';
 import { withBackupReauthentication } from './protected-command';
+import { executeRegisteredPermanentPromotion } from './permanent-promotion-command';
+import { ALL_RECOVERY_COVERAGE, RECOVERY_COVERAGE_VERSION } from './recovery-coverage';
 import { PostgresBackupAttemptWindow } from './reauth-window';
 import type { DeploymentObservation } from './switch-state';
 import { SyntheticDatabase, type FixtureId } from '../../../test-support/database-switch-rehearsal';
@@ -103,6 +105,7 @@ it.skipIf(!enabled)('connects backup UI actions to real isolated PostgreSQL and 
         expect(await countSpare()).toBe(1);
 
         const adapter: BackupPanelAdapter = {
+            permanentPromotionEnabled: true,
             async stage(input) {
                 const receiptId = randomUUID();
                 const auth = await withBackupReauthentication({ password: input.password, command: {
@@ -118,6 +121,12 @@ it.skipIf(!enabled)('connects backup UI actions to real isolated PostgreSQL and 
                 return auth.status === 'submitted' ? auth.result : { status: 'denied' };
             },
             async submit(input: CommandInput) {
+                if (input.command.kind === 'make-active-permanent') {
+                    const auth = await executeRegisteredPermanentPromotion(input, { gate, registry });
+                    return auth.status === 'submitted' && auth.result.decision === 'ready'
+                        ? { status: 'accepted', catalog: auth.result.catalog }
+                        : { status: 'denied' };
+                }
                 const auth = await withBackupReauthentication(input, gate, async (command): Promise<BackupPanelResult> => {
                     const current = await catalog();
                     if (command.catalogRevision !== current.revision) return { status: 'stale' };
@@ -230,6 +239,46 @@ it.skipIf(!enabled)('connects backup UI actions to real isolated PostgreSQL and 
         await screen.findByText('Робоча база на стенді: Відновлена.', {}, { timeout: 15_000 });
         expect((await primary.inspect()).workerCount).toBe(0);
         expect((await restored.inspect()).workerCount).toBe(1);
+        const liveCatalog = await catalog();
+        const activeRevision = liveCatalog.entries.find(entry => entry.id === 'restored')!.revision;
+        // Test-only trusted attestation. The same CI cluster holds both fixture DBs;
+        // verified provider separation is modelled here, not claimed as tested.
+        const asSnapshot = (source: Awaited<ReturnType<SyntheticDatabase['inspect']>>) => ({
+            accounts: source.access.map(({ subject, allowed }) => ({
+                subject, enabled: allowed, administrator: false, sessionVersion: 1, credentialEpoch: 1,
+            })),
+            grants: source.access.filter(({ allowed }) => allowed).map(({ subject }) => ({
+                subject, company: 'synthetic-company', role: 'MEMBER',
+            })),
+        });
+        const previous = asSnapshot(await primary.inspect());
+        const active = asSnapshot(await restored.inspect());
+        expect(active).toEqual(previous);
+        await control.$executeRaw`
+            INSERT INTO mrnode_control.recovery_authority
+            (installation_id,access_epoch,complete,coverage_version,coverage_mask,snapshot)
+            VALUES (${installation}::uuid,1,true,${RECOVERY_COVERAGE_VERSION},${ALL_RECOVERY_COVERAGE},${JSON.stringify(previous)}::jsonb)
+        `;
+        await control.$executeRaw`
+            INSERT INTO mrnode_control.recovery_observation
+            (installation_id,database_id,database_revision,access_epoch,checked_at,verified_separate_restore,
+                 outside_database_instance,active_connection_healthy,candidate_snapshot)
+            VALUES (${installation}::uuid,'restored',${activeRevision},1,now(),true,true,true,${JSON.stringify(active)}::jsonb)
+        `;
+        expect(screen.queryByRole('button', { name: 'Видалити Основна', exact: true })).toBeNull();
+        click('Зробити поточну базу основною замість Основна'); code('original'); confirm();
+        await screen.findByText('Поточну базу закріплено як основну. Попередню не видалено.', {}, { timeout: 15_000 });
+        expect((await catalog()).activeDatabaseId).toBe('restored');
+        expect((await catalog()).entries.find(x => x.id === 'original')?.retentionHold).toBe(false);
+        expect((await primary.inspect()).record.length).toBeGreaterThan(0);
+        expect(screen.queryByRole('button', { name: 'Видалити Відновлена', exact: true })).toBeNull();
+        expect(screen.getByRole('button', { name: 'Видалити Основна', exact: true })).toBeTruthy();
+        const audits = await control.$queryRaw<Array<{ active_database_id: string; previous_database_id: string }>>`
+            SELECT active_database_id, previous_database_id FROM mrnode_control.permanent_promotion_audit
+            WHERE installation_id=${installation}::uuid
+        `;
+        expect(audits).toEqual([{active_database_id:'restored',previous_database_id:'original'}]);
+
         click('Перемкнутися на Основна'); code('original'); confirm();
         await screen.findByText('Робоча база на стенді: Основна.', {}, { timeout: 15_000 });
         expect((await primary.inspect()).workerCount).toBe(1);

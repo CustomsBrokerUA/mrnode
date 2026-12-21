@@ -279,6 +279,8 @@ jobs:
           sql 'CREATE DATABASE mrnode_admin_flow_spare'
           fixture psql -X -v ON_ERROR_STOP=1 -U audit -d mrnode_admin_flow_control < ops/database-control/001_registry.sql
           fixture psql -X -v ON_ERROR_STOP=1 -U audit -d mrnode_admin_flow_control < ops/database-control/002_reauth_window.sql
+          fixture psql -X -v ON_ERROR_STOP=1 -U audit -d mrnode_admin_flow_control < ops/database-control/003_permanent_promotion_audit.sql
+          fixture psql -X -v ON_ERROR_STOP=1 -U audit -d mrnode_admin_flow_control < ops/database-control/004_recovery_authority.sql
           fixture psql -X -v ON_ERROR_STOP=1 -U audit -d mrnode_admin_flow_a < test-support/database-switch-fixture.sql
           MRNODE_ADMIN_FLOW_REHEARSAL=1 MRNODE_ENVELOPE_TEST_CA="$tls/server.crt" npx --no-install vitest run \
             --reporter=default --reporter=json --outputFile.json="$result" \
