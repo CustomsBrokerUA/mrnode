@@ -1,4 +1,5 @@
 import 'server-only';
+import { scheduledWorkerSupervisor } from './scheduled-worker-supervisor';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
@@ -469,21 +470,10 @@ export async function runBackgroundSyncTick() {
     }
 }
 
-type ProcessState = { timer?: ReturnType<typeof setInterval>; running?: boolean };
-const processState = globalThis as typeof globalThis & { mrnodeBackgroundSync?: ProcessState };
 export function startBackgroundSyncWorker() {
     if (!getBackgroundSyncCompanyWhere()) return;
-    const state = processState.mrnodeBackgroundSync ??= {};
-    if (state.timer) return;
-    const run = () => {
-        if (state.running) return;
-        state.running = true;
-        void runBackgroundSyncTick().catch(() => {
-            // Do not print raw Customs responses, credentials, or declaration identifiers.
-            console.error('MRNode background sync tick failed');
-        }).finally(() => { state.running = false; });
-    };
-    state.timer = setInterval(run, TICK_MS);
-    state.timer.unref();
-    run();
+    scheduledWorkerSupervisor.start('customs-sync', TICK_MS, () => runBackgroundSyncTick(), () => {
+        // Do not print raw Customs responses, credentials, or declaration identifiers.
+        console.error('MRNode background sync tick failed');
+    });
 }

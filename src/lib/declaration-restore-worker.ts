@@ -1,4 +1,5 @@
 import 'server-only';
+import { scheduledWorkerSupervisor } from './scheduled-worker-supervisor';
 
 import { randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
@@ -125,32 +126,15 @@ export async function runDeclarationRestoreTick(execute: ExecuteRestore = execut
     }
 }
 
-type RestoreProcessState = {
-    timer?: ReturnType<typeof setInterval>;
-    running: boolean;
-    lastWarningAt?: number;
-};
-const processGlobal = globalThis as typeof globalThis & { mrnodeDeclarationRestore?: RestoreProcessState };
+let lastWarningAt: number | undefined;
 
 export function startDeclarationRestoreWorker(): void {
-    if (process.env.NODE_ENV === 'test' || processGlobal.mrnodeDeclarationRestore?.timer) return;
-    const state = processGlobal.mrnodeDeclarationRestore ??= { running: false };
-    async function run() {
-        if (state.running) return;
-        state.running = true;
-        try {
-            await runDeclarationRestoreTick();
-        } catch {
-            const now = Date.now();
-            if (!state.lastWarningAt || now - state.lastWarningAt >= DEFAULT_RETRY_MS) {
-                state.lastWarningAt = now;
-                console.warn('[declaration-restore-worker] Queue unavailable; will retry.');
-            }
-        } finally {
-            state.running = false;
+    if (process.env.NODE_ENV === 'test') return;
+    scheduledWorkerSupervisor.start('declaration-restore', POLL_MS, () => runDeclarationRestoreTick(), () => {
+        const now = Date.now();
+        if (!lastWarningAt || now - lastWarningAt >= DEFAULT_RETRY_MS) {
+            lastWarningAt = now;
+            console.warn('[declaration-restore-worker] Queue unavailable; will retry.');
         }
-    }
-    state.timer = setInterval(() => { void run(); }, POLL_MS);
-    state.timer.unref();
-    void run();
+    });
 }

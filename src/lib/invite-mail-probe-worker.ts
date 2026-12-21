@@ -1,4 +1,5 @@
 import 'server-only';
+import { scheduledWorkerSupervisor } from './scheduled-worker-supervisor';
 import { runInvitationMailProbe } from './invitation-email';
 import { automaticMailProbeCadence } from './invite-mail-observer';
 
@@ -34,25 +35,18 @@ export function createInviteMailProbeTick(
     };
 }
 
-const runtime = globalThis as typeof globalThis & { mrnodeInviteMailProbeTimer?: ReturnType<typeof setInterval> };
-
 export function startInviteMailProbeWorker() {
     const cadence = automaticMailProbeCadence(process.env.MRNODE_INVITE_MONITOR_AUTO_HOURS);
-    if (cadence === null || runtime.mrnodeInviteMailProbeTimer) return;
-
+    if (cadence === null) return;
     const tick = createInviteMailProbeTick(cadence);
-    const run = () => {
+    scheduledWorkerSupervisor.start('invite-mail', TICK_MS, async () => {
         const now = new Date();
-        void tick(now).then(result => {
-            if (!result) return;
-            // Only the slot and coarse result are logged; no credentials or personal data.
-            console.info('[invite-mail-auto]', {
-                slot: automaticMailProbeSlot(now, cadence),
-                outcome: result.accepted ? 'accepted' : result.kind,
-            });
-        }).catch(() => console.warn('[invite-mail-auto] check unavailable'));
-    };
-    runtime.mrnodeInviteMailProbeTimer = setInterval(run, TICK_MS);
-    runtime.mrnodeInviteMailProbeTimer.unref?.();
-    run();
+        const result = await tick(now);
+        if (!result) return;
+        // Only the slot and coarse result are logged; no credentials or personal data.
+        console.info('[invite-mail-auto]', {
+            slot: automaticMailProbeSlot(now, cadence),
+            outcome: result.accepted ? 'accepted' : result.kind,
+        });
+    }, () => console.warn('[invite-mail-auto] check unavailable'));
 }

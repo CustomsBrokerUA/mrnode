@@ -1,4 +1,5 @@
 import 'server-only';
+import { scheduledWorkerSupervisor } from './scheduled-worker-supervisor';
 import { db } from '@/lib/db';
 
 // Find the one due control row before starting a write transaction. The SQL
@@ -25,21 +26,9 @@ export async function closeDueHistoricalAliasPilot() {
     }, { timeout: 7_000 });
 }
 
-type State = { timer?: ReturnType<typeof setInterval>; running?: boolean };
-const processState = globalThis as typeof globalThis & { mrnodeHistoricalAliasExpiry?: State };
-
 export function startHistoricalAliasExpiryWorker() {
-    const state = processState.mrnodeHistoricalAliasExpiry ??= {};
-    if (state.timer) return;
-    const tick = () => {
-        if (state.running) return;
-        state.running = true;
-        void closeDueHistoricalAliasPilot().catch(() => {
-            // Leave the guard in force and retry on the next tick. No identifiers in logs.
-            console.error('MRNode historical alias cleanup failed');
-        }).finally(() => { state.running = false; });
-    };
-    state.timer = setInterval(tick, 60_000);
-    state.timer.unref();
-    tick();
+    scheduledWorkerSupervisor.start('historical-alias', 60_000, () => closeDueHistoricalAliasPilot(), () => {
+        // Leave the guard in force and retry on the next tick. No identifiers in logs.
+        console.error('MRNode historical alias cleanup failed');
+    });
 }
