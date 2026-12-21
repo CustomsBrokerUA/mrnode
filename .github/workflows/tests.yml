@@ -321,3 +321,22 @@ jobs:
             tail -40 "$RUNNER_TEMP/backup-vite.log"
             exit 1
           fi
+
+  recovery-handoff-fixture:
+    name: Isolated recovery handoff
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install PostgreSQL fixture binaries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-16
+      - name: Rehearse access snapshots and rollback guards with no connections
+        env:
+          MRNODE_SYNTHETIC_HANDOFF: '1'
+          MRNODE_TEST_POSTGRES_BIN: /usr/lib/postgresql/16/bin
+        run: bash test-support/backup-private/synthetic-handoff.test.sh

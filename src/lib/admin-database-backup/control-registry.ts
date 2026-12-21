@@ -2,7 +2,9 @@ import 'server-only';
 import { randomUUID } from 'node:crypto';
 import type { PrismaClient, Prisma } from '@prisma/client';
 import { z } from 'zod';
-import { decideDatabaseSwitch, type DatabaseCatalog, type SwitchDecision } from './catalog-policy';
+import { decideDatabaseSwitch, planPermanentPromotion, type DatabaseCatalog, type SwitchDecision, type IndependentRecoveryProof, type PermanentPromotionIntent, type PermanentPromotionDecision } from './catalog-policy';
+import { bindVerifiedRecovery, type AccessSnapshot } from './recovery-access';
+import { isRecoveryCoverageComplete } from './recovery-coverage';
 import { advanceSwitch, type DeploymentObservation, type SwitchState } from './switch-state';
 
 const dbId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
@@ -29,9 +31,20 @@ const eventSchema = z.object({
 const intentSchema = z.object({
     fromId: dbId, toId: dbId, toRevision: rev, catalogRevision: rev, confirmation: dbId,
 }).strict();
+const permanentIntentSchema = z.object({
+    activeDatabaseId: dbId, activeRevision: rev, retiredDatabaseId: dbId, retiredRevision: rev,
+    catalogRevision: rev, confirmation: dbId,
+}).strict();
+
 type Args = Parameters<typeof decideDatabaseSwitch>[0];
 export type TrustedSwitchInput = Omit<Args, 'catalog' | 'operationInProgress' | 'nowMs' | 'freshnessMs'> & {
     expectedWorkerCount: 0 | 1;
+};
+type PermanentChange = { intent:PermanentPromotionIntent; actorAccountId:string; authorizedOwner:boolean; reauthenticated:boolean };
+type ObservationRow = {
+    database_id:string; database_revision:number; access_epoch:number; checked_at:Date;
+    verified_separate_restore:boolean; outside_database_instance:boolean; active_connection_healthy:boolean;
+    candidate_snapshot:AccessSnapshot;
 };
 type RawRow = { revision: number; catalog: unknown; operation_id: string | null; operation: unknown };
 export type RegistryView = {
@@ -100,6 +113,83 @@ export class PostgresControlRegistry {
             INSERT INTO mrnode_control.switch_audit (installation_id, revision, operation_id, phase, active_database_id)
             VALUES (${this.installationId}::uuid, ${state.revision}, ${id}::uuid, ${state.phase}, ${state.activeId})
         `;
+    }
+
+    /** Releases one rollback hold and records it atomically. No physical database action.
+     * The trusted caller obtains the recovery attestation independently of the browser.
+     */
+    async makeActivePermanent(input: PermanentChange & { recovery: IndependentRecoveryProof | null }) {
+        // Retained for standalone fixtures only. Web handlers must use the registered-evidence path.
+        return this.confirmPermanent(input,async () => input.recovery);
+    }
+
+    async makeActivePermanentWithAuthority(input: PermanentChange) {
+        return this.confirmPermanent(input,async tx => {
+            // Operator evidence is read from the separately provisioned control DB.
+            // The lock is held through the catalog update and its audit insert.
+            await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(
+                hashtextextended(${this.installationId}::text, 31991::bigint))) AS recovery_lease`;
+            const authority = (await tx.$queryRaw<Array<{access_epoch:number;complete:boolean;coverage_version:string|null;coverage_mask:number;snapshot:AccessSnapshot}>>`
+                SELECT access_epoch, complete, coverage_version, coverage_mask, snapshot FROM mrnode_control.recovery_authority
+                WHERE installation_id = ${this.installationId}::uuid
+            `)[0];
+            if (!authority?.complete || !isRecoveryCoverageComplete(authority.coverage_version,authority.coverage_mask)) return null;
+            const observed = (await tx.$queryRaw<Array<ObservationRow>>`
+                SELECT database_id, database_revision, access_epoch, checked_at, verified_separate_restore,
+                       outside_database_instance, active_connection_healthy, candidate_snapshot
+                FROM mrnode_control.recovery_observation
+                WHERE installation_id = ${this.installationId}::uuid AND database_id = ${input.intent.activeDatabaseId}
+                    AND database_revision = ${input.intent.activeRevision}
+            `)[0];
+            if (!observed) return null;
+            return bindVerifiedRecovery({
+                active:{id:input.intent.activeDatabaseId,revision:input.intent.activeRevision},
+                observed:{
+                    databaseId:observed.database_id,databaseRevision:observed.database_revision,
+                    authorizationEpoch:observed.access_epoch,checkedAtMs:observed.checked_at.getTime(),
+                    separateRestoreVerified:observed.verified_separate_restore,outsideDatabaseInstance:observed.outside_database_instance,
+                    activeConnectionHealthy:observed.active_connection_healthy,
+                },
+                candidate:observed.candidate_snapshot,
+                authority:{snapshot:authority.snapshot,epoch:authority.access_epoch,complete:true,independentlyCollected:true},
+                currentAuthorizationEpoch:authority.access_epoch,nowMs:Date.now(),
+            });
+        });
+    }
+
+    private async confirmPermanent(input: PermanentChange, resolveRecovery: (tx: Prisma.TransactionClient)=>Promise<IndependentRecoveryProof|null>)
+        : Promise<{decision: Exclude<PermanentPromotionDecision,'ready'>} | {decision:'ready'; catalog:DatabaseCatalog}> {
+        if (!input.authorizedOwner || !input.reauthenticated || !dbId.safeParse(input.actorAccountId).success
+            || !permanentIntentSchema.safeParse(input.intent).success) return {decision:'unavailable'};
+        return this.control.$transaction(async tx => {
+            const row = await this.lock(tx);
+            if (!row || row.revision >= 2147483647) return {decision:'unavailable'} as const;
+            const { intent } = input;
+            if (row.operation) return {decision:'unavailable'} as const;
+            const recovery = await resolveRecovery(tx);
+            const plan = planPermanentPromotion({ ...input, recovery, catalog:row.catalog,
+                operationInProgress: row.operation !== null, nowMs:Date.now() });
+            if (plan.decision !== 'ready') return plan;
+            if (!recovery) throw new Error('Recovery proof missing');
+            const revision = row.revision + 1;
+            const catalog: DatabaseCatalog = { ...plan.catalog, revision, entries:plan.catalog.entries.map(e =>
+                e.id===intent.retiredDatabaseId ? {...e,revision} : e) };
+            const changed = await tx.$executeRaw`
+                UPDATE mrnode_control.registry
+                SET revision = ${revision}, catalog = ${JSON.stringify(catalog)}::jsonb
+                WHERE installation_id = ${this.installationId}::uuid AND revision = ${row.revision}
+                  AND operation_id IS NULL
+            `;
+            if (changed !== 1) throw new Error('Control registry revision changed');
+            const inserted = await tx.$executeRaw`
+                INSERT INTO mrnode_control.permanent_promotion_audit
+                    (installation_id, revision, active_database_id, previous_database_id, actor_account_id, backup_verified_at)
+                VALUES (${this.installationId}::uuid, ${revision}, ${intent.activeDatabaseId}, ${intent.retiredDatabaseId},
+                    ${input.actorAccountId}, ${new Date(recovery.checkedAtMs)})
+            `;
+            if (inserted !== 1) throw new Error('Promotion audit unavailable');
+            return {decision:'ready',catalog};
+        });
     }
 
     async startSwitch(input: TrustedSwitchInput): Promise<

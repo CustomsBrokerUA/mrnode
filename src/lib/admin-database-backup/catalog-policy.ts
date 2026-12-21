@@ -98,3 +98,56 @@ export function decideDatabaseSwitch(input: {
         !input.targetVerification.backgroundSyncDisabled || !matches(input.targetVerification, target)) return 'needs-verified-restore';
     return 'ready';
 }
+
+export type PermanentPromotionIntent = {
+    activeDatabaseId: string;
+    activeRevision: number;
+    retiredDatabaseId: string;
+    retiredRevision: number;
+    catalogRevision: number;
+    confirmation: string;
+};
+
+export type IndependentRecoveryProof = BoundDatabaseProof & {
+    outsideDatabaseInstance: boolean;
+    separateRestoreVerified: boolean;
+    activeConnectionHealthy: boolean;
+};
+export type PermanentPromotionDecision = 'ready' | 'unavailable' | 'stale' | 'protected' | 'confirm' | 'needs-recovery-point';
+
+/** Makes the active replacement permanent by releasing ONE old rollback hold.
+ * Does not switch, overwrite, or delete any database. All evidence is looked up
+ * by the server; the browser only supplies the intent, not the proof.
+ */
+export function planPermanentPromotion(input: {
+    authorizedOwner: boolean;
+    reauthenticated: boolean;
+    operationInProgress: boolean;
+    catalog: DatabaseCatalog;
+    intent: PermanentPromotionIntent;
+    recovery: IndependentRecoveryProof | null;
+    nowMs: number;
+}): {decision: Exclude<PermanentPromotionDecision, 'ready'>} | {decision:'ready'; catalog: DatabaseCatalog} {
+    if (!input.authorizedOwner || !input.reauthenticated || input.operationInProgress) return {decision:'unavailable'};
+    const {catalog,intent,recovery,nowMs} = input;
+    if (!Number.isSafeInteger(catalog.revision) || catalog.revision < 0 || catalog.revision >= 2147483647 ||
+        !Number.isSafeInteger(nowMs) || new Set(catalog.entries.map(({id})=>id)).size!==catalog.entries.length) {
+        return {decision:'unavailable'};
+    }
+    if (catalog.revision!==intent.catalogRevision || catalog.activeDatabaseId!==intent.activeDatabaseId) return {decision:'stale'};
+    if (catalog.entries.some(row => row.state==='restoring' || row.state==='deleting')) return {decision:'unavailable'};
+    const active = catalog.entries.filter(x=>x.state==='active');
+    if (active.length!==1 || active[0].id!==catalog.activeDatabaseId || !active[0].managed) return {decision:'unavailable'};
+    const old = catalog.entries.find(x=>x.id===intent.retiredDatabaseId);
+    if (!old || old.id===active[0].id || old.state!=='retired' || !old.managed || !old.retentionHold) return {decision:'protected'};
+    if (old.revision!==intent.retiredRevision || active[0].revision!==intent.activeRevision) return {decision:'stale'};
+    if (intent.confirmation!==old.id) return {decision:'confirm'};
+    if (!recovery || recovery.databaseId!==active[0].id || recovery.databaseRevision!==active[0].revision ||
+        !recovery.outsideDatabaseInstance || !recovery.separateRestoreVerified || !recovery.activeConnectionHealthy ||
+        !Number.isSafeInteger(recovery.checkedAtMs) || recovery.checkedAtMs>nowMs || nowMs-recovery.checkedAtMs>30*60*1000) {
+        return {decision:'needs-recovery-point'};
+    }
+    const revision = catalog.revision+1;
+    return {decision:'ready', catalog:{...catalog,revision,entries:catalog.entries.map(entry =>
+        entry.id===old.id ? {...entry,retentionHold:false,revision} : entry)}};
+}

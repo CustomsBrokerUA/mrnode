@@ -9,6 +9,10 @@ const commandSchema = z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('download'), activeDatabaseId: id, ...catalog }).strict(),
     z.object({ kind: z.literal('restore-separate'), receiptId: z.uuid(), ...catalog }).strict(),
     z.object({ kind: z.literal('switch'), fromId: id, toId: id, toRevision: revision, confirmation: id, ...catalog }).strict(),
+    z.object({
+        kind: z.literal('make-active-permanent'), activeDatabaseId: id, activeRevision: revision,
+        retiredDatabaseId: id, retiredRevision: revision, confirmation: id, ...catalog,
+    }).strict(),
     z.object({ kind: z.literal('delete'), databaseId: id, databaseRevision: revision, confirmation: id, ...catalog }).strict(),
 ]);
 const requestSchema = z.object({
@@ -41,6 +45,8 @@ export async function withBackupReauthentication<T>(
     if (!request.success) return { status: 'invalid-request' };
     const { command, password } = request.data;
     if ((command.kind === 'switch' && (command.confirmation !== command.toId || command.fromId === command.toId)) ||
+        (command.kind === 'make-active-permanent' && (command.retiredDatabaseId !== command.confirmation ||
+            command.activeDatabaseId === command.retiredDatabaseId)) ||
         (command.kind === 'delete' && command.confirmation !== command.databaseId)) return { status: 'confirmation-required' };
 
     let owner: CatalogOwner;
