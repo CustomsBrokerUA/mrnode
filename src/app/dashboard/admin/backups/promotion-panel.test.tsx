@@ -32,3 +32,27 @@ it('never deletes during promotion and only offers separate deletion after the s
     expect(screen.queryByRole('button',{name:'Видалити Відновлена'})).toBeNull();
     expect(submit.mock.calls.map(([input])=>input.command.kind)).toEqual(['make-active-permanent','make-active-permanent']);
 });
+
+it('shows the follow-up action in the active database card only', () => {
+    render(<BackupActionPanel initialCatalog={catalog} adapter={{stage, submit: async () => ({status:'denied'}), permanentPromotionEnabled:true, promotionCandidateId:'new'}}/>);
+    const rows=screen.getAllByRole('listitem');
+    const activeRow=rows.find(row=>within(row).queryByText('Відновлена',{exact:true}))!;
+    const retiredRow=rows.find(row=>within(row).queryByText('Попередня',{exact:true}))!;
+    expect(within(activeRow).getByRole('button',{name:label})).toBeTruthy();
+    expect(within(retiredRow).queryByRole('button',{name:label})).toBeNull();
+});
+it('hides unavailable switch and promotion choices and explains throttling', async () => {
+    const submit=vi.fn<BackupPanelAdapter['submit']>().mockResolvedValue({status:'throttled'});
+    const spare={id:'spare',label:'Зайва копія',state:'restored' as const,managed:true,retentionHold:false,revision:1};
+    render(<BackupActionPanel initialCatalog={{...catalog,entries:[...catalog.entries,spare]}}
+        adapter={{stage,submit,permanentPromotionEnabled:true,promotionCandidateId:'other',switchableDatabaseIds:['new','old'],credentialLabel:'Код тестового стенду'}}/>);
+    expect(screen.queryByRole('button',{name:label})).toBeNull();
+    expect(screen.queryByRole('button',{name:'Перемкнутися на Зайва копія'})).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:'Перемкнутися на Попередня'}));
+    const form=screen.getByRole('form',{name:'Підтвердження дії з базою'});
+    expect(within(form).getByRole('heading',{name:'Перемкнути: «Відновлена» → «Попередня»'})).toBeTruthy();
+    fireEvent.change(within(form).getByLabelText('Код бази'),{target:{value:'old'}});
+    fireEvent.change(within(form).getByLabelText('Код тестового стенду'),{target:{value:'synthetic-test'}});
+    fireEvent.submit(form);
+    expect((await screen.findByRole('alert')).textContent).toContain('Забагато підтверджень');
+});
