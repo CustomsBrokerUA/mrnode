@@ -5,11 +5,15 @@ import React from 'react';
 import { DeclarationWithRawData } from '../../types';
 
 describe('useArchiveSorting', () => {
-    const mockDeclaration60 = (id: string, mrn: string, registered: string, status: string = 'CLEARED') => ({
+    const mockDeclaration60 = (id: string, mrn: string, registered: string, status: string = 'CLEARED'): DeclarationWithRawData => ({
         id,
         mrn,
         status,
         customsId: `customs-${id}`,
+        date: new Date('2025-01-16T00:00:00Z'),
+        updatedAt: new Date('2025-01-16T00:00:00Z'),
+        companyId: 'fixture-company',
+        summary: null,
         rawData: {
             MRN: mrn,
             ccd_registered: registered,
@@ -17,13 +21,17 @@ describe('useArchiveSorting', () => {
             ccd_type: 'ІМ ЕЕ',
             trn_all: 'Автомобільний транспорт'
         }
-    } as DeclarationWithRawData);
+    });
 
     const mockDeclaration61 = (id: string, mrn: string, consignor: string, invoiceValue: number) => ({
         id,
         mrn,
         status: 'CLEARED' as const,
         customsId: `customs-${id}`,
+        date: new Date('2025-01-16T00:00:00Z'),
+        updatedAt: new Date('2025-01-16T00:00:00Z'),
+        companyId: 'fixture-company',
+        summary: null,
         rawData: {
             MRN: mrn,
             ccd_registered: '20250116T120000',
@@ -35,7 +43,8 @@ describe('useArchiveSorting', () => {
                 consignor,
                 consignee: 'Отримувач',
                 invoiceValue,
-                invoiceCurrency: 'USD'
+                invoiceCurrency: 'USD',
+                totalItems: 0
             },
             goods: []
         },
@@ -45,7 +54,7 @@ describe('useArchiveSorting', () => {
             ccd_01_02: '02',
             ccd_01_03: '03'
         }
-    } as any);
+    });
 
     describe('list60 sorting', () => {
         it('should return unsorted docs when sortColumn is null', () => {
@@ -147,7 +156,7 @@ describe('useArchiveSorting', () => {
 
     describe('list61 sorting', () => {
         it('should sort by consignor ascending', () => {
-            const docs: any[] = [
+            const docs = [
                 mockDeclaration61('1', 'MRN1', 'Відправник Б', 1000),
                 mockDeclaration61('2', 'MRN2', 'Відправник А', 2000),
                 mockDeclaration61('3', 'MRN3', 'Відправник В', 1500)
@@ -161,13 +170,11 @@ describe('useArchiveSorting', () => {
             }));
 
             const sorted = result.current.sortedDocs;
-            expect(sorted[0].mappedData.header.consignor).toBe('Відправник А');
-            expect(sorted[1].mappedData.header.consignor).toBe('Відправник Б');
-            expect(sorted[2].mappedData.header.consignor).toBe('Відправник В');
+            expect(sorted.map(doc => doc.id)).toEqual(['2', '1', '3']);
         });
 
         it('should sort by invoiceValue descending', () => {
-            const docs: any[] = [
+            const docs = [
                 mockDeclaration61('1', 'MRN1', 'Відправник А', 500),
                 mockDeclaration61('2', 'MRN2', 'Відправник Б', 2000),
                 mockDeclaration61('3', 'MRN3', 'Відправник В', 1000)
@@ -181,13 +188,11 @@ describe('useArchiveSorting', () => {
             }));
 
             const sorted = result.current.sortedDocs;
-            expect(sorted[0].mappedData.header.invoiceValue).toBe(2000);
-            expect(sorted[1].mappedData.header.invoiceValue).toBe(1000);
-            expect(sorted[2].mappedData.header.invoiceValue).toBe(500);
+            expect(sorted.map(doc => doc.id)).toEqual(['2', '3', '1']);
         });
 
         it('should sort by goodsCount', () => {
-            const docs: any[] = [
+            const docs = [
                 mockDeclaration61('1', 'MRN1', 'Відправник А', 1000),
                 mockDeclaration61('2', 'MRN2', 'Відправник Б', 2000),
                 mockDeclaration61('3', 'MRN3', 'Відправник В', 1500)
@@ -204,13 +209,11 @@ describe('useArchiveSorting', () => {
             }));
 
             const sorted = result.current.sortedDocs;
-            expect(sorted[0].mappedData.header.totalItems).toBe(1);
-            expect(sorted[1].mappedData.header.totalItems).toBe(2);
-            expect(sorted[2].mappedData.header.totalItems).toBe(3);
+            expect(sorted.map(doc => doc.id)).toEqual(['2', '1', '3']);
         });
 
         it('should handle empty strings (sorted as regular strings)', () => {
-            const docs: any[] = [
+            const docs = [
                 mockDeclaration61('1', 'MRN1', 'Відправник А', 1000),
                 mockDeclaration61('2', 'MRN2', '', 2000), // empty consignor
                 mockDeclaration61('3', 'MRN3', 'Відправник Б', 1500)
@@ -225,13 +228,11 @@ describe('useArchiveSorting', () => {
 
             const sorted = result.current.sortedDocs;
             // Empty string sorts first in ascending order (before any non-empty string)
-            expect(sorted[0].mappedData.header.consignor).toBe('');
-            expect(sorted[1].mappedData.header.consignor).toBe('Відправник А');
-            expect(sorted[2].mappedData.header.consignor).toBe('Відправник Б');
+            expect(sorted.map(doc => doc.id)).toEqual(['2', '1', '3']);
         });
 
         it('should handle numeric comparison correctly', () => {
-            const docs: any[] = [
+            const docs = [
                 mockDeclaration61('1', 'MRN1', 'Відправник А', 100),
                 mockDeclaration61('2', 'MRN2', 'Відправник Б', 2000),
                 mockDeclaration61('3', 'MRN3', 'Відправник В', 50)
@@ -245,9 +246,7 @@ describe('useArchiveSorting', () => {
             }));
 
             const sorted = result.current.sortedDocs;
-            expect(sorted[0].mappedData.header.invoiceValue).toBe(50);
-            expect(sorted[1].mappedData.header.invoiceValue).toBe(100);
-            expect(sorted[2].mappedData.header.invoiceValue).toBe(2000);
+            expect(sorted.map(doc => doc.id)).toEqual(['3', '1', '2']);
         });
     });
 });
