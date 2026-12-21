@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import { PrismaClient } from '@prisma/client';
 import { expect, it, vi } from 'vitest';
 import { createEncryptedDatabaseBackup } from './export';
+import { isolatedBackupDownloadHandler } from './isolated-download-http';
 import { stageVerifiedDatabaseBackup } from './import';
 
 const execFile = promisify(execFileCallback);
@@ -49,17 +50,30 @@ it.skipIf(!enabled)('exports and verifies a real encrypted file, restores with t
         await execFile('/usr/bin/age-keygen', ['-o', identity], { timeout: 10_000 });
         await execFile('/usr/bin/age-keygen', ['-o', wrongIdentity], { timeout: 10_000 });
         const { stdout } = await execFile('/usr/bin/age-keygen', ['-y', identity], { timeout: 10_000 });
-        const backup = await createEncryptedDatabaseBackup({
-            databaseUrl: `postgresql://audit:fixture-only@${host}:${port}/${sourceName}?sslmode=verify-full`,
-            databaseCaFile: ca, ageRecipient: stdout.trim(), signingKey: privateKey,
-        });
-        let bytes: Buffer;
-        try {
-            const chunks: Buffer[] = [];
-            for await (const part of backup.openDownload()) chunks.push(Buffer.from(part));
-            bytes = Buffer.concat(chunks);
-            expect(bytes.length).toBe(backup.contentLength);
-        } finally { await backup.dispose(); }
+        const origin = 'http://127.0.0.1:33413';
+        const owner = { id: 'synthetic-http-owner', email: 'owner@example.invalid', sessionVersion: 1 };
+        const download = isolatedBackupDownloadHandler({ origin, gate: {
+            currentOwner: async () => owner,
+            claimAttempt: async () => true,
+            credentialFor: async () => ({ sessionVersion: 1, passwordHash: 'unused-synthetic-hash' }),
+            comparePassword: async (password) => password === 'synthetic-http-password',
+        }, async resolve(input) {
+            if (input.activeDatabaseId !== 'fixture-source' || input.catalogRevision !== 1) return { status: 'stale' };
+            return { status: 'ready', generate: () => createEncryptedDatabaseBackup({
+                databaseUrl: `postgresql://audit:fixture-only@${host}:${port}/${sourceName}?sslmode=verify-full`,
+                databaseCaFile: ca, ageRecipient: stdout.trim(), signingKey: privateKey,
+            }) };
+        } });
+        const response = await download(new Request(origin + '/backup', {
+            method: 'POST',
+            headers: { origin, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ command: { kind: 'download', activeDatabaseId: 'fixture-source', catalogRevision: 1 }, password: 'synthetic-http-password' }),
+        }));
+        expect(response.status).toBe(200);
+        expect(response.headers.get('cache-control')).toBe('private, no-store');
+        expect(response.headers.get('content-disposition')).toBe('attachment; filename="backup.mrnode"');
+        const bytes = Buffer.from(await response.arrayBuffer());
+        expect(bytes.length).toBe(Number(response.headers.get('content-length')));
         expect(bytes.subarray(0, 8).toString('ascii')).toBe('MRNODE01');
         expect(bytes.includes(Buffer.from(fakeToken))).toBe(false);
 
