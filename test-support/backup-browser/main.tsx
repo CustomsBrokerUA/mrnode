@@ -49,9 +49,27 @@ const adapter: BackupPanelAdapter = {
     },
 };
 
+// This client path is enabled only inside the loopback browser rehearsal.
+const postgresFixture = location.hostname === '127.0.0.1' && new URLSearchParams(location.search).get('postgres-fixture') === '1';
+const postgresAdapter: BackupPanelAdapter = {
+    async stage() { return { status: 'unavailable' }; },
+    async submit(input) {
+        if (input.command.kind !== 'download') return { status: 'unavailable' };
+        const response = await fetch('/__fixture/backup-download', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+            cache: 'no-store', redirect: 'error', credentials: 'same-origin',
+        });
+        if (response.status === 403) return { status: 'denied' };
+        if (response.status === 409) return { status: 'stale' };
+        if (response.status === 429) return { status: 'busy' };
+        if (!response.ok || response.headers.get('content-type') !== 'application/octet-stream') return { status: 'unavailable' };
+        return { status: 'accepted', download: await response.blob() };
+    },
+};
+
 createRoot(document.getElementById('root')!).render(
     <main className="p-3 sm:p-8">
         <p className="mb-3 text-sm">Ізольований стенд. Лише вигадані дані.</p>
-        <DatabaseBackupScreen inventory={{ revision: catalog.revision, catalog, operation: null }} fixtureAdapter={adapter} />
+        <DatabaseBackupScreen inventory={{ revision: catalog.revision, catalog, operation: null }} fixtureAdapter={postgresFixture ? postgresAdapter : adapter} />
     </main>,
 );

@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
+import { downloadFromBackupScreen } from '../../../test-support/backup-browser/postgres-server';
 import { PrismaClient } from '@prisma/client';
 import { expect, it, vi } from 'vitest';
 import { createEncryptedDatabaseBackup } from './export';
@@ -58,22 +59,27 @@ it.skipIf(!enabled)('exports and verifies a real encrypted file, restores with t
             credentialFor: async () => ({ sessionVersion: 1, passwordHash: 'unused-synthetic-hash' }),
             comparePassword: async (password) => password === 'synthetic-http-password',
         }, async resolve(input) {
-            if (input.activeDatabaseId !== 'fixture-source' || input.catalogRevision !== 1) return { status: 'stale' };
+            if (input.activeDatabaseId !== 'old' || input.catalogRevision !== 1) return { status: 'stale' };
             return { status: 'ready', generate: () => createEncryptedDatabaseBackup({
                 databaseUrl: `postgresql://audit:fixture-only@${host}:${port}/${sourceName}?sslmode=verify-full`,
                 databaseCaFile: ca, ageRecipient: stdout.trim(), signingKey: privateKey,
             }) };
         } });
-        const response = await download(new Request(origin + '/backup', {
-            method: 'POST',
-            headers: { origin, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ command: { kind: 'download', activeDatabaseId: 'fixture-source', catalogRevision: 1 }, password: 'synthetic-http-password' }),
-        }));
-        expect(response.status).toBe(200);
-        expect(response.headers.get('cache-control')).toBe('private, no-store');
-        expect(response.headers.get('content-disposition')).toBe('attachment; filename="backup.mrnode"');
-        const bytes = Buffer.from(await response.arrayBuffer());
-        expect(bytes.length).toBe(Number(response.headers.get('content-length')));
+        let bytes: Buffer;
+        if (process.env.MRNODE_PLAYWRIGHT_MODULE) {
+            bytes = await downloadFromBackupScreen(33413, temp, download);
+        } else {
+            const response = await download(new Request(origin + '/backup', {
+                method: 'POST',
+                headers: { origin, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ command: { kind: 'download', activeDatabaseId: 'old', catalogRevision: 1 }, password: 'synthetic-http-password' }),
+            }));
+            expect(response.status).toBe(200);
+            expect(response.headers.get('cache-control')).toBe('private, no-store');
+            expect(response.headers.get('content-disposition')).toBe('attachment; filename="backup.mrnode"');
+            bytes = Buffer.from(await response.arrayBuffer());
+            expect(bytes.length).toBe(Number(response.headers.get('content-length')));
+        }
         expect(bytes.subarray(0, 8).toString('ascii')).toBe('MRNODE01');
         expect(bytes.includes(Buffer.from(fakeToken))).toBe(false);
 
@@ -141,4 +147,4 @@ it.skipIf(!enabled)('exports and verifies a real encrypted file, restores with t
             await rm(temp, { recursive: true, force: true });
         }
     }
-}, 45_000);
+}, 85_000);
