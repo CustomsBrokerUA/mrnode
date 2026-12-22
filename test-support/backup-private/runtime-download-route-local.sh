@@ -11,7 +11,7 @@ pg=${MRNODE_TEST_POSTGRES_BIN:-/usr/lib/postgresql/16/bin}
 for path in /usr/bin/pg_dump /usr/bin/pg_restore /usr/bin/age /usr/bin/age-keygen; do
     [[ -x "$path" ]] || { printf 'Required fixture binary not present: %s\n' "$path" >&2; exit 2; }
 done
-for port in 38543 38544 38545 38546; do
+for port in 38543 38544 38545 38546 38547; do
     if timeout 1 bash -c "echo >/dev/tcp/127.0.0.1/$port" 2>/dev/null; then exit 2; fi
 done
 root=$(mktemp -d /tmp/mrnode-download-route.XXXXXX)

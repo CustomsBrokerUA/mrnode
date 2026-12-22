@@ -2,6 +2,7 @@
 import {createHash,generateKeyPairSync,randomBytes,randomUUID} from 'node:crypto';
 import {execFile as execFileCb,spawnSync} from 'node:child_process';
 import {createServer} from 'node:https';
+import {createIndependentOperatorRouter,createIndependentOperatorTlsServer} from './independent-operator-router';
 import {readFile,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {once} from 'node:events';
@@ -58,7 +59,7 @@ it.runIf(enabled)('real owner route, HTTPS independent proof, PostgreSQL lease, 
     const password='synthetic-test-password';
     const signer=generateKeyPairSync('ed25519'),operator=generateKeyPairSync('ed25519');
     const ageIdentity=join(root,'offline-fixture.agekey');
-    let server:ReturnType<typeof createServer>|null=null;
+    let server:ReturnType<typeof createServer>|null=null,offlineServer:ReturnType<typeof createServer>|null=null;
     let stageOperator:ReturnType<typeof createRestoreStageOperator>|null=null;
     try{
         const hash=await bcrypt.hash(password,4);
@@ -138,18 +139,10 @@ it.runIf(enabled)('real owner route, HTTPS independent proof, PostgreSQL lease, 
         const switchToken='synthetic-only-switch-caller-token-0123456789';
         const switchHandler=createSwitchAdmissionOperatorHandler({installationId:installation,callerToken:switchToken,
             admit:createSwitchAdmissionAuthority({registry:new PostgresControlRegistry(switchClient,installation),deploymentSupported:true,expectedWorkerCount:0})});
-        server=createServer({key:await readFile(join(root,'fixture.key')),cert:await readFile(ca)},async(req,res)=>{
-            try{
-                const headers=new Headers();
-                for(const [key,value] of Object.entries(req.headers))if(typeof value==='string')headers.set(key,value);
-                const webRequest=new Request('https://127.0.0.1:38545'+req.url,{method:req.method,headers,
-                    body:Readable.toWeb(req) as unknown as ReadableStream<Uint8Array>,duplex:'half'} as RequestInit&{duplex:'half'});
-                const response=req.url==='/internal/mrnode/switch-admit'?await switchHandler(webRequest):req.url==='/internal/mrnode/restore-verify'?await verifyHandler(webRequest):req.url==='/internal/mrnode/restore-plan'?await planHandler(webRequest):req.url?.startsWith('/internal/mrnode/restore-')?
-                    await stageOperator!.handle(webRequest):await proofHandler(webRequest);
-                res.writeHead(response.status,Object.fromEntries(response.headers));
-                res.end(Buffer.from(await response.arrayBuffer()));
-            }catch{res.writeHead(503);res.end();}
-        });
+        const operatorOrigin='https://127.0.0.1:38545',operatorTls={key:await readFile(join(root,'fixture.key')),cert:await readFile(ca)};
+        server=createIndependentOperatorTlsServer({origin:operatorOrigin,tls:operatorTls,handle:createIndependentOperatorRouter({
+            origin:operatorOrigin,proof:proofHandler,stage:req=>stageOperator!.handle(req),plan:planHandler,verify:verifyHandler,switchAdmission:switchHandler,
+        })});
         server.listen(38545,'127.0.0.1');await once(server,'listening');
         await execFile('/usr/bin/age-keygen',['-o',ageIdentity]);
         const recipient=(await execFile('/usr/bin/age-keygen',['-y',ageIdentity])).stdout.trim();
@@ -359,7 +352,7 @@ it.runIf(enabled)('real owner route, HTTPS independent proof, PostgreSQL lease, 
         const offlineRequests=new PostgresRestoreRequests(restoreRegistryClient,offlineInstallation);
         const offlineRegistry=new PostgresControlRegistry(proofRead,offlineInstallation);
         let offlineReserved:RestoreReservation|null=null;
-        const offlineOrigin='https://independent.fixture.invalid';
+        const offlineOrigin='https://127.0.0.1:38547';
         const workflow=createOfflineRecoveryWorkflow({trustedOrigin:offlineOrigin,trustedOperator:operator.publicKey,trustedArchiveSigner:signer.publicKey,auth:offlineAuth,registry:offlineRegistry,tickets:offlineTickets,requests:offlineRequests,
             stageVerifiedEnvelope:async(claim,body,size,signal)=>{
                 const f=await stageVerifiedDatabaseBackup(Readable.fromWeb(body as import('node:stream/web').ReadableStream<Uint8Array>),{trustedSigner:signer.publicKey,stagingRoot:root,maxBytes:size,signal});
@@ -386,6 +379,8 @@ it.runIf(enabled)('real owner route, HTTPS independent proof, PostgreSQL lease, 
                     }});
             },
         });
+        offlineServer=createIndependentOperatorTlsServer({origin:offlineOrigin,tls:operatorTls,handle:createIndependentOperatorRouter({origin:offlineOrigin,offline:workflow})});
+        offlineServer.listen(38547,'127.0.0.1');await once(offlineServer,'listening');
         const offlinePlanPath=join(root,'offline-owner-plan.json'),offlineKeyPath=join(root,'fixture-offline-owner.pem');
         await writeFile(offlineKeyPath,offlineOwnerKey.privateKey.export({type:'pkcs8',format:'pem'}),{mode:0o600,flag:'wx'});
         // The one-command local helper exercises the exact same emergency
@@ -393,9 +388,9 @@ it.runIf(enabled)('real owner route, HTTPS independent proof, PostgreSQL lease, 
         const offlineResult=await requestOfflineRecoveryPlan({privatePath:offlineKeyPath,archivePath:backupPath,operatorOrigin:offlineOrigin,
             installationId:offlineInstallation,planPath:offlinePlanPath,operatorPublicPath:operatorPem,archivePublicPath:archivePem,
             fetchImpl:async(url,init)=>{
-                const req=new Request(url,init),response=await workflow(req);
-                if(new URL(req.url).pathname.endsWith('/stage')){
-                    const repeat=await workflow(new Request(req.url,{method:'POST',headers:req.headers,body:Uint8Array.from(envelope)}));
+                const response=await fetch(url,init);
+                if(new URL(String(url)).pathname.endsWith('/stage')){
+                    const repeat=await fetch(url,{method:'POST',headers:init?.headers,body:Uint8Array.from(envelope)});
                     expect(repeat.status).toBe(409);
                 }
                 return response;
@@ -418,6 +413,7 @@ it.runIf(enabled)('real owner route, HTTPS independent proof, PostgreSQL lease, 
         vi.unstubAllEnvs();
         await stageOperator?.close();
         if(server){server.closeAllConnections();await new Promise<void>(resolve=>server!.close(()=>resolve()));}
+        if(offlineServer){offlineServer.closeAllConnections();await new Promise<void>(resolve=>offlineServer!.close(()=>resolve()));}
         await Promise.allSettled([source,control,proofRead,restoreRegistryClient,offlineIdentityClient,offlineTicketClient,switchClient,targetOperator,...(restored?[restored]:[])].map(db=>db.$disconnect()));
     }
 },60000);
