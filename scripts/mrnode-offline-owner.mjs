@@ -7,20 +7,20 @@ import {pathToFileURL} from 'node:url';
 import {createReadStream} from 'node:fs';
 import {Readable} from 'node:stream';
 import {verifyOfflineRestorePlan} from '../src/lib/admin-database-backup/offline-restore-plan.mjs';
+import {createOwnerPrivateFolder,readOwnerPrivateFile,writeOwnerPrivateFile,assertOwnerPrivateDestination} from './owner-private-storage.mjs';
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i,hex=/^[a-f0-9]{64}$/;
 const allowed=new Set(['inspect','stage-archive','prepare-isolated']);
 function valid(condition){if(!condition)throw new Error('Offline owner command not valid');}
 async function writeNew(path,body){await writeFile(path,body,{flag:'wx',mode:0o600});}
 async function keyAt(path){
-    const info=await lstat(path);
-    valid(info.isFile()&&!info.isSymbolicLink()&&info.size<=4096);
-    if(process.platform!=='win32')valid((info.mode&0o077)===0);
-    const key=createPrivateKey(await readFile(path));valid(key.asymmetricKeyType==='ed25519');return key;
+    const bytes=await readOwnerPrivateFile(path,4096);
+    try{const key=createPrivateKey(bytes);valid(key.asymmetricKeyType==='ed25519');return key;}finally{bytes.fill(0);}
 }
 export async function generateOfflineOwnerIdentity(privatePath,publicPath){
     valid(privatePath!==publicPath);
     const keys=generateKeyPairSync('ed25519');
-    await writeNew(privatePath,keys.privateKey.export({type:'pkcs8',format:'pem'}));
+    const secret=Buffer.from(keys.privateKey.export({type:'pkcs8',format:'pem'}));
+    try{await writeOwnerPrivateFile(privatePath,secret);}finally{secret.fill(0);}
     await writeNew(publicPath,keys.publicKey.export({type:'spki',format:'pem'}));
 }
 export async function signOfflineOwnerIssue({privatePath,installationId,purpose,receiptId=null,outputPath}){
@@ -60,8 +60,9 @@ export async function requestOfflineRecoveryPlan({privatePath,archivePath,operat
     const origin=new URL(operatorOrigin);
     valid(origin.protocol==='https:'&&origin.origin===operatorOrigin&&uuid.test(installationId)&&
         new Set([privatePath,archivePath,planPath,operatorPublicPath,archivePublicPath]).size===5);
-    const existing=await lstat(planPath).then(()=>true,e=>{if(e?.code==='ENOENT')return false;throw e;});
-    valid(!existing);
+    // Fail before any remote grant or upload if the returned credential plan
+    // cannot be saved in owner-private storage. Recheck before actual write.
+    await assertOwnerPrivateDestination(planPath);
     const archive=await lstat(archivePath);valid(archive.isFile()&&!archive.isSymbolicLink()&&archive.size>72&&archive.size<=256*1024*1024);
     const key=await keyAt(privatePath),operator=await publicKeyAt(operatorPublicPath),archiveSigner=await publicKeyAt(archivePublicPath);
     valid(!operator.equals(archiveSigner));
@@ -97,13 +98,16 @@ export async function requestOfflineRecoveryPlan({privatePath,archivePath,operat
     const plan=await boundedJson(authorized.response,8192);
     const verified=verifyOfflineRestorePlan(plan,operator,archiveSigner);
     valid(verified.installationId===installationId&&verified.receiptId===grant.receiptId&&verified.catalogRevision===authorized.challenge.catalogRevision&&verified.ciphertextSha256===ciphertextSha256);
-    await writeNew(planPath,JSON.stringify(plan));
+    await writeOwnerPrivateFile(planPath,JSON.stringify(plan));
     return {restoreId:verified.restoreId};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
     try{
         const [command,...args]=process.argv.slice(2);
-        if(command==='generate'&&args.length===2)await generateOfflineOwnerIdentity(...args);
+        if(command==='prepare-folder'&&args.length===1){
+            await createOwnerPrivateFolder(args[0]);
+            process.stdout.write('Private local recovery folder created. Keep keys offline.\n');
+        } else if(command==='generate'&&args.length===2)await generateOfflineOwnerIdentity(...args);
         else if(command==='issue'&&(args.length===4||args.length===5))await signOfflineOwnerIssue({privatePath:args[0],installationId:args[1],purpose:args[2],outputPath:args[3],receiptId:args[4]??null});
         else if(command==='challenge'&&(args.length===5||args.length===6))await signOfflineOwnerChallenge({privatePath:args[0],challengePath:args[1],installationId:args[2],purpose:args[3],outputPath:args[4],receiptId:args[5]??null});
         else if(command==='request-plan'&&args.length===7)await requestOfflineRecoveryPlan({privatePath:args[0],archivePath:args[1],operatorOrigin:args[2],installationId:args[3],planPath:args[4],operatorPublicPath:args[5],archivePublicPath:args[6]});
