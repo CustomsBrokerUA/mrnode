@@ -244,9 +244,13 @@ describe('Sync page', () => {
         fireEvent.change(screen.getByRole('combobox', {name:'Компанія для перегляду синхронізації'}), {target:{value:'b'}});
         expect(await screen.findByText(manualTitle)).toBeVisible();
         expect(screen.getByText(/Резервна ручна синхронізація:/)).toHaveTextContent('Тест Б');
-        expect(legacy.history).toHaveBeenCalledExactlyOnceWith(4, 'b');
-        expect(legacy.missing).toHaveBeenCalledExactlyOnceWith('b');
-        expect(legacy.job).toHaveBeenCalledExactlyOnceWith('b');
+        // These loads are kicked off by the rendered manual panel's mount
+        // effect; the heading may already be visible before the effect runs.
+        await waitFor(() => {
+            expect(legacy.history).toHaveBeenCalledExactlyOnceWith(4, 'b');
+            expect(legacy.missing).toHaveBeenCalledExactlyOnceWith('b');
+            expect(legacy.job).toHaveBeenCalledExactlyOnceWith('b');
+        });
         fetchStatus.mockClear();
         act(() => {
             window.dispatchEvent(new Event('companySwitchStart'));
