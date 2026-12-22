@@ -1,5 +1,6 @@
 // @vitest-environment node
-import {randomUUID,randomBytes,generateKeyPairSync,sign} from 'node:crypto';
+import {randomUUID,randomBytes,generateKeyPairSync,sign,createHash} from 'node:crypto';
+import bcrypt from 'bcryptjs';
 import {execFile} from 'node:child_process';
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -14,13 +15,17 @@ import {createEmergencyQuarantineWorkflow} from './emergency-quarantine-workflow
 import {quarantineEmergencyTarget,type EmergencyTargetProof} from './emergency-quarantine-target';
 import {createOfflineOwnerGateway} from './offline-owner-gateway';
 import {PostgresRestoreRequests,type RestoreReservation} from './restore-request';
+import {PostgresEmergencyReapproval} from './emergency-reapproval-registry';
+import {emergencyReapprovalBytes,reapprovalDigest,reapprovalCommitment,reapprovalEvidenceBytes,type EmergencyReapprovalDecision,type IndependentReapprovalEvidence} from './emergency-reapproval-policy';
+import {applyEmergencyReapproval} from './emergency-reapproval-target';
+import {createEmergencyReapprovalWorkflow} from './emergency-reapproval-workflow';
 import {requestOfflineQuarantine} from '../../../scripts/mrnode-offline-owner.mjs';
 const enabled=process.env.MRNODE_LOCAL_DOWNLOAD_LEASE_FIXTURE==='1';
 const exe=promisify(execFile);
 const url=(port:number,role:string,db:string)=>`postgresql://${role}:fixture-local-only@127.0.0.1:${port}/${db}?sslmode=disable&connection_limit=1&connect_timeout=2`;
 const client=(port:number,role:string,db:string)=>new PrismaClient({datasources:{db:{url:url(port,role,db)}}});
 it.runIf(enabled)('signed emergency quarantine of separate restored data denies even a reopened old runtime role, preserves declarations and does not register or activate',async()=>{
-    const control=client(38531,'qaprovision','qa_control'),controlOp=client(38531,'qa_emergency_operator','qa_control'),offline=client(38531,'qa_offline_owner','qa_control'),ordinary=client(38531,'qa_restore_request','qa_control');
+    const control=client(38531,'qaprovision','qa_control'),controlOp=client(38531,'qa_emergency_operator','qa_control'),offline=client(38531,'qa_offline_owner','qa_control'),ordinary=client(38531,'qa_restore_request','qa_control'),reapprovalOp=client(38531,'qa_emergency_reapproval','qa_control');
     const other=client(38533,'qaprovision','postgres'),source=client(38532,'qaprovision','qa_physical');
     const restoreId=randomUUID(),suffix=restoreId.replace(/-/g,'').slice(0,16),targetDatabase='mrnode_restore_'+suffix,restoreRole='mrnode_restore_role_'+suffix,runtimeRole='qa_runtime_'+suffix;
     const target=client(38533,'qaprovision',targetDatabase),installationId=randomUUID(),receiptId=randomUUID(),keys=generateKeyPairSync('ed25519'),ownerId='fixture-owner',fingerprint=ownerRecoveryKeyFingerprint(keys.publicKey);
@@ -45,8 +50,9 @@ it.runIf(enabled)('signed emergency quarantine of separate restored data denies 
         const u=await target.user.create({data:{id:'old-owner',email:'old-owner@example.invalid',role:'ADMIN',passwordHash:'fictional-password-hash',sessionVersion:12}});
         const v=await target.user.create({data:{id:'revoked-owner',email:'revoked@example.invalid',role:'MANAGER',passwordHash:'fictional-other',sessionVersion:2}});
         const c=await target.company.create({data:{id:'fictional-company',name:'Fictional company',edrpou:'12345678',customsToken:'fictional-encrypted-token'}});
+        const unrelated=await target.company.create({data:{id:'unrelated-company',name:'Unrelated fictional company',edrpou:'87654321'}});
         await target.user.update({where:{id:u.id},data:{companyId:c.id,activeCompanyId:c.id}});
-        await target.userCompany.createMany({data:[{userId:u.id,companyId:c.id,role:'OWNER',isActive:true},{userId:v.id,companyId:c.id,role:'VIEWER',isActive:false}]});
+        await target.userCompany.createMany({data:[{userId:u.id,companyId:c.id,role:'OWNER',isActive:true},{userId:v.id,companyId:c.id,role:'VIEWER',isActive:false},{userId:u.id,companyId:unrelated.id,role:'OWNER',isActive:true}]});
         const d=await target.declaration.create({data:{id:'fictional-md',companyId:c.id,mrn:'SYNTHETIC-001',xmlData:'fictional declaration payload'}});
         await target.declarationComment.create({data:{id:'fictional-comment',declarationId:d.id,userId:u.id,text:'fictional private comment'}});
         await target.googleIdentity.create({data:{subject:'old-google',userId:u.id,canRecoverByEmail:true}});
@@ -97,7 +103,7 @@ it.runIf(enabled)('signed emergency quarantine of separate restored data denies 
         const owner=await target.user.findUniqueOrThrow({where:{id:u.id}});expect(owner).toMatchObject({passwordHash:null,sessionVersion:13,role:'BROKER',companyId:null,activeCompanyId:null});
         expect(owner.recoveryLockedAt).toBeInstanceOf(Date);
         expect(await target.user.count({where:{recoveryLockedAt:{not:null}}})).toBe(2);
-        expect(await target.company.count({where:{recoveryLockedAt:{not:null}}})).toBe(1);
+        expect(await target.company.count({where:{recoveryLockedAt:{not:null}}})).toBe(2);
         await expect(target.user.update({where:{id:u.id},data:{passwordHash:'ordinary-reset'}})).rejects.toThrow();
         await expect(target.company.update({where:{id:c.id},data:{isActive:true}})).rejects.toThrow();
         await expect(target.userCompany.updateMany({where:{userId:u.id},data:{isActive:true}})).rejects.toThrow();
@@ -109,7 +115,7 @@ it.runIf(enabled)('signed emergency quarantine of separate restored data denies 
         expect((await target.declarationComment.findUniqueOrThrow({where:{id:'fictional-comment'}})).text).toBe('fictional private comment');
         expect(await source.$queryRaw`SELECT id FROM qa_quarantine_source_probe WHERE id=${restoreId}`).toEqual([{id:restoreId}]);
         const [record]=await control.$queryRaw<Array<{emergency_evidence:unknown;verified:boolean;completed:boolean}>>`SELECT emergency_evidence,emergency_verified_at IS NOT NULL AS verified,completed_at IS NOT NULL AS completed FROM mrnode_control.restore_request WHERE restore_id=${restoreId}::uuid`;
-        expect(record).toMatchObject({verified:true,completed:false,emergency_evidence:{requiresReapproval:true,records:{accounts:2,companies:1,memberships:2,declarations:1,comments:1}}});
+        expect(record).toMatchObject({verified:true,completed:false,emergency_evidence:{requiresReapproval:true,records:{accounts:2,companies:2,memberships:3,declarations:1,comments:1}}});
         expect(JSON.stringify(record)).not.toMatch(/fictional declaration|fictional private|fictional-password|old-owner@example/);
         const normal=new PostgresRestoreRequests(ordinary,installationId);
         expect(await normal.pendingTarget(reservation)).toBeNull();
@@ -123,10 +129,63 @@ it.runIf(enabled)('signed emergency quarantine of separate restored data denies 
         const inspectIssued=await http('challenge',{request:inspect,signature:sign(null,ownerRecoveryIssueBytes(inspect),keys.privateKey).toString('base64')});
         const inspectChallenge=await inspectIssued.json();const inspected=await http('authorize',{challenge:inspectChallenge,signature:sign(null,ownerRecoveryBytes(inspectChallenge),keys.privateKey).toString('base64')});
         expect(await inspected.json()).toMatchObject({activeDatabaseId:'source',emergencyRecovery:{restoreId,receiptId,state:'awaiting-reapproval',activeConnectionChanged:false}});
+        // Independent explicit account decision, then separate scope-specific grant.
+        // Identity/authority proof verifier is a synthetic test double only; no
+        // external identity service or real client is contacted by this fixture.
+        const [qr]=await control.$queryRaw<Array<{claim_id:string;digest:string}>>`SELECT emergency_claim_id::text AS claim_id,emergency_evidence->>'identityDigest' AS digest
+            FROM mrnode_control.restore_request WHERE restore_id=${restoreId}::uuid`;
+        const verifier=generateKeyPairSync('ed25519');
+        const reapproval=new PostgresEmergencyReapproval(reapprovalOp,installationId,verifier.publicKey);
+        const base={installationId,restoreId,receiptId,claimId:qr.claim_id,catalogRevision:0,keyGeneration:1,quarantineDigest:qr.digest,accountId:u.id};
+        const fresh=(kind:string)=>({decisionId:randomUUID(),requestedAt:Date.now()-10,expiresAt:Date.now()+100000,evidenceDigest:createHash('sha256').update(kind+randomUUID()).digest('hex')});
+        const email='fresh-confirmed@example.invalid',passwordHash=await bcrypt.hash('fresh-fictional-password',10);
+        const scope=fresh('account'),account:EmergencyReapprovalDecision={...base,...scope,kind:'account',emailCommitment:reapprovalCommitment(scope.decisionId,'email',email),
+            credentialCommitment:reapprovalCommitment(scope.decisionId,'fresh-credential',passwordHash)};
+        const grant:EmergencyReapprovalDecision={...base,...fresh('company'),kind:'company-access',companyId:c.id,role:'OWNER',accountApprovalId:account.decisionId};
+        const signed=(decision:EmergencyReapprovalDecision)=>sign(null,emergencyReapprovalBytes(decision),keys.privateKey).toString('base64');
+        const observed=(decision:EmergencyReapprovalDecision):IndependentReapprovalEvidence=>({decisionId:decision.decisionId,decisionDigest:reapprovalDigest(decision),evidenceDigest:decision.evidenceDigest,
+            currentIdentityVerified:true,companyAuthorityVerified:decision.kind==='company-access',checkedAtMs:Date.now()});
+        const attest=(decision:EmergencyReapprovalDecision,override:Partial<IndependentReapprovalEvidence>={})=>{
+            const evidence={...observed(decision),...override};
+            return {evidence,signature:sign(null,reapprovalEvidenceBytes(evidence),verifier.privateKey).toString('base64')};
+        };
+        expect(await reapproval.claim(grant,signed(grant),attest(grant))).toBeNull(); // identity not yet reapproved
+        expect(await reapproval.claim(account,signed(account),attest(account,{evidenceDigest:'0'.repeat(64)}))).toBeNull();
+        expect(await reapproval.claim(account,sign(null,emergencyReapprovalBytes(account),wrong.privateKey).toString('base64'),attest(account))).toBeNull();
+        expect(await reapproval.claim({...account,accountId:v.id},signed(account),attest({...account,accountId:v.id}))).toBeNull();
+        const forged=attest(account);forged.signature=sign(null,reapprovalEvidenceBytes(forged.evidence),keys.privateKey).toString('base64');
+        expect(await reapproval.claim(account,signed(account),forged)).toBeNull();
+        const sameKeyRegistry=new PostgresEmergencyReapproval(reapprovalOp,installationId,keys.publicKey);
+        expect(await sameKeyRegistry.claim(account,signed(account),forged)).toBeNull();
+        const apply=vi.fn((claim,material,signal)=>applyEmergencyReapproval({db:target,claim,signal,freshAccount:material,proveTarget:async()=>physical,evidencePublicKey:verifier.publicKey,verifyCurrentEvidence:async d=>attest(d)}));
+        const reapprove=createEmergencyReapprovalWorkflow({registry:reapproval,verifyCurrentEvidence:async d=>attest(d),apply});
+        expect(await reapprove(account,signed(account),{email,passwordHash},signaled)).toEqual({status:'reapproved',decisionId:account.decisionId,activeConnectionChanged:false,requiresSecretRotation:true});
+        expect(await reapprove(account,signed(account),{email,passwordHash},signaled)).toBeNull();
+        expect(apply).toHaveBeenCalledTimes(1);
+        const restoredAccount=await target.user.findUniqueOrThrow({where:{id:u.id}});
+        expect(restoredAccount).toMatchObject({email,passwordHash,recoveryLockedAt:null,role:'BROKER',sessionVersion:14});
+        expect(await target.userCompany.count({where:{isActive:true}})).toBe(0); // new login alone grants no company
+        expect((await target.user.findUniqueOrThrow({where:{id:v.id}})).recoveryLockedAt).toBeInstanceOf(Date);
+        const wrongCompany={...grant,companyId:unrelated.id};
+        expect(await reapproval.claim(wrongCompany,signed(grant),attest(wrongCompany))).toBeNull();
+        expect(await reapproval.claim(grant,signed(grant),attest(grant,{companyAuthorityVerified:false}))).toBeNull();
+        expect(await reapprove(grant,signed(grant),undefined,signaled)).toEqual({status:'reapproved',decisionId:grant.decisionId,activeConnectionChanged:false,requiresSecretRotation:true});
+        expect(await target.userCompany.findMany({where:{isActive:true},select:{userId:true,companyId:true,role:true}})).toEqual([{userId:u.id,companyId:c.id,role:'OWNER'}]);
+        expect((await target.company.findUniqueOrThrow({where:{id:unrelated.id}})).recoveryLockedAt).toBeInstanceOf(Date);
+        expect((await target.company.findUniqueOrThrow({where:{id:c.id}}))).toMatchObject({recoveryLockedAt:null,customsToken:null,isActive:true});
+        expect(await target.declaration.count()).toBe(1);expect(await target.declarationComment.count()).toBe(1);
+        expect(await target.backgroundSyncState.count({where:{pausedAt:null}})).toBe(0);
+        expect(await reapprove(grant,signed(grant),undefined,signaled)).toBeNull();
+        const ledger=await control.$queryRaw<Array<{decision:unknown;verified_at:Date}>>`SELECT decision,verified_at FROM mrnode_control.emergency_reapproval WHERE restore_id=${restoreId}::uuid`;
+        expect(ledger).toHaveLength(2);expect(ledger.every(x=>!!x.verified_at)).toBe(true);
+        expect(JSON.stringify(ledger)).not.toContain(email);expect(JSON.stringify(ledger)).not.toContain(passwordHash);
+        expect((await new PostgresControlRegistry(offline,installationId).read())?.catalog).toEqual(catalog);
+        // Ordinary candidate registration is still forbidden.
+        expect(await normal.pendingTarget(reservation)).toBeNull();
         // Test only: deliberately LOGIN-enable the exact synthetic runtime role.
         // CONNECT must still be denied by the separate database quarantine.
         await other.$executeRawUnsafe(`ALTER ROLE "${runtimeRole}" LOGIN`);
         reopened=client(38533,runtimeRole,targetDatabase);await expect(reopened.$queryRaw`SELECT 1`).rejects.toThrow();
         await other.$executeRawUnsafe(`ALTER ROLE "${runtimeRole}" NOLOGIN`);
-    }finally{if(keyRoot)await rm(keyRoot,{recursive:true,force:true});await Promise.allSettled([control,controlOp,offline,ordinary,other,source,target,...(reopened?[reopened]:[])].map(x=>x.$disconnect()));}
+    }finally{if(keyRoot)await rm(keyRoot,{recursive:true,force:true});await Promise.allSettled([control,controlOp,offline,ordinary,reapprovalOp,other,source,target,...(reopened?[reopened]:[])].map(x=>x.$disconnect()));}
 },30000);

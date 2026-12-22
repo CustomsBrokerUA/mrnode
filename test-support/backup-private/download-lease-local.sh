@@ -41,6 +41,7 @@ sed '/^[[:space:]]*$/d' ops/database-control/015_switch_access_artifact.sql | ru
 sed '/^[[:space:]]*$/d' ops/database-control/016_runtime_bootstrap.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/013_database_deletion.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/014_owner_recovery_challenges.sql | run control qa_control
+sed '/^[[:space:]]*$/d' ops/database-control/017_emergency_reapproval.sql | run control qa_control
 run control qa_control <<'SQL'
 CREATE ROLE qa_download LOGIN PASSWORD 'fixture-local-only';
 CREATE ROLE qa_reader LOGIN PASSWORD 'fixture-local-only';
@@ -48,11 +49,17 @@ CREATE ROLE qa_switch LOGIN PASSWORD 'fixture-local-only';
 CREATE ROLE qa_upload LOGIN PASSWORD 'fixture-local-only';
 CREATE ROLE qa_restore_request LOGIN PASSWORD 'fixture-local-only';
 CREATE ROLE qa_emergency_operator LOGIN PASSWORD 'fixture-local-only';
+CREATE ROLE qa_emergency_reapproval LOGIN PASSWORD 'fixture-local-only';
 CREATE ROLE qa_offline_owner LOGIN PASSWORD 'fixture-local-only';
 GRANT USAGE ON SCHEMA mrnode_control TO qa_emergency_operator;
 GRANT SELECT ON mrnode_control.registry,mrnode_control.owner_recovery_identity,mrnode_control.owner_recovery_challenge,mrnode_control.restore_request TO qa_emergency_operator;
 GRANT UPDATE(revision) ON mrnode_control.registry TO qa_emergency_operator;
 GRANT UPDATE(emergency_claim_id,emergency_challenge_id,emergency_started_at,emergency_verified_at,emergency_evidence) ON mrnode_control.restore_request TO qa_emergency_operator;
+GRANT USAGE ON SCHEMA mrnode_control TO qa_emergency_reapproval;
+GRANT SELECT ON mrnode_control.registry,mrnode_control.owner_recovery_identity,mrnode_control.restore_request,mrnode_control.emergency_reapproval TO qa_emergency_reapproval;
+GRANT UPDATE(revision) ON mrnode_control.registry TO qa_emergency_reapproval;
+GRANT INSERT ON mrnode_control.emergency_reapproval TO qa_emergency_reapproval;
+GRANT UPDATE(verified_at,target_evidence_digest) ON mrnode_control.emergency_reapproval TO qa_emergency_reapproval;
 GRANT USAGE ON SCHEMA mrnode_control TO qa_offline_owner;
 GRANT SELECT ON mrnode_control.registry,mrnode_control.owner_recovery_identity,mrnode_control.owner_recovery_challenge TO qa_offline_owner;
 GRANT UPDATE(revision) ON mrnode_control.registry TO qa_offline_owner;

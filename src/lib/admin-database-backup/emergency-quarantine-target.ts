@@ -11,7 +11,7 @@ export type EmergencyTargetProof={
 };
 const role=/^[a-z][a-z0-9_]{0,62}$/;
 const physical=/^[0-9]{1,20}$/;
-function validProof(c:EmergencyQuarantineClaim,p:EmergencyTargetProof){
+export function validEmergencyTargetProof(c:EmergencyQuarantineClaim,p:EmergencyTargetProof){
     return !!p&&typeof p.sourceResource==='string'&&p.sourceResource.length>0&&p.sourceResource!==p.targetResource&&p.targetResource===c.targetResource&&
         p.database===c.targetDatabase&&p.restoreRole===c.restoreRole&&physical.test(p.systemIdentifier)&&p.systemIdentifier===p.systemIdentifier.trim()&&
         [p.operatorRole,p.runtimeRole,p.restoreRole].every(s=>role.test(s)&&s===s.trim())&&new Set([p.operatorRole,p.runtimeRole,p.restoreRole]).size===3&&
@@ -19,7 +19,7 @@ function validProof(c:EmergencyQuarantineClaim,p:EmergencyTargetProof){
 }
 const stop=()=>new Error('Emergency quarantine unavailable');
 type Tx=Prisma.TransactionClient;
-async function physicalGuard(tx:Tx,c:EmergencyQuarantineClaim,p:EmergencyTargetProof,allowRestoreOwner=false){
+export async function assertEmergencyPhysicalGuard(tx:Tx,c:EmergencyQuarantineClaim,p:EmergencyTargetProof,allowRestoreOwner=false){
     const [id]=await tx.$queryRaw<Array<{database:string;actor:string;physical:string;owner:string}>>`
         SELECT current_database() AS database,current_user AS actor,(SELECT system_identifier::text FROM pg_control_system()) AS physical,
             pg_get_userbyid(datdba) AS owner FROM pg_database WHERE datname=current_database()`;
@@ -69,13 +69,13 @@ export async function quarantineEmergencyTarget(input:{db:Pick<PrismaClient,'$tr
     proveTarget(claim:EmergencyQuarantineClaim):Promise<EmergencyTargetProof|null>;signal:AbortSignal}):Promise<EmergencyQuarantineEvidence|null>{
     try{
         const c=emergencyClaimScope(input.claim);if(!c||input.signal.aborted)return null;
-        const p=await input.proveTarget(c);if(!p||!validProof(c,p)||input.signal.aborted)return null;
+        const p=await input.proveTarget(c);if(!p||!validEmergencyTargetProof(c,p)||input.signal.aborted)return null;
         const result=await input.db.$transaction(async tx=>{
-            await physicalGuard(tx,c,p,true);
+            await assertEmergencyPhysicalGuard(tx,c,p,true);
             // Authorization and queued work tables only. Declarations and comments
             // are never edited, and their counts must be unchanged in the same tx.
             await tx.$executeRaw`LOCK TABLE "User", "Company", "UserCompany", "GoogleIdentity", "PasswordReset", "CompanyInvitation", "RegistrationChallenge", "BackgroundSyncState", "BackgroundSyncGate", "SyncJob", "DeclarationRestoreJob", "OperationLock", "Declaration", "DeclarationComment" IN ACCESS EXCLUSIVE MODE`;
-            const previousOwner=await physicalGuard(tx,c,p,true);
+            const previousOwner=await assertEmergencyPhysicalGuard(tx,c,p,true);
             const previous=await records(tx),instant=new Date();
             if(await tx.user.count({where:{sessionVersion:{gte:2147483647}}})!==0||input.signal.aborted)throw stop();
             // Dynamic identifiers are restricted by exact restore name / role format above.
@@ -91,6 +91,14 @@ export async function quarantineEmergencyTarget(input:{db:Pick<PrismaClient,'$tr
                 requires_reapproval boolean NOT NULL CHECK(requires_reapproval),requires_auth_secret_rotation boolean NOT NULL CHECK(requires_auth_secret_rotation)
             )`;
             await tx.$executeRawUnsafe(`REVOKE ALL ON TABLE mrnode_recovery_quarantine.marker FROM PUBLIC, "${p.runtimeRole}", "${p.restoreRole}"`);
+            await tx.$executeRaw`CREATE TABLE mrnode_recovery_quarantine.reapproval(
+                decision_id uuid PRIMARY KEY,decision_digest text NOT NULL UNIQUE CHECK(decision_digest ~ '^[a-f0-9]{64}$'),
+                claim_id uuid NOT NULL REFERENCES mrnode_recovery_quarantine.marker(claim_id),
+                account_id text NOT NULL,company_id text,approval_kind text NOT NULL,
+                target_evidence_digest text NOT NULL CHECK(target_evidence_digest ~ '^[a-f0-9]{64}$'),
+                applied_at timestamptz NOT NULL DEFAULT clock_timestamp()
+            )`;
+            await tx.$executeRawUnsafe(`REVOKE ALL ON TABLE mrnode_recovery_quarantine.reapproval FROM PUBLIC, "${p.runtimeRole}", "${p.restoreRole}"`);
             await tx.userCompany.updateMany({data:{isActive:false}});
             await tx.user.updateMany({data:{recoveryLockedAt:instant,passwordHash:null,role:'BROKER',companyId:null,activeCompanyId:null,sessionVersion:{increment:1}}});
             // Keep declarations, company/account IDs and historical membership roles.
@@ -107,7 +115,7 @@ export async function quarantineEmergencyTarget(input:{db:Pick<PrismaClient,'$tr
             await tx.declarationRestoreJob.updateMany({where:{status:{in:['queued','running']}},data:{status:'failed',leaseId:null,leaseUntil:null,finishedAt:instant,lastError:'Аварійне відновлення: потрібне повторне підтвердження доступу'}});
             await tx.operationLock.deleteMany({});
             if(JSON.stringify(await records(tx))!==JSON.stringify(previous)||!await blocked(tx,p)||input.signal.aborted)throw stop();
-            await physicalGuard(tx,c,p);
+            await assertEmergencyPhysicalGuard(tx,c,p);
             const digest=quarantineIdentityDigest(c,p.systemIdentifier,p.runtimeRole);
             const [row]=await tx.$queryRaw<Array<{checked_at:Date}>>`INSERT INTO mrnode_recovery_quarantine.marker(claim_id,restore_id,identity_digest,records,checked_at,requires_reapproval,requires_auth_secret_rotation)
                 VALUES(${c.claimId}::uuid,${c.restoreId}::uuid,${digest},${JSON.stringify(previous)}::jsonb,clock_timestamp(),true,true) RETURNING checked_at`;
@@ -116,9 +124,9 @@ export async function quarantineEmergencyTarget(input:{db:Pick<PrismaClient,'$tr
         },{isolationLevel:'Serializable',timeout:30000});
         // Confirmation is independently re-read (fresh transaction), not inferred
         // from previous successful execution alone. No second mutation on mismatch.
-        const final=await input.proveTarget(c);if(!final||!validProof(c,final)||final.systemIdentifier!==p.systemIdentifier||final.runtimeRole!==p.runtimeRole||final.operatorRole!==p.operatorRole||input.signal.aborted)return null;
+        const final=await input.proveTarget(c);if(!final||!validEmergencyTargetProof(c,final)||final.systemIdentifier!==p.systemIdentifier||final.runtimeRole!==p.runtimeRole||final.operatorRole!==p.operatorRole||input.signal.aborted)return null;
         return await input.db.$transaction(async tx=>{
-            await physicalGuard(tx,c,final);
+            await assertEmergencyPhysicalGuard(tx,c,final);
             const [m]=await tx.$queryRaw<Array<{identity_digest:string;records:unknown;requires_reapproval:boolean;requires_auth_secret_rotation:boolean}>>`SELECT identity_digest,records,requires_reapproval,requires_auth_secret_rotation FROM mrnode_recovery_quarantine.marker
                 WHERE claim_id=${c.claimId}::uuid AND restore_id=${c.restoreId}::uuid`;
             return m&&m.identity_digest===result.identityDigest&&m.requires_reapproval&&m.requires_auth_secret_rotation&&m.records!==null&&typeof m.records==='object'&&Object.keys(m.records).length===Object.keys(result.records).length&&

@@ -6,6 +6,7 @@ import {readFile,writeFile,lstat} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {createReadStream} from 'node:fs';
 import {Readable} from 'node:stream';
+import {canonicalEmergencyReapproval,canonicalEmergencyEvidence} from '../src/lib/admin-database-backup/emergency-reapproval-canonical.mjs';
 import {verifyOfflineRestorePlan} from '../src/lib/admin-database-backup/offline-restore-plan.mjs';
 import {createOwnerPrivateFolder,readOwnerPrivateFile,writeOwnerPrivateFile,assertOwnerPrivateDestination} from './owner-private-storage.mjs';
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i,hex=/^[a-f0-9]{64}$/;
@@ -124,6 +125,26 @@ export async function requestOfflineQuarantine({privatePath,operatorOrigin,insta
     valid(Object.keys(result).sort().join(',')==='activeConnectionChanged,requiresReapproval,status'&&result.status==='quarantined'&&result.requiresReapproval===true&&result.activeConnectionChanged===false);
     return result;
 }
+/** Explicit local decision review. The originating operator must first
+ * independently verify the real person's identity and (for a grant) current
+ * company authority, record evidence outside the restored DB, and give the
+ * exact evidence digest to the signer. The CLI does not certify those facts
+ * itself. No passwords, tokens, emails or evidence bodies in output. */
+/** @param {{privatePath:string,decisionPath:string,installationId:string,receiptId:string,accountId:string,kind:string,evidenceDigest:string,outputPath:string,companyId?:string|null,role?:string|null,attest?:boolean}} args */
+export async function signEmergencyReapprovalFile({privatePath,decisionPath,installationId,receiptId,accountId,kind,evidenceDigest,outputPath,companyId=null,role=null,attest=false}){
+    valid(new Set([privatePath,decisionPath,outputPath]).size===3&&uuid.test(installationId)&&uuid.test(receiptId)&&hex.test(evidenceDigest));
+    const stat=await lstat(decisionPath);valid(stat.isFile()&&!stat.isSymbolicLink()&&stat.size<=8192);
+    const d=JSON.parse(await readFile(decisionPath,'utf8'));
+    const bytes=canonicalEmergencyReapproval(d);
+    valid(d.installationId===installationId&&d.receiptId===receiptId&&d.accountId===accountId&&d.kind===kind&&d.evidenceDigest===evidenceDigest&&
+        d.requestedAt<=Date.now()&&d.expiresAt>Date.now()&&(kind==='company-access'?d.companyId===companyId&&d.role===role:companyId===null&&role===null));
+    const key=await keyAt(privatePath);
+    if(attest){
+        const evidence={decisionId:d.decisionId,decisionDigest:createHash('sha256').update(bytes).digest('hex'),evidenceDigest:d.evidenceDigest,
+            checkedAtMs:Date.now(),currentIdentityVerified:true,companyAuthorityVerified:kind==='company-access'};
+        await writeOwnerPrivateFile(outputPath,JSON.stringify({evidence,signature:sign(null,canonicalEmergencyEvidence(evidence),key).toString('base64')}));
+    }else await writeOwnerPrivateFile(outputPath,JSON.stringify({decision:d,signature:sign(null,bytes,key).toString('base64')}));
+}
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
     try{
         const [command,...args]=process.argv.slice(2);
@@ -136,6 +157,10 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
         else if(command==='quarantine'&&args.length===4){
             await requestOfflineQuarantine({privatePath:args[0],operatorOrigin:args[1],installationId:args[2],receiptId:args[3]});
             process.stdout.write('Separate recovery data quarantined. No access restored; reapproval required.\n');
+        }
+        else if(['sign-reapproval','attest-reapproval'].includes(command)&&(args.length===8||args.length===10)){
+            await signEmergencyReapprovalFile({privatePath:args[0],decisionPath:args[1],installationId:args[2],receiptId:args[3],accountId:args[4],
+                kind:args[5],evidenceDigest:args[6],outputPath:args[7],companyId:args[8]??null,role:args[9]??null,attest:command==='attest-reapproval'});
         }
         else if(command==='request-plan'&&args.length===7)await requestOfflineRecoveryPlan({privatePath:args[0],archivePath:args[1],operatorOrigin:args[2],installationId:args[3],planPath:args[4],operatorPublicPath:args[5],archivePublicPath:args[6]});
         else throw new Error('Invalid command');

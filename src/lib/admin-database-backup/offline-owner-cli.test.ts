@@ -4,8 +4,9 @@ import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createPublicKey,randomUUID,randomBytes,verify} from 'node:crypto';
-import {generateOfflineOwnerIdentity,signOfflineOwnerIssue,signOfflineOwnerChallenge} from '../../../scripts/mrnode-offline-owner.mjs';
+import {generateOfflineOwnerIdentity,signOfflineOwnerIssue,signOfflineOwnerChallenge,signEmergencyReapprovalFile} from '../../../scripts/mrnode-offline-owner.mjs';
 import {ownerRecoveryIssueBytes,ownerRecoveryBytes} from './offline-owner-recovery';
+import {emergencyReapprovalBytes,reapprovalEvidenceBytes,verifyIndependentReapprovalEvidence,reapprovalCommitment} from './emergency-reapproval-policy';
 it('creates owner key locally, only signs exact selected purpose and refuses overwrite',async()=>{
     const root=await mkdtemp(join(tmpdir(),'offline-owner-fixture-'));
     try{
@@ -34,5 +35,34 @@ it('binds emergency quarantine to its exact receipt; missing receipt is not a si
         const data=JSON.parse(await readFile(out,'utf8')),key=createPublicKey(await readFile(pub));
         expect(verify(null,ownerRecoveryIssueBytes(data.request),key,Buffer.from(data.signature,'base64'))).toBe(true);
         expect(verify(null,ownerRecoveryIssueBytes({...data.request,receiptId:randomUUID()}),key,Buffer.from(data.signature,'base64'))).toBe(false);
+    }finally{await rm(root,{recursive:true,force:true});}
+});
+
+it('signs reapproval and separate verifier evidence only for the exact reviewed offline scope',async()=>{
+    const root=await mkdtemp(join(tmpdir(),'offline-reapproval-cli-'));
+    try{
+        const priv=join(root,'owner.pem'),pub=join(root,'owner.pub'),verifier=join(root,'verifier.pem'),verifierPub=join(root,'verifier.pub'),
+            plan=join(root,'decision.json'),out=join(root,'owner-signed.json'),attestation=join(root,'verified-evidence.json');
+        await generateOfflineOwnerIdentity(priv,pub);await generateOfflineOwnerIdentity(verifier,verifierPub);
+        const now=Date.now(),decisionId=randomUUID(),d={installationId:randomUUID(),restoreId:randomUUID(),receiptId:randomUUID(),claimId:randomUUID(),decisionId,
+            catalogRevision:2,keyGeneration:1,quarantineDigest:'a'.repeat(64),evidenceDigest:'b'.repeat(64),accountId:'synthetic-user',kind:'company-access' as const,
+            companyId:'synthetic-company',role:'VIEWER' as const,accountApprovalId:randomUUID(),requestedAt:now-100,expiresAt:now+110000};
+        await writeFile(plan,JSON.stringify(d));
+        const args={privatePath:priv,decisionPath:plan,installationId:d.installationId,receiptId:d.receiptId,accountId:d.accountId,kind:d.kind,evidenceDigest:d.evidenceDigest,outputPath:out,
+            companyId:d.companyId,role:d.role};
+        await expect(signEmergencyReapprovalFile({...args,role:'OWNER'})).rejects.toThrow();
+        await expect(signEmergencyReapprovalFile({...args,companyId:'different-company'})).rejects.toThrow();
+        await expect(signEmergencyReapprovalFile({...args,evidenceDigest:'c'.repeat(64)})).rejects.toThrow();
+        await signEmergencyReapprovalFile(args);
+        await expect(signEmergencyReapprovalFile(args)).rejects.toThrow();
+        const signed=JSON.parse(await readFile(out,'utf8')),ownerKey=createPublicKey(await readFile(pub));
+        expect(verify(null,emergencyReapprovalBytes(signed.decision),ownerKey,Buffer.from(signed.signature,'base64'))).toBe(true);
+        await signEmergencyReapprovalFile({...args,privatePath:verifier,outputPath:attestation,attest:true});
+        const evidence=JSON.parse(await readFile(attestation,'utf8')),verifierKey=createPublicKey(await readFile(verifierPub));
+        expect(verify(null,reapprovalEvidenceBytes(evidence.evidence),verifierKey,Buffer.from(evidence.signature,'base64'))).toBe(true);
+        expect(verifyIndependentReapprovalEvidence(d,evidence,verifierKey)).not.toBeNull();
+        expect(verifyIndependentReapprovalEvidence(d,evidence,ownerKey)).toBeNull();
+        expect(verifyIndependentReapprovalEvidence({...d,role:'OWNER'},evidence,verifierKey)).toBeNull();
+        expect(reapprovalCommitment(decisionId,'email','synthetic@example.invalid')).not.toContain('synthetic');
     }finally{await rm(root,{recursive:true,force:true});}
 });
