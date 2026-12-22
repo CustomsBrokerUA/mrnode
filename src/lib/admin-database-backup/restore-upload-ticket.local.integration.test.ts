@@ -1,13 +1,17 @@
 // @vitest-environment node
-import {randomUUID} from 'node:crypto';
+import {generateKeyPairSync,randomUUID} from 'node:crypto';
 import {PrismaClient} from '@prisma/client';
-import {expect,it} from 'vitest';
+import {expect,it,vi} from 'vitest';
 import {PostgresRestoreUploadTickets} from './restore-upload-ticket';
+import {PostgresRestoreRequests} from './restore-request';
+import {issueOfflineRestorePlan} from './restore-plan-authority';
+import {verifyOfflineRestorePlan} from './offline-restore-plan.mjs';
 
 const enabled=process.env.MRNODE_LOCAL_DOWNLOAD_LEASE_FIXTURE==='1';
 const client=(role:string)=>new PrismaClient({datasources:{db:{url:'postgresql://'+role+':fixture-local-only@127.0.0.1:38531/qa_control?sslmode=disable&connection_limit=1&connect_timeout=2'}}});
 it.runIf(enabled)('uses independent DB to issue/claim one owner upload, denies stale/replayed tickets and never stores raw token',async()=>{
     const admin=client('qaprovision'),one=client('qa_upload'),two=client('qa_upload');
+    const operatorOne=client('qa_restore_request'),operatorTwo=client('qa_restore_request');
     try{
         const installation=randomUUID();
         const catalog={revision:0,activeDatabaseId:'source',entries:[{id:'source',label:'Fictional source',revision:0,state:'active',managed:true,retentionHold:false}]};
@@ -39,6 +43,30 @@ it.runIf(enabled)('uses independent DB to issue/claim one owner upload, denies s
         expect(await a.readClaimForStage(claim)).toBeNull();
         expect(await b.verifyStage(claim,owner,proof)).toBe(false);
         expect(await a.issue({owner,catalogRevision:0,receiptId:randomUUID()})).toBeNull(); // staged receipt occupies one slot
+        const ra=new PostgresRestoreRequests(operatorOne,installation),rb=new PostgresRestoreRequests(operatorTwo,installation);
+        expect(await ra.reserve({owner,receiptId:claim.receiptId,catalogRevision:0,authorizedRestore:false})).toBeNull();
+        const reservations=await Promise.all([ra.reserve({owner,receiptId:claim.receiptId,catalogRevision:0,authorizedRestore:true}),
+            rb.reserve({owner,receiptId:claim.receiptId,catalogRevision:0,authorizedRestore:true})]);
+        expect(reservations.filter(Boolean)).toHaveLength(1);
+        const reservation=reservations.find(Boolean)!;
+        const archive=generateKeyPairSync('ed25519'),operator=generateKeyPairSync('ed25519');
+        const provision=vi.fn(async()=>({
+            resource:'fixture-restored-physical',url:`postgresql://${reservation.targetRole}:fictional-temporary@target.invalid/${reservation.targetDatabase}?sslmode=verify-full`,
+            database:reservation.targetDatabase,role:reservation.targetRole,caSha256:'f'.repeat(64),
+            sourceResource:'fixture-source-physical',sourceHost:'source.invalid',physicalSeparation:true as const,empty:true as const,
+            runtimeLoginClosed:true as const,restoreRoleRestricted:true as const,roleExpiresAtMs:Date.now()+120000,
+        }));
+        const options={reservation,operatorPrivateKey:operator.privateKey.export({type:'pkcs8',format:'pem'}).toString(),
+            trustedArchiveSigner:archive.publicKey,provisionAndVerifyTarget:provision};
+        const plans=await Promise.all([issueOfflineRestorePlan({...options,registry:ra}),issueOfflineRestorePlan({...options,registry:rb})]);
+        expect(plans.filter(Boolean)).toHaveLength(1);expect(provision).toHaveBeenCalledOnce();
+        expect(verifyOfflineRestorePlan(plans.find(Boolean),operator.publicKey,archive.publicKey).target.database).toBe(reservation.targetDatabase);
+        const stored=await admin.$queryRaw<Array<{resource:string;started:boolean;issued:boolean}>>`
+            SELECT target_resource AS resource,provision_started_at IS NOT NULL AS started,plan_issued_at IS NOT NULL AS issued
+            FROM mrnode_control.restore_request WHERE restore_id=${reservation.restoreId}::uuid`;
+        expect(stored).toEqual([{resource:'fixture-restored-physical',started:true,issued:true}]);
+        expect(await issueOfflineRestorePlan({...options,registry:rb})).toBeNull();
+        expect(provision).toHaveBeenCalledOnce();
         // Fixture clock expiry only, never app operator privilege.
         await admin.$executeRaw`UPDATE mrnode_control.restore_upload_ticket SET expires_at=clock_timestamp()-interval '1 second'
             WHERE installation_id=${installation}::uuid`;
@@ -48,5 +76,5 @@ it.runIf(enabled)('uses independent DB to issue/claim one owner upload, denies s
         await admin.$executeRaw`UPDATE mrnode_control.registry SET revision=1,catalog=${JSON.stringify({...catalog,revision:1})}::jsonb
             WHERE installation_id=${installation}::uuid`;
         expect(await a.verifyStage(stale!,owner,{receiptId:stale!.receiptId,ciphertextSha256:'b'.repeat(64),archiveBytes:100})).toBe(false);
-    }finally{await Promise.allSettled([admin,one,two].map(c=>c.$disconnect()));}
+    }finally{await Promise.allSettled([admin,one,two,operatorOne,operatorTwo].map(c=>c.$disconnect()));}
 },15000);

@@ -368,7 +368,7 @@ jobs:
         env:
           MRNODE_SYNTHETIC_NEXT_LAUNCH: '1'
         run: npx --no-install vitest run src/lib/admin-database-backup/runtime-next-launch.local.integration.test.ts
-      - name: Rehearse real owner runtime download over isolated TLS
+      - name: Rehearse owner download, upload and offline restore over isolated TLS
         env:
           MRNODE_SYNTHETIC_HANDOFF: '1'
           MRNODE_TEST_POSTGRES_BIN: /usr/lib/postgresql/16/bin
