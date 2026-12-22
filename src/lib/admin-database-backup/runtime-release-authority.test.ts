@@ -13,7 +13,7 @@ function fixture(){
     const claim={operationId:scope.operationId,claimId:'claim',state:{phase:'open-target' as const,
         originalId:'source',targetId:'target',activeId:'target',revision:4,expectedWorkerCount:1 as const},previousDeploymentId:'deploy'};
     let targetClosed=true;
-    const observe=vi.fn(async()=>({deploymentId:'deploy',databaseId:'target',exclusiveDirectBinding:true,
+    const observe=vi.fn(async()=>({deploymentId:'deploy',databaseId:'target',exclusiveDirectBinding:true,accessVerified:true,
         oldRuntimeClosed:true,targetRuntimeClosed:targetClosed,workerCount:0}));
     const open=vi.fn(async()=>{targetClosed=false;});
     const reserve=vi.fn(async()=>true);

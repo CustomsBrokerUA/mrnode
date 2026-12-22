@@ -164,7 +164,7 @@ it.runIf(enabled)('claims exact switch steps durably and stops on stale or unkno
                         const closed=await targetFence.isClosed();
                         if(!closed && !await opening.isOpenBeforeLaunch())return null;
                         return {deploymentId:'fixture-deploy-new',databaseId:'new',
-                            exclusiveDirectBinding:true as const,oldRuntimeClosed:await sourceFence.isClosed(),targetRuntimeClosed:closed,workerCount:0};
+                            exclusiveDirectBinding:true as const,accessVerified:true,oldRuntimeClosed:await sourceFence.isClosed(),targetRuntimeClosed:closed,workerCount:0};
                     },
                     openExactRuntimeRole:open,
                 };

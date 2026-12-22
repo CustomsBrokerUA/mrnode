@@ -3,6 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {PrismaClient} from '@prisma/client';
 import {expect,it} from 'vitest';
 import {PostgresControlRegistry} from './control-registry';
+import {runIndependentSwitchTick} from './switch-worker';
 import {ALL_RECOVERY_COVERAGE,RECOVERY_COVERAGE_VERSION} from './recovery-coverage';
 const enabled=process.env.MRNODE_LOCAL_DOWNLOAD_LEASE_FIXTURE==='1';
 it.runIf(enabled)('admits actual exact switch only with independent current backup, restored target and complete current access evidence',async()=>{
@@ -39,5 +40,24 @@ it.runIf(enabled)('admits actual exact switch only with independent current back
         expect([a.decision,b.decision].sort()).toEqual(['ready','unavailable']);
         const current=await registry.read();
         expect(current?.catalog.activeDatabaseId).toBe('source');expect(current?.operation?.state.phase).toBe('freeze');
+        // Provider receipts in this test are fictional; the independent
+        // registry/claims/authority races use actual PostgreSQL.
+        const tick=()=>runIndependentSwitchTick({registry,rollbackAuthorized:false,checkBeforeClaim:async()=> 'ready',
+            verifyBeforeOpen:async()=>null,perform:async claim=>({
+                operationId:claim.operationId,claimId:claim.claimId,revision:claim.state.revision,phase:claim.state.phase,
+                outcome:claim.state.phase==='freeze'?'frozen':claim.state.phase==='activate-target'?'deployed':'verified',
+                observedDatabaseId:claim.state.phase==='freeze'?'source':'restored',
+                deploymentId:claim.state.phase==='freeze'?null:'fixture-deploy',originalWritesClosed:true,targetWritesClosed:true,workerCount:0,
+            })});
+        expect((await tick()).phase).toBe('activate-target');
+        expect((await tick()).phase).toBe('verify-target');
+        expect((await tick()).phase).toBe('open-target');
+        const open=await registry.inspectSwitchStep();
+        expect(open?.claimed).toBe(false);
+        expect(await registry.verifyTargetAuthorizationAtOpen(open!.operationId,open!.state.revision)).toBe(true);
+        await provision.$executeRaw`UPDATE mrnode_control.recovery_authority SET access_epoch=2 WHERE installation_id=${id}::uuid`;
+        expect(await registry.verifyTargetAuthorizationAtOpen(open!.operationId,open!.state.revision)).toBe(false);
+        expect((await tick()).status).toBe('reconcile');
+        expect((await registry.inspectSwitchStep())?.claimed).toBe(false);
     }finally{await Promise.allSettled([provision.$disconnect(),admission.$disconnect()]);}
 },15000);

@@ -9,6 +9,7 @@ type Observation = {
     deploymentId: string;
     databaseId: string;
     exclusiveDirectBinding: boolean;
+    accessVerified: boolean;
     oldRuntimeClosed: boolean;
     targetRuntimeClosed: boolean;
     workerCount: number;
@@ -44,7 +45,7 @@ export async function issueRuntimeLaunchPermit(input: {
         const key = createPrivateKey(input.operatorPrivateKey);
         if (key.asymmetricKeyType !== 'ed25519') return null;
         const observed = (o:Observation|null, targetClosed:boolean) => o?.deploymentId === c.deploymentId &&
-            o.databaseId === expected && o.exclusiveDirectBinding === true &&
+            o.databaseId === expected && o.exclusiveDirectBinding === true && o.accessVerified === true &&
             o.oldRuntimeClosed === true && o.targetRuntimeClosed === targetClosed && o.workerCount === 0;
         if (!observed(await input.observe(),true)) return null;
         // Commit the one-process reservation BEFORE any role opening. No

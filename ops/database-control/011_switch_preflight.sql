@@ -21,3 +21,7 @@ CREATE TABLE mrnode_control.switch_preflight (
 );
 REVOKE ALL ON mrnode_control.switch_preflight FROM PUBLIC;
 -- Independent proof writer only may INSERT/UPDATE. Switch admission reads only.
+-- Same fence as authority writers; admission holds it through the commit.
+CREATE TRIGGER fence_switch_preflight_write
+BEFORE INSERT OR UPDATE OR DELETE ON mrnode_control.switch_preflight
+FOR EACH ROW EXECUTE FUNCTION mrnode_control.fence_recovery_authority_write();

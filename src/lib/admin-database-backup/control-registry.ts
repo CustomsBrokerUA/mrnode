@@ -278,6 +278,48 @@ export class PostgresControlRegistry {
         });}catch{return {decision:'unavailable'};}
     }
 
+    /** Read exact current step + prior committed deployment. Do not consume
+     * a verify claim while the provider is still deploying. Existing claim
+     * means an effect may have happened, so the worker must reconcile. */
+    async inspectSwitchStep(){
+        const current=await this.read();
+        if(!current?.operation)return null;
+        const {id,state}=current.operation;
+        const [currentClaim]=await this.control.$queryRaw<Array<{claimed:boolean}>>`
+            SELECT EXISTS(SELECT 1 FROM mrnode_control.switch_step_claim WHERE installation_id=${this.installationId}::uuid
+                AND operation_id=${id}::uuid AND revision=${state.revision}) AS claimed
+        `;
+        const [previous]=await this.control.$queryRaw<Array<{deployment_id:string|null}>>`
+            SELECT deployment_id FROM mrnode_control.switch_step_claim WHERE installation_id=${this.installationId}::uuid AND operation_id=${id}::uuid
+                AND revision=${state.revision-1} AND completed_at IS NOT NULL
+        `;
+        return {operationId:id,state,claimed:currentClaim?.claimed!==false,previousDeploymentId:previous?.deployment_id??null};
+    }
+
+    /** Recheck authorization after source writes are closed, before the
+     * independent operator may open target. Epoch and target snapshot must
+     * still match the independent authority. If any access changed, stop. */
+    async verifyTargetAuthorizationAtOpen(operationId:string,revision:number):Promise<boolean>{
+        if(!z.uuid().safeParse(operationId).success||!rev.safeParse(revision).success)return false;
+        try{return await this.control.$transaction(async tx=>{
+            const row=await this.lock(tx);
+            if(!row?.operation||row.operation.id!==operationId||row.revision!==revision||row.operation.state.phase!=='open-target')return false;
+            const {originalId,targetId}=row.operation.state;
+            const source=row.catalog.entries.find(e=>e.id===originalId),target=row.catalog.entries.find(e=>e.id===targetId);
+            if(!source||!target)return false;
+            await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${this.installationId}::text,31991::bigint))) AS recovery_lease`;
+            const [authority]=await tx.$queryRaw<Array<{access_epoch:number;complete:boolean;coverage_version:string|null;coverage_mask:number;snapshot:AccessSnapshot}>>`
+                SELECT access_epoch,complete,coverage_version,coverage_mask,snapshot FROM mrnode_control.recovery_authority WHERE installation_id=${this.installationId}::uuid`;
+            const [proof]=await tx.$queryRaw<Array<{access_epoch:number;target_snapshot:AccessSnapshot}>>`
+                SELECT access_epoch,target_snapshot FROM mrnode_control.switch_preflight WHERE installation_id=${this.installationId}::uuid
+                AND catalog_revision=${row.catalog.revision} AND source_id=${source.id} AND source_revision=${source.revision}
+                AND target_id=${target.id} AND target_revision=${target.revision}`;
+            return !!authority?.complete&&!!proof&&isRecoveryCoverageComplete(authority.coverage_version,authority.coverage_mask)&&
+                proof.access_epoch===authority.access_epoch&&compareRecoveryAccess(proof.target_snapshot,{
+                    snapshot:authority.snapshot,epoch:authority.access_epoch,complete:true,independentlyCollected:true},authority.access_epoch)==='ready';
+        });}catch{return false;}
+    }
+
     /** Durably claim one exact audited step. No time-based expiry or takeover:
      * a process may have changed the provider before it lost its connection. */
     async claimSwitchStep(operationId: string, expectedRevision: number) {
