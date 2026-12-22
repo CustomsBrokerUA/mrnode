@@ -2,7 +2,7 @@ import { notFound } from 'next/navigation';
 import { currentDatabaseBackupOwner } from '@/lib/admin-database-backup/owner-access';
 import { readDatabaseBackupInventory } from '@/lib/admin-database-backup/inventory-access';
 import { DatabaseBackupScreen } from './screen';
-import {runtimeDownloadIntent} from '@/lib/admin-database-backup/runtime-download';
+import {runtimeDownloadIntent} from '@/lib/admin-database-backup/runtime-download-intent';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';

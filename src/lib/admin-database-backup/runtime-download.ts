@@ -6,24 +6,12 @@ import {createBackupProofClient} from './backup-proof-transport';
 import {createBackupBindingProofResolver} from './backup-binding-proof';
 import {createPostgresBackupLeaseAcquirer} from './postgres-backup-lease';
 import {PostgresBackupAttemptWindow} from './reauth-window';
-import {submitProtectedBackupCommand} from './backup-reauth';
-import {currentDatabaseBackupOwner} from './owner-access';
 import {createBackupDownloadController} from './download-controller';
-import type {RegistryView} from './control-registry';
 
 let runtime:{fingerprint:string;handler:ReturnType<typeof createBackupDownloadController>}|undefined;
 
-/** Only public-safe exact active intent for the owner-only page. No secrets or
- * provider/connection metadata returned to React or the browser. */
-export function runtimeDownloadIntent(inventory:RegistryView|null){
-    const config=parseRuntimeDownloadConfig(process.env);
-    if(!config||!inventory||inventory.operation||inventory.revision!==inventory.catalog.revision||
-        inventory.catalog.activeDatabaseId!==config.target.entryId)return null;
-    const entry=inventory.catalog.entries.find(e=>e.id===config.target.entryId&&e.managed&&e.state==='active'&&e.revision===config.target.entryRevision);
-    return entry?{kind:'download' as const,activeDatabaseId:entry.id,catalogRevision:inventory.catalog.revision}:null;
-}
-
-function handler(){
+async function handler(currentDatabaseBackupOwner:typeof import('./owner-access').currentDatabaseBackupOwner){
+    const {submitProtectedBackupCommand}=await import('./backup-reauth');
     const config=parseRuntimeDownloadConfig(process.env);
     if(!config)return null;
     const fingerprint=createHash('sha256').update(JSON.stringify([
@@ -54,8 +42,9 @@ const deny=(status:number)=>new Response(null,{status,headers:{'Cache-Control':'
 export async function handleRuntimeBackupDownload(request:Request):Promise<Response>{
     if(process.env.MRNODE_DATABASE_BACKUP_UI_ENABLED!=='1'||process.env.MRNODE_DATABASE_BACKUP_DOWNLOAD_ENABLED!=='1')return deny(404);
     try{
+        const {currentDatabaseBackupOwner}=await import('./owner-access');
         if(!await currentDatabaseBackupOwner())return deny(403);
-        const run=handler();
+        const run=await handler(currentDatabaseBackupOwner);
         return run?await run(request):deny(503);
     }catch{return deny(503);}
 }

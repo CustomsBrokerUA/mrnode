@@ -339,7 +339,10 @@ jobs:
       - name: Install PostgreSQL fixture binaries
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq postgresql-16
+          sudo apt-get install -y -qq postgresql-16 postgresql-client-16 age
+          for tool in pg_dump pg_restore; do
+            sudo ln -sfn "/usr/lib/postgresql/16/bin/$tool" "/usr/bin/$tool"
+          done
       - name: Rehearse access snapshots and rollback guards with no connections
         env:
           MRNODE_SYNTHETIC_HANDOFF: '1'
@@ -365,3 +368,8 @@ jobs:
         env:
           MRNODE_SYNTHETIC_NEXT_LAUNCH: '1'
         run: npx --no-install vitest run src/lib/admin-database-backup/runtime-next-launch.local.integration.test.ts
+      - name: Rehearse real owner runtime download over isolated TLS
+        env:
+          MRNODE_SYNTHETIC_HANDOFF: '1'
+          MRNODE_TEST_POSTGRES_BIN: /usr/lib/postgresql/16/bin
+        run: bash test-support/backup-private/runtime-download-route-local.sh

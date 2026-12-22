@@ -4,7 +4,8 @@ const f=vi.hoisted(()=>({owner:vi.fn(),config:vi.fn()}));
 vi.mock('./owner-access',()=>({currentDatabaseBackupOwner:f.owner}));
 vi.mock('./runtime-download-config',()=>({parseRuntimeDownloadConfig:f.config}));
 vi.mock('./backup-reauth',()=>({submitProtectedBackupCommand:vi.fn()}));
-import {handleRuntimeBackupDownload,runtimeDownloadIntent} from './runtime-download';
+import {handleRuntimeBackupDownload} from './runtime-download';
+import {runtimeDownloadIntent} from './runtime-download-intent';
 afterEach(()=>{vi.unstubAllEnvs();vi.clearAllMocks();});
 const request=()=>new Request('https://app.invalid/api/admin/backups/download',{method:'POST'});
 it('keeps the real route disabled by default, no session or configuration read',async()=>{
