@@ -182,6 +182,7 @@ jobs:
           printf 'CREATE DATABASE mrnode_control_test;\n' | npx --no-install prisma db execute --url "postgresql://audit@$addr/postgres" --stdin
           url="postgresql://audit@$addr/mrnode_control_test"
           npx --no-install prisma db execute --url "$url" --file ops/database-control/001_registry.sql
+          npx --no-install prisma db execute --url "$url" --file ops/database-control/006_switch_step_claims.sql
           npx --no-install prisma db execute --url "$url" --file ops/database-control/002_reauth_window.sql
           result="$(mktemp)"
           MRNODE_CONTROL_TEST_DB=1 MRNODE_CONTROL_TEST_URL="$url" npx --no-install vitest run \
@@ -205,6 +206,7 @@ jobs:
           printf '%s\n' 'CREATE DATABASE mrnode_rehearsal_control;' 'CREATE DATABASE mrnode_rehearsal_a;' 'CREATE DATABASE mrnode_rehearsal_b;' |
             fixture psql -X -v ON_ERROR_STOP=1 -U audit -d postgres
           fixture psql -X -v ON_ERROR_STOP=1 -U audit -d mrnode_rehearsal_control < ops/database-control/001_registry.sql
+          fixture psql -X -v ON_ERROR_STOP=1 -U audit -d mrnode_rehearsal_control < ops/database-control/006_switch_step_claims.sql
           fixture psql -X -v ON_ERROR_STOP=1 -U audit -d mrnode_rehearsal_control < ops/database-control/002_reauth_window.sql
           fixture psql -X -v ON_ERROR_STOP=1 -U audit -d mrnode_rehearsal_a < test-support/database-switch-fixture.sql
           fixture pg_dump -U audit --format=custom --no-owner --no-acl mrnode_rehearsal_a |
@@ -278,6 +280,7 @@ jobs:
           sql 'CREATE DATABASE mrnode_admin_flow_b'
           sql 'CREATE DATABASE mrnode_admin_flow_spare'
           fixture psql -X -v ON_ERROR_STOP=1 -U audit -d mrnode_admin_flow_control < ops/database-control/001_registry.sql
+          fixture psql -X -v ON_ERROR_STOP=1 -U audit -d mrnode_admin_flow_control < ops/database-control/006_switch_step_claims.sql
           fixture psql -X -v ON_ERROR_STOP=1 -U audit -d mrnode_admin_flow_control < ops/database-control/002_reauth_window.sql
           fixture psql -X -v ON_ERROR_STOP=1 -U audit -d mrnode_admin_flow_control < ops/database-control/003_permanent_promotion_audit.sql
           fixture psql -X -v ON_ERROR_STOP=1 -U audit -d mrnode_admin_flow_control < ops/database-control/004_recovery_authority.sql

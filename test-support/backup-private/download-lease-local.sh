@@ -29,6 +29,7 @@ for inst in source other; do
   printf 'GRANT EXECUTE ON FUNCTION pg_control_system() TO qa_identity;\n' | run "$inst" qa_physical
 done
 sed '/^[[:space:]]*$/d' ops/database-control/001_registry.sql | run control qa_control
+sed '/^[[:space:]]*$/d' ops/database-control/006_switch_step_claims.sql | run control qa_control
 run control qa_control <<'SQL'
 CREATE ROLE qa_download LOGIN PASSWORD 'fixture-local-only';
 CREATE ROLE qa_reader LOGIN PASSWORD 'fixture-local-only';
@@ -38,6 +39,8 @@ GRANT SELECT ON mrnode_control.registry TO qa_download,qa_reader,qa_switch;
 GRANT UPDATE (revision) ON mrnode_control.registry TO qa_download;
 GRANT UPDATE (revision,catalog,operation_id,operation) ON mrnode_control.registry TO qa_switch;
 GRANT INSERT ON mrnode_control.switch_audit TO qa_switch;
+GRANT SELECT,INSERT ON mrnode_control.switch_step_claim TO qa_switch;
+GRANT UPDATE(completed_at,deployment_id) ON mrnode_control.switch_step_claim TO qa_switch;
 INSERT INTO mrnode_control.registry(installation_id,revision,catalog) VALUES ('1ff4eff6-e926-46c8-a967-5f6901de50b9',4,'{"revision":4,"activeDatabaseId":"source","entries":[{"id":"source","label":"Synthetic source","revision":4,"state":"active","managed":true,"retentionHold":false},{"id":"restored","label":"Synthetic target","revision":4,"state":"restored","managed":true,"retentionHold":false}]}');
 SQL
 for spec in control:38531 source:38532 other:38533; do
@@ -45,4 +48,4 @@ for spec in control:38531 source:38532 other:38533; do
     "$pg/pg_ctl" -D "$root/$inst" -o "-h 127.0.0.1 -p $port -c unix_socket_directories=" -l "$root/$inst-server.log" -w start
     started="$inst $started"
 done
-env -i PATH="$PATH" HOME="$root" MRNODE_LOCAL_DOWNLOAD_LEASE_FIXTURE=1 timeout 35 node_modules/.bin/vitest run src/lib/admin-database-backup/download-lease.local.integration.test.ts
+env -i PATH="$PATH" HOME="$root" MRNODE_LOCAL_DOWNLOAD_LEASE_FIXTURE=1 timeout 35 node_modules/.bin/vitest run src/lib/admin-database-backup/download-lease.local.integration.test.ts src/lib/admin-database-backup/switch-operator.local.integration.test.ts

@@ -229,26 +229,89 @@ export class PostgresControlRegistry {
         });
     }
 
+    /** Durably claim one exact audited step. No time-based expiry or takeover:
+     * a process may have changed the provider before it lost its connection. */
+    async claimSwitchStep(operationId: string, expectedRevision: number) {
+        if (!z.uuid().safeParse(operationId).success || !rev.safeParse(expectedRevision).success) return null;
+        return this.control.$transaction(async tx => {
+            const row = await this.lock(tx);
+            if (!row?.operation || row.operation.id !== operationId || row.revision !== expectedRevision ||
+                row.operation.state.phase === 'needs-recovery') return null;
+            const state = row.operation.state;
+            const [previous] = await tx.$queryRaw<Array<{ deployment_id: string | null }>>`
+                SELECT deployment_id FROM mrnode_control.switch_step_claim
+                WHERE installation_id=${this.installationId}::uuid AND operation_id=${operationId}::uuid
+                  AND revision=${expectedRevision - 1} AND completed_at IS NOT NULL
+            `;
+            if (state.phase !== 'freeze' && !previous) return null;
+            const claimId = randomUUID();
+            const inserted = await tx.$executeRaw`
+                INSERT INTO mrnode_control.switch_step_claim(installation_id,operation_id,revision,claim_id,phase)
+                VALUES (${this.installationId}::uuid,${operationId}::uuid,${expectedRevision},${claimId}::uuid,${state.phase})
+                ON CONFLICT (installation_id,operation_id,revision) DO NOTHING
+            `;
+            return inserted === 1 ? { claimId, state, previousDeploymentId: previous?.deployment_id ?? null } : null;
+        });
+    }
+
+    /** Record only the exact completed claim, atomically with the registry/audit.
+     * A lost response or invalid receipt cannot restart an external phase. */
+    async completeClaimedSwitchStep(operationId: string, claimId: string,
+        event: DeploymentObservation, deploymentId: string | null): Promise<SwitchState | null> {
+        if (!z.uuid().safeParse(operationId).success || !z.uuid().safeParse(claimId).success ||
+            !eventSchema.safeParse(event).success ||
+            (deploymentId !== null && !z.string().min(1).max(200).safeParse(deploymentId).success)) return null;
+        return this.control.$transaction(async tx => {
+            const row = await this.lock(tx);
+            if (!row?.operation || row.operation.id !== operationId || row.revision !== event.revision) return null;
+            const [claim] = await tx.$queryRaw<Array<{ claim_id: string; phase: string; completed: boolean }>>`
+                SELECT claim_id,phase,completed_at IS NOT NULL AS completed
+                FROM mrnode_control.switch_step_claim
+                WHERE installation_id=${this.installationId}::uuid AND operation_id=${operationId}::uuid AND revision=${event.revision}
+            `;
+            if (!claim || claim.claim_id !== claimId || claim.phase !== row.operation.state.phase || claim.completed) return null;
+            const next = await this.applyObservation(tx, row, operationId, event);
+            if (!next) return null;
+            const changed = await tx.$executeRaw`
+                UPDATE mrnode_control.switch_step_claim SET completed_at=clock_timestamp(),deployment_id=${deploymentId}
+                WHERE installation_id=${this.installationId}::uuid AND claim_id=${claimId}::uuid AND completed_at IS NULL
+            `;
+            if (changed !== 1) throw new Error('Switch claim unavailable');
+            return next;
+        });
+    }
+
+    /** Legacy isolated rehearsal only; the independent operator uses claims. */
     async recordObservation(operationId: string, event: DeploymentObservation): Promise<SwitchState | null> {
         if (!z.uuid().safeParse(operationId).success || !eventSchema.safeParse(event).success) return null;
         return this.control.$transaction(async tx => {
             const row = await this.lock(tx);
             if (!row?.operation || row.operation.id !== operationId) return null;
-            const next = advanceSwitch(row.operation.state, event);
-            if (!next || !rev.safeParse(next.revision).success) return null;
-            const done = next.phase === 'done';
-            const release = done || next.phase === 'rolled-back';
-            // Readable catalog only claims promotion when the worker confirms
-            // writes opened. Before then the operation shows live transition.
-            const catalog = done ? {
-                revision: next.revision, activeDatabaseId: next.targetId,
-                entries: row.catalog.entries.map(entry => entry.id === next.originalId
-                    ? { ...entry, state: 'retired' as const, revision: next.revision, retentionHold: true }
-                    : entry.id === next.targetId
-                        ? { ...entry, state: 'active' as const, revision: next.revision } : entry),
-            } : row.catalog;
-            await this.write(tx, row, catalog, operationId, next, release);
-            return next;
+            const claimed = await tx.$queryRaw<Array<{ exists: boolean }>>`
+                SELECT EXISTS(SELECT 1 FROM mrnode_control.switch_step_claim
+                    WHERE installation_id=${this.installationId}::uuid AND operation_id=${operationId}::uuid) AS exists
+            `;
+            if (claimed[0]?.exists !== false) return null;
+            return this.applyObservation(tx, row, operationId, event);
         });
+    }
+
+    private async applyObservation(tx: Prisma.TransactionClient, row: RegistryView, operationId: string, event: DeploymentObservation) {
+        if (!row.operation || row.operation.id !== operationId) return null;
+        const next = advanceSwitch(row.operation.state, event);
+        if (!next || !rev.safeParse(next.revision).success) return null;
+        const done = next.phase === 'done';
+        const release = done || next.phase === 'rolled-back';
+        // Readable catalog only claims promotion when the worker confirms
+        // writes opened. Before then the operation shows live transition.
+        const catalog = done ? {
+            revision: next.revision, activeDatabaseId: next.targetId,
+            entries: row.catalog.entries.map(entry => entry.id === next.originalId
+                ? { ...entry, state: 'retired' as const, revision: next.revision, retentionHold: true }
+                : entry.id === next.targetId
+                    ? { ...entry, state: 'active' as const, revision: next.revision } : entry),
+        } : row.catalog;
+        await this.write(tx, row, catalog, operationId, next, release);
+        return next;
     }
 }
