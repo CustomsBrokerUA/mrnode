@@ -30,7 +30,9 @@ export default async function DashboardLayout({
         ? mobilePilot?.companyId
         : undefined;
 
-    if (userProfile) {
+    // This request-triggered background task is not started by instrumentation.
+    // Respect the same recovery pause before it can schedule any NBU work.
+    if (userProfile && process.env.MRNODE_RECOVERY_DISABLE_SCHEDULED_WORKERS !== '1') {
         const now = new Date();
         const dayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
         if (lastExchangeRatesSyncDayKey !== dayKey) {

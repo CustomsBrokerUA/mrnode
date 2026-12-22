@@ -126,6 +126,9 @@ export async function syncExchangeRatesLast3Years(
  * @returns Кількість доданих курсів
  */
 export async function syncMissingExchangeRates(): Promise<number> {
+    // Recovery startup also pauses automatic request-triggered synchronization.
+    // Explicit rate lookup remains separate; do not change normal operation.
+    if (process.env.MRNODE_RECOVERY_DISABLE_SCHEDULED_WORKERS === '1') return 0;
     const endDate = new Date();
     const startDate = new Date();
     startDate.setDate(endDate.getDate() - 30); // Перевіряємо останні 30 днів
