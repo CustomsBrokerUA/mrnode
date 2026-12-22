@@ -258,7 +258,7 @@ it('keeps the mobile archive filters and scopes suggestions to the selected comp
         activeCompanyId={companyIds[0]} archiveFormPilot archiveReturnUserId="fixture-owner" /></main>);
     fireEvent.click(await screen.findByRole('button', { name: /^Фільтр компаній:/ }));
     const companies = within(screen.getByRole('dialog', { name: 'Фільтр компаній' }));
-    fireEvent.click(companies.getByRole('button', { name: 'Всі', exact: true }));
+    fireEvent.click(companies.getByRole('button', { name: 'Всі' }));
     fireEvent.click(companies.getByRole('button', { name: 'Закрити вибір компаній' }));
 
     fireEvent.click(screen.getByRole('button', { name: /^Фільтри/ }));
@@ -345,8 +345,8 @@ it('disables Excel until the archive company scope is ready', async () => {
     mocks.page.mockResolvedValue({ declarations: [record], total: 1, totalPages: 1 });
     mocks.excelPreference.mockResolvedValue({ ok: true, storage: 'browser', preset: null });
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ found: 1, ready: 1, skipped: 0 })));
-    vi.spyOn(HTMLDialogElement.prototype, 'showModal').mockImplementation(function () { this.open = true; });
-    vi.spyOn(HTMLDialogElement.prototype, 'close').mockImplementation(function () { this.open = false; });
+    vi.spyOn(HTMLDialogElement.prototype, 'showModal').mockImplementation(function (this: HTMLDialogElement) { this.open = true; });
+    vi.spyOn(HTMLDialogElement.prototype, 'close').mockImplementation(function (this: HTMLDialogElement) { this.open = false; });
 
     render(<main><Archive declarations={[record]} total={1} totalPages={1} activeCompanyId={record.companyId}
         archiveFormPilot archiveFormRollout archiveReturnUserId="fixture-owner" /></main>);
@@ -431,7 +431,7 @@ it('names and submits the explicitly selected company for deletion by period', a
     expect(dialog.getByText('Компанія Б')).toBeVisible();
     fireEvent.change(dialog.getByLabelText('Дата початку'), { target: { value: '2026-12-01' } });
     fireEvent.change(dialog.getByLabelText('Дата кінця'), { target: { value: '2026-12-02' } });
-    fireEvent.click(dialog.getByRole('button', { name: 'Видалити', exact: true }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Видалити' }));
     await waitFor(() => expect(mocks.deletePeriod).toHaveBeenCalledWith(new Date('2026-12-01'), new Date('2026-12-02'), other.id));
     expect(approve).toHaveBeenCalledWith(expect.stringContaining('Компанія Б'));
 });
@@ -548,3 +548,4 @@ it('waits for the archive selection, exports that scope, and never falls back to
     expect(exportButton).toBeDisabled();
     expect(mocks.page.mock.calls.every(args => args[6]?.length && args[7] === true)).toBe(true);
 });
+

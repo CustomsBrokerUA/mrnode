@@ -13,6 +13,7 @@ describe('Archive Utils', () => {
         xmlData: null,
         date: new Date(),
         updatedAt: new Date(),
+        companyId: 'fixture-company',
         summary: null,
         rawData: {
           MRN: 'MRN123',
@@ -152,3 +153,4 @@ describe('Archive Utils', () => {
     });
   });
 });
+
