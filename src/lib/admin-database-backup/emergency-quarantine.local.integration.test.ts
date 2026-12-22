@@ -19,6 +19,8 @@ import {PostgresEmergencyReapproval} from './emergency-reapproval-registry';
 import {emergencyReapprovalBytes,reapprovalDigest,reapprovalCommitment,reapprovalEvidenceBytes,type EmergencyReapprovalDecision,type IndependentReapprovalEvidence} from './emergency-reapproval-policy';
 import {applyEmergencyReapproval} from './emergency-reapproval-target';
 import {createEmergencyReapprovalWorkflow} from './emergency-reapproval-workflow';
+import {inspectEmergencyLaunchReadiness} from './emergency-launch-readiness';
+import {GOOGLE_ADMIN_EMAIL} from '../google-auth-policy';
 import {requestOfflineQuarantine} from '../../../scripts/mrnode-offline-owner.mjs';
 const enabled=process.env.MRNODE_LOCAL_DOWNLOAD_LEASE_FIXTURE==='1';
 const exe=promisify(execFile);
@@ -48,6 +50,7 @@ it.runIf(enabled)('signed emergency quarantine of separate restored data denies 
         const [targetPhysical]=await target.$queryRaw<Array<{id:string}>>`SELECT system_identifier::text AS id FROM pg_control_system()`;
         expect(targetPhysical.id).not.toBe(oldPhysical.id);
         const u=await target.user.create({data:{id:'old-owner',email:'old-owner@example.invalid',role:'ADMIN',passwordHash:'fictional-password-hash',sessionVersion:12}});
+        const currentOperator=await target.user.create({data:{id:ownerId,email:GOOGLE_ADMIN_EMAIL,role:'ADMIN',passwordHash:'fictional-operator',sessionVersion:20}});
         const v=await target.user.create({data:{id:'revoked-owner',email:'revoked@example.invalid',role:'MANAGER',passwordHash:'fictional-other',sessionVersion:2}});
         const c=await target.company.create({data:{id:'fictional-company',name:'Fictional company',edrpou:'12345678',customsToken:'fictional-encrypted-token'}});
         const unrelated=await target.company.create({data:{id:'unrelated-company',name:'Unrelated fictional company',edrpou:'87654321'}});
@@ -81,7 +84,7 @@ it.runIf(enabled)('signed emergency quarantine of separate restored data denies 
         await other.$executeRawUnsafe(`ALTER ROLE "${runtimeRole}" LOGIN`);
         expect(await quarantineEmergencyTarget({db:target,claim:badClaim,signal:signaled,proveTarget:async()=>physical})).toBeNull();
         await other.$executeRawUnsafe(`ALTER ROLE "${runtimeRole}" NOLOGIN`);
-        expect(await target.user.count({where:{passwordHash:{not:null}}})).toBe(2);
+        expect(await target.user.count({where:{passwordHash:{not:null}}})).toBe(3);
         const effect=vi.fn(async (claim,signal)=>quarantineEmergencyTarget({db:target,claim,signal,proveTarget:async()=>physical}));
         const workflow=createEmergencyQuarantineWorkflow({registry,quarantine:effect});
         const handler=createOfflineOwnerGateway({auth,registry:new PostgresControlRegistry(offline,installationId),quarantineIsolated:workflow,emergencyStatus:()=>registry.status()});
@@ -92,7 +95,7 @@ it.runIf(enabled)('signed emergency quarantine of separate restored data denies 
         expect(await registry.claim(challenge)).toBeNull(); // not consumed
         const wrong=generateKeyPairSync('ed25519');
         expect((await http('authorize',{challenge,signature:sign(null,ownerRecoveryBytes(challenge),wrong.privateKey).toString('base64')})).status).toBe(403);
-        expect(effect).not.toHaveBeenCalled();expect(await target.user.count({where:{passwordHash:{not:null}}})).toBe(2);
+        expect(effect).not.toHaveBeenCalled();expect(await target.user.count({where:{passwordHash:{not:null}}})).toBe(3);
         keyRoot=await mkdtemp(join(tmpdir(),'mrnode-quarantine-key-'));const privatePath=join(keyRoot,'owner.pem');
         await writeFile(privatePath,keys.privateKey.export({type:'pkcs8',format:'pem'}),{mode:0o600,flag:'wx'});
         const result=await requestOfflineQuarantine({privatePath,operatorOrigin:'https://operator.fixture.invalid',installationId,receiptId,
@@ -102,7 +105,7 @@ it.runIf(enabled)('signed emergency quarantine of separate restored data denies 
         expect((await http('authorize',proof)).status).toBe(403);expect(effect).toHaveBeenCalledOnce();expect(await registry.claim(challenge)).toBeNull();
         const owner=await target.user.findUniqueOrThrow({where:{id:u.id}});expect(owner).toMatchObject({passwordHash:null,sessionVersion:13,role:'BROKER',companyId:null,activeCompanyId:null});
         expect(owner.recoveryLockedAt).toBeInstanceOf(Date);
-        expect(await target.user.count({where:{recoveryLockedAt:{not:null}}})).toBe(2);
+        expect(await target.user.count({where:{recoveryLockedAt:{not:null}}})).toBe(3);
         expect(await target.company.count({where:{recoveryLockedAt:{not:null}}})).toBe(2);
         await expect(target.user.update({where:{id:u.id},data:{passwordHash:'ordinary-reset'}})).rejects.toThrow();
         await expect(target.company.update({where:{id:c.id},data:{isActive:true}})).rejects.toThrow();
@@ -115,7 +118,7 @@ it.runIf(enabled)('signed emergency quarantine of separate restored data denies 
         expect((await target.declarationComment.findUniqueOrThrow({where:{id:'fictional-comment'}})).text).toBe('fictional private comment');
         expect(await source.$queryRaw`SELECT id FROM qa_quarantine_source_probe WHERE id=${restoreId}`).toEqual([{id:restoreId}]);
         const [record]=await control.$queryRaw<Array<{emergency_evidence:unknown;verified:boolean;completed:boolean}>>`SELECT emergency_evidence,emergency_verified_at IS NOT NULL AS verified,completed_at IS NOT NULL AS completed FROM mrnode_control.restore_request WHERE restore_id=${restoreId}::uuid`;
-        expect(record).toMatchObject({verified:true,completed:false,emergency_evidence:{requiresReapproval:true,records:{accounts:2,companies:2,memberships:3,declarations:1,comments:1}}});
+        expect(record).toMatchObject({verified:true,completed:false,emergency_evidence:{requiresReapproval:true,records:{accounts:3,companies:2,memberships:3,declarations:1,comments:1}}});
         expect(JSON.stringify(record)).not.toMatch(/fictional declaration|fictional private|fictional-password|old-owner@example/);
         const normal=new PostgresRestoreRequests(ordinary,installationId);
         expect(await normal.pendingTarget(reservation)).toBeNull();
@@ -180,6 +183,29 @@ it.runIf(enabled)('signed emergency quarantine of separate restored data denies 
         expect(ledger).toHaveLength(2);expect(ledger.every(x=>!!x.verified_at)).toBe(true);
         expect(JSON.stringify(ledger)).not.toContain(email);expect(JSON.stringify(ledger)).not.toContain(passwordHash);
         expect((await new PostgresControlRegistry(offline,installationId).read())?.catalog).toEqual(catalog);
+        const readiness=()=>inspectEmergencyLaunchReadiness({db:target,readIndependentApprovals:()=>reapproval.verifiedSnapshot(restoreId,qr.claim_id),
+            proveTarget:async()=>physical,signal:signaled});
+        expect(await readiness()).toBeNull(); // registered operator has not yet independently re-enrolled
+        const ownerScope=fresh('system-owner'),ownerPassword=await bcrypt.hash('fictional-new-system-owner-password',10);
+        const admin:EmergencyReapprovalDecision={...base,...ownerScope,kind:'owner-account',accountId:currentOperator.id,
+            emailCommitment:reapprovalCommitment(ownerScope.decisionId,'email',GOOGLE_ADMIN_EMAIL),
+            credentialCommitment:reapprovalCommitment(ownerScope.decisionId,'fresh-credential',ownerPassword)};
+        expect(await reapproval.claim({...admin,kind:'account'},signed({...admin,kind:'account'}),attest({...admin,kind:'account'}))).toBeNull();
+        expect(await reapprove(admin,signed(admin),{email:GOOGLE_ADMIN_EMAIL,passwordHash:ownerPassword},signaled)).toMatchObject({status:'reapproved',activeConnectionChanged:false});
+        const ready=await readiness();expect(ready).toMatchObject({approvedAccounts:2,lockedAccounts:1,approvedMemberships:1,declarations:1,comments:1,
+            readyForSeparateReleaseAuthorization:true,runtimeStillClosed:true,requiresSourceFenceAndSecretRotation:true});
+        // Privileged fixture-only tampering must be detected even if a later
+        // operator accidentally bypasses the normal reapproval path.
+        await target.user.update({where:{id:u.id},data:{email:'unexpected@example.invalid'}});
+        expect(await readiness()).toBeNull();
+        await target.user.update({where:{id:u.id},data:{email}});
+        await target.userCompany.update({where:{userId_companyId:{userId:u.id,companyId:c.id}},data:{role:'VIEWER'}});
+        expect(await readiness()).toBeNull();
+        await target.userCompany.update({where:{userId_companyId:{userId:u.id,companyId:c.id}},data:{role:'OWNER'}});
+        await target.company.update({where:{id:c.id},data:{customsToken:'fictional-unapproved-token'}});
+        expect(await readiness()).toBeNull();
+        await target.company.update({where:{id:c.id},data:{customsToken:null}});
+        expect(await readiness()).toMatchObject({approvalDigest:ready?.approvalDigest,runtimeStillClosed:true});
         // Ordinary candidate registration is still forbidden.
         expect(await normal.pendingTarget(reservation)).toBeNull();
         // Test only: deliberately LOGIN-enable the exact synthetic runtime role.

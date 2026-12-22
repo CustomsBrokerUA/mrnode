@@ -1,11 +1,17 @@
 import 'server-only';
-import type {KeyObject} from 'node:crypto';
+import {createHash,createPublicKey,type KeyObject} from 'node:crypto';
 import type {PrismaClient} from '@prisma/client';
+import {ownerRecoveryKeyFingerprint} from './offline-owner-recovery';
 import {lockBackupRegistryView} from './control-registry';
 import {emergencyClaimScope,type EmergencyQuarantineClaim} from './emergency-quarantine-registry';
 import {readEmergencyReapproval,verifyReapprovalSignature,reapprovalDigest,verifyIndependentReapprovalEvidence,type EmergencyReapprovalDecision,type SignedIndependentReapprovalEvidence} from './emergency-reapproval-policy';
 export type EmergencyReapprovalClaim={decision:EmergencyReapprovalDecision;decisionDigest:string;quarantine:EmergencyQuarantineClaim;registeredOwnerId:string};
 type Owner={owner_id:string;key_fingerprint:string;public_key:string;generation:number;active:boolean};
+export type VerifiedEmergencyReapproval={decision:EmergencyReapprovalDecision;decisionDigest:string;targetEvidenceDigest:string};
+export type EmergencyReapprovalSnapshot={quarantine:EmergencyQuarantineClaim;registeredOwnerId:string;quarantineDigest:string;approvals:VerifiedEmergencyReapproval[];approvalDigest:string};
+export function emergencyApprovalDigest(approvals:VerifiedEmergencyReapproval[]){
+    return createHash('sha256').update(JSON.stringify(['MRNODE_EMERGENCY_APPROVED_SET_V1',approvals.map(a=>[a.decision.decisionId,a.decisionDigest,a.targetEvidenceDigest]).sort((a,b)=>a[0].localeCompare(b[0]))])).digest('hex');
+}
 type Restored={source_entry_id:string;target_entry_id:string;target_resource:string;target_database:string;ciphertext_sha256:string;emergency_challenge_id:string;emergency_evidence:{identityDigest?:string}};
 /** Independent control DB; must have only narrowly scoped reapproval permissions.
  * Signed approvals never update the catalog or authorize runtime traffic. */
@@ -41,6 +47,44 @@ export class PostgresEmergencyReapproval {
                 VALUES(${d.decisionId}::uuid,${d.installationId}::uuid,${d.restoreId}::uuid,${d.claimId}::uuid,${digest},${JSON.stringify(d)}::jsonb,${independent.fingerprint},${independent.receiptDigest},${d.kind},${d.accountId},${d.kind==='company-access'?d.companyId:null})
                 ON CONFLICT DO NOTHING`;
             return changed===1?{decision:d,decisionDigest:digest,quarantine:q,registeredOwnerId:owner.owner_id}:null;
+        });}catch{return null;}
+    }
+    /** Read-only complete approval ledger, while the candidate is still not
+     * in the normal catalog. Any pending decision or owner key change blocks
+     * readiness. The target independently checks each commitment and marker. */
+    async verifiedSnapshot(restoreId:string,claimId:string):Promise<EmergencyReapprovalSnapshot|null>{
+        try{return await this.control.$transaction(async tx=>{
+            const v=await lockBackupRegistryView(tx,this.installationId);
+            if(!v||v.operation||v.revision!==v.catalog.revision)return null;
+            const [owner]=await tx.$queryRaw<Owner[]>`SELECT owner_id,key_fingerprint,public_key,generation,active FROM mrnode_control.owner_recovery_identity WHERE installation_id=${this.installationId}::uuid`;
+            if(!owner?.active||ownerRecoveryKeyFingerprint(createPublicKey(owner.public_key))!==owner.key_fingerprint)return null;
+            const verifierFingerprint=ownerRecoveryKeyFingerprint(typeof this.evidencePublicKey==='string'?createPublicKey(this.evidencePublicKey):this.evidencePublicKey);
+            if(verifierFingerprint===owner.key_fingerprint)return null;
+            const [r]=await tx.$queryRaw<Array<Restored&{receipt_id:string}>>`SELECT receipt_id::text,source_entry_id,target_entry_id,target_resource,target_database,ciphertext_sha256,emergency_challenge_id::text,emergency_evidence
+                FROM mrnode_control.restore_request WHERE installation_id=${this.installationId}::uuid AND restore_id=${restoreId}::uuid AND emergency_claim_id=${claimId}::uuid
+                AND catalog_revision=${v.revision} AND owner_id=${'offline:'+owner.key_fingerprint} AND session_version=${owner.generation}
+                AND emergency_verified_at IS NOT NULL AND completed_at IS NULL`;
+            if(!r||!r.emergency_evidence.identityDigest||r.source_entry_id!==v.catalog.activeDatabaseId||v.catalog.entries.some(e=>e.id===r.target_entry_id))return null;
+            const q=emergencyClaimScope({installationId:this.installationId,claimId,challengeId:r.emergency_challenge_id,restoreId,receiptId:r.receipt_id,catalogRevision:v.revision,
+                sourceEntryId:r.source_entry_id,targetEntryId:r.target_entry_id,targetResource:r.target_resource,targetDatabase:r.target_database,restoreRole:'mrnode_restore_role_'+restoreId.replace(/-/g,'').slice(0,16),
+                ciphertextSha256:r.ciphertext_sha256,keyGeneration:owner.generation,ownerFingerprint:owner.key_fingerprint});
+            if(!q)return null;
+            const rows=await tx.$queryRaw<Array<{decision:unknown;decision_digest:string;target_evidence_digest:string|null;verified_at:Date|null;verification_key_fingerprint:string}>>`
+                SELECT decision,decision_digest,target_evidence_digest,verified_at,verification_key_fingerprint FROM mrnode_control.emergency_reapproval
+                WHERE installation_id=${this.installationId}::uuid AND restore_id=${restoreId}::uuid AND claim_id=${claimId}::uuid ORDER BY started_at`;
+            const approvals:VerifiedEmergencyReapproval[]=[];
+            for(const row of rows){
+                const d=readEmergencyReapproval(row.decision);
+                if(!d||d.installationId!==q.installationId||d.claimId!==q.claimId||d.restoreId!==q.restoreId||d.receiptId!==q.receiptId||d.catalogRevision!==q.catalogRevision||
+                    d.keyGeneration!==q.keyGeneration||d.quarantineDigest!==r.emergency_evidence.identityDigest||reapprovalDigest(d)!==row.decision_digest||
+                    row.verification_key_fingerprint!==verifierFingerprint||!row.verified_at||!row.target_evidence_digest||!/^[a-f0-9]{64}$/.test(row.target_evidence_digest))return null;
+                approvals.push({decision:d,decisionDigest:row.decision_digest,targetEvidenceDigest:row.target_evidence_digest});
+            }
+            // Must regain the separate registered system owner, not an arbitrary
+            // historical administrator. Each grant has a prior account approval.
+            if(approvals.filter(x=>x.decision.kind==='owner-account'&&x.decision.accountId===owner.owner_id).length!==1)return null;
+            for(const {decision:d} of approvals)if(d.kind==='company-access'&&!approvals.some(a=>a.decision.kind!=='company-access'&&a.decision.accountId===d.accountId&&a.decision.decisionId===d.accountApprovalId))return null;
+            return {quarantine:q,registeredOwnerId:owner.owner_id,quarantineDigest:r.emergency_evidence.identityDigest,approvals,approvalDigest:emergencyApprovalDigest(approvals)};
         });}catch{return null;}
     }
     async markVerified(c:EmergencyReapprovalClaim,proof:{decisionId:string;decisionDigest:string;targetEvidenceDigest:string;checkedAtMs:number}){

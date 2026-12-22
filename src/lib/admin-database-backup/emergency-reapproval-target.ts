@@ -15,7 +15,7 @@ const freshHash=/^\$2[ab]\$1[0-4]\$[./A-Za-z0-9]{53}$/;
  * Trusted operator supplies material from independently verified flow; this
  * implementation does not itself collect a password or contact users. */
 export type FreshAccountMaterial={email:string;passwordHash:string};
-async function gatedTarget(tx:Tx,c:EmergencyReapprovalClaim,p:EmergencyTargetProof){
+export async function assertReapprovalTargetClosed(tx:Tx,c:{quarantine:EmergencyReapprovalClaim['quarantine'];decision:{quarantineDigest:string}},p:EmergencyTargetProof){
     await assertEmergencyPhysicalGuard(tx,c.quarantine,p);
     const [marker]=await tx.$queryRaw<Array<{identity_digest:string;requires_reapproval:boolean;requires_auth_secret_rotation:boolean}>>`SELECT identity_digest,requires_reapproval,requires_auth_secret_rotation
         FROM mrnode_recovery_quarantine.marker WHERE claim_id=${c.quarantine.claimId}::uuid AND restore_id=${c.quarantine.restoreId}::uuid`;
@@ -61,9 +61,9 @@ export async function applyEmergencyReapproval(input:{db:Pick<PrismaClient,'$tra
         // Idempotence is deliberately NOT automatic. The control claim exists
         // before the target side effect; a lost receipt requires reconciliation.
         const result=await input.db.$transaction(async tx=>{
-            await gatedTarget(tx,c,p);
+            await assertReapprovalTargetClosed(tx,c,p);
             await tx.$executeRaw`LOCK TABLE "User", "Company", "UserCompany", "GoogleIdentity", "PasswordReset", "CompanyInvitation", "RegistrationChallenge", "Declaration", "DeclarationComment" IN ACCESS EXCLUSIVE MODE`;
-            await gatedTarget(tx,c,p);
+            await assertReapprovalTargetClosed(tx,c,p);
             const previous={declarations:await tx.declaration.count(),comments:await tx.declarationComment.count()};
             if(input.signal.aborted||d.expiresAt<=Date.now())throw stop();
             if(d.kind==='company-access'){
@@ -95,7 +95,7 @@ export async function applyEmergencyReapproval(input:{db:Pick<PrismaClient,'$tra
                     data:{recoveryLockedAt:null,email:material.email,passwordHash:material.passwordHash,sessionVersion:{increment:1}}});
                 if(unlocked.count!==1)throw stop();
             }
-            await gatedTarget(tx,c,p);
+            await assertReapprovalTargetClosed(tx,c,p);
             if(await tx.declaration.count()!==previous.declarations||await tx.declarationComment.count()!==previous.comments||input.signal.aborted)throw stop();
             const digest=createHash('sha256').update(JSON.stringify(['MRNODE_EMERGENCY_REAPPROVED_TARGET_V1',c.decisionDigest,d.quarantineDigest,d.decisionId,p.systemIdentifier])).digest('hex');
             const [row]=await tx.$queryRaw<Array<{applied_at:Date}>>`INSERT INTO mrnode_recovery_quarantine.reapproval(decision_id,decision_digest,claim_id,account_id,company_id,approval_kind,target_evidence_digest)
@@ -105,7 +105,7 @@ export async function applyEmergencyReapproval(input:{db:Pick<PrismaClient,'$tra
         const next=await input.proveTarget(q);
         if(!next||!validEmergencyTargetProof(q,next)||p.systemIdentifier!==next.systemIdentifier||p.runtimeRole!==next.runtimeRole||p.operatorRole!==next.operatorRole||input.signal.aborted)return null;
         return await input.db.$transaction(async tx=>{
-            await gatedTarget(tx,c,next);
+            await assertReapprovalTargetClosed(tx,c,next);
             const [m]=await tx.$queryRaw<Array<{target_evidence_digest:string}>>`SELECT target_evidence_digest FROM mrnode_recovery_quarantine.reapproval WHERE decision_id=${d.decisionId}::uuid
               AND decision_digest=${c.decisionDigest} AND claim_id=${d.claimId}::uuid AND account_id=${d.accountId} AND company_id IS NOT DISTINCT FROM ${d.kind==='company-access'?d.companyId:null}`;
             if(!m||m.target_evidence_digest!==result.targetEvidenceDigest||await tx.declaration.count()!==result.previous.declarations||
