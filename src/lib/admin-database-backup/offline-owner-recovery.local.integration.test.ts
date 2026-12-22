@@ -17,7 +17,7 @@ it.runIf(enabled)('offline owner proof remains independent of application DB, pu
         const publicKey=keys.publicKey.export({type:'spki',format:'pem'}).toString();
         await admin.$executeRaw`INSERT INTO mrnode_control.owner_recovery_identity(installation_id,owner_id,key_fingerprint,public_key,generation)
             VALUES(${id}::uuid,${owner},${ownerRecoveryKeyFingerprint(keys.publicKey)},${publicKey},1)`;
-        const req={installationId:id,purpose:'inspect' as const,nonce:randomBytes(32).toString('hex'),requestedAt:Date.now()};
+        const req={installationId:id,purpose:'inspect' as const,receiptId:null,nonce:randomBytes(32).toString('hex'),requestedAt:Date.now()};
         expect(await registry.issue(req,sign(null,ownerRecoveryIssueBytes(req),wrong.privateKey).toString('base64'))).toBeNull();
         const requestSignature=sign(null,ownerRecoveryIssueBytes(req),keys.privateKey).toString('base64');
         const challenge=await registry.issue(req,requestSignature);expect(challenge).not.toBeNull();
@@ -30,7 +30,7 @@ it.runIf(enabled)('offline owner proof remains independent of application DB, pu
         expect(results.filter(Boolean)).toHaveLength(1);
         expect(await registry.consume(challenge,signature)).toBeNull();
         await expect(gateway.$executeRaw`UPDATE mrnode_control.owner_recovery_identity SET generation=2 WHERE installation_id=${id}::uuid`).rejects.toThrow();
-        const next={...req,nonce:randomBytes(32).toString('hex'),purpose:'prepare-isolated' as const,requestedAt:Date.now()};
+        const next={...req,nonce:randomBytes(32).toString('hex'),purpose:'prepare-isolated' as const,receiptId:randomUUID(),requestedAt:Date.now()};
         const prepared=await registry.issue(next,sign(null,ownerRecoveryIssueBytes(next),keys.privateKey).toString('base64'));expect(prepared).not.toBeNull();
         await admin.$executeRaw`UPDATE mrnode_control.owner_recovery_identity SET generation=2 WHERE installation_id=${id}::uuid`;
         expect(await registry.consume(prepared,sign(null,ownerRecoveryBytes(prepared!),keys.privateKey).toString('base64'))).toBeNull();
@@ -57,7 +57,7 @@ it.runIf(enabled)('offline owner proof remains independent of application DB, pu
         expect(check).not.toBeNull();
         const urgentResult=await http('authorize',{challenge:check,signature:sign(null,ownerRecoveryBytes(check!),keys.privateKey).toString('base64')});
         expect(await urgentResult.json()).toMatchObject({status:'confirmed',operation:'needs-recovery'});
-        const blocked={...urgent,purpose:'prepare-isolated' as const,nonce:randomBytes(32).toString('hex')};
+        const blocked={...urgent,purpose:'prepare-isolated' as const,receiptId:randomUUID(),nonce:randomBytes(32).toString('hex')};
         expect(await registry.issue(blocked,sign(null,ownerRecoveryIssueBytes(blocked),keys.privateKey).toString('base64'))).toBeNull();
     }finally{await Promise.allSettled([admin.$disconnect(),gateway.$disconnect()]);}
 },15000);

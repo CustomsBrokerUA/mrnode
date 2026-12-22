@@ -1,5 +1,5 @@
 // @vitest-environment node
-import {createHash,generateKeyPairSync,randomBytes} from 'node:crypto';
+import {createHash,generateKeyPairSync,randomBytes,randomUUID} from 'node:crypto';
 import {execFile as execFileCb,spawnSync} from 'node:child_process';
 import {createServer} from 'node:https';
 import {readFile,writeFile} from 'node:fs/promises';
@@ -25,6 +25,9 @@ import {createSwitchAdmissionAuthority} from './switch-admission-authority';
 import {verifyAndRegisterRestoredCandidate} from './restore-verify-authority';
 import {restoreVerifiedDatabaseBackup} from '../../../scripts/restore-verified-database-backup.mjs';
 import {ALL_RECOVERY_COVERAGE,RECOVERY_COVERAGE_VERSION} from './recovery-coverage';
+import {PostgresOfflineOwnerRecovery,ownerRecoveryKeyFingerprint} from './offline-owner-recovery';
+import {requestOfflineRecoveryPlan} from '../../../scripts/mrnode-offline-owner.mjs';
+import {createOfflineRecoveryWorkflow} from './offline-recovery-workflow';
 import {collectRecoveryAccessEvidence,compareObservedRecoveryEvidence} from './recovery-access-observer';
 import {readRuntimeRestoreStatus} from './runtime-restore-status';
 import type {AccessSnapshot} from './recovery-access';
@@ -46,6 +49,8 @@ it.runIf(enabled)('real owner route, HTTPS independent proof, PostgreSQL lease, 
     const proofRead=new PrismaClient({datasources:{db:{url:make('qa_download_control_read','control')}}});
     const restoreRegistryClient=new PrismaClient({datasources:{db:{url:make('qa_restore_request','control')}}});
     const targetUrl=(database:string)=>`postgresql://qaprovision:fixture-local-only@127.0.0.1:38546/${database}?sslmode=require&sslaccept=strict&sslcert=${ca}`;
+    const offlineIdentityClient=new PrismaClient({datasources:{db:{url:make('qa_offline_owner','control')}}});
+    const offlineTicketClient=new PrismaClient({datasources:{db:{url:make('qa_upload_control_stage','control')}}});
     const switchClient=new PrismaClient({datasources:{db:{url:make('qa_switch_admission','control')}}});
     const targetOperator=new PrismaClient({datasources:{db:{url:targetUrl('postgres')}}});
     let restored:PrismaClient|null=null;
@@ -337,10 +342,82 @@ it.runIf(enabled)('real owner route, HTTPS independent proof, PostgreSQL lease, 
         expect((await registry.read())?.catalog.activeDatabaseId).toBe('source');
         const attempts=await control.$queryRaw<Array<{attempts:number}>>`SELECT attempts FROM mrnode_control.reauth_window WHERE installation_id=${installation}::uuid`;
         expect(attempts[0]?.attempts).toBe(8);
+        // A separate independent emergency registry, no application session
+        // and no access to the source runtime. The same encrypted synthetic
+        // owner file can still be staged and restored to another isolated DB.
+        await source.$executeRawUnsafe('ALTER ROLE qa_download_app NOLOGIN');
+        await source.$queryRaw`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename='qa_download_app'`;
+        const runtimeAttempt=new PrismaClient({datasources:{db:{url:make('qa_download_app','source')}}});
+        try{await expect(runtimeAttempt.$queryRaw`SELECT 1`).rejects.toThrow();}finally{await runtimeAttempt.$disconnect();}
+        const offlineInstallation=randomUUID(),offlineOwnerKey=generateKeyPairSync('ed25519');
+        const offlineCatalog={revision:0,activeDatabaseId:'source',entries:[{id:'source',state:'active',managed:true,retentionHold:false,revision:0,label:'Unavailable synthetic source'}]};
+        await control.$executeRaw`INSERT INTO mrnode_control.registry(installation_id,catalog) VALUES(${offlineInstallation}::uuid,${JSON.stringify(offlineCatalog)}::jsonb)`;
+        await control.$executeRaw`INSERT INTO mrnode_control.owner_recovery_identity(installation_id,owner_id,key_fingerprint,public_key,generation)
+            VALUES(${offlineInstallation}::uuid,${owner.id},${ownerRecoveryKeyFingerprint(offlineOwnerKey.publicKey)},${offlineOwnerKey.publicKey.export({type:'spki',format:'pem'}).toString()},1)`;
+        const offlineAuth=new PostgresOfflineOwnerRecovery(offlineIdentityClient,offlineInstallation,owner.id);
+        const offlineTickets=new PostgresRestoreUploadTickets(offlineTicketClient,offlineInstallation);
+        const offlineRequests=new PostgresRestoreRequests(restoreRegistryClient,offlineInstallation);
+        const offlineRegistry=new PostgresControlRegistry(proofRead,offlineInstallation);
+        let offlineReserved:RestoreReservation|null=null;
+        const offlineOrigin='https://independent.fixture.invalid';
+        const workflow=createOfflineRecoveryWorkflow({trustedOrigin:offlineOrigin,trustedOperator:operator.publicKey,trustedArchiveSigner:signer.publicKey,auth:offlineAuth,registry:offlineRegistry,tickets:offlineTickets,requests:offlineRequests,
+            stageVerifiedEnvelope:async(claim,body,size,signal)=>{
+                const f=await stageVerifiedDatabaseBackup(Readable.fromWeb(body as import('node:stream/web').ReadableStream<Uint8Array>),{trustedSigner:signer.publicKey,stagingRoot:root,maxBytes:size,signal});
+                try{return {proof:{receiptId:claim.receiptId,ciphertextSha256:f.ciphertextSha256,archiveBytes:f.bytes},discard:()=>f.release()};}
+                finally{await f.release();} // owner retains original encrypted file; fixture no leftover
+            },
+            requestPlan:async(r,signal)=>{
+                offlineReserved=r;
+                return issueOfflineRestorePlan({reservation:r,registry:offlineRequests,operatorPrivateKey:operator.privateKey.export({type:'pkcs8',format:'pem'}).toString(),trustedArchiveSigner:signer.publicKey,signal,
+                    provisionAndVerifyTarget:async exact=>{
+                        expect(await getIdentity(targetOperator)).not.toBe(sourceIdentity);
+                        expect(exact.targetDatabase).toMatch(/^mrnode_restore_[a-f0-9]{16}$/);
+                        expect(exact.targetRole).toMatch(/^mrnode_restore_role_[a-f0-9]{16}$/);
+                        const expires=new Date(Date.now()+300000);
+                        await targetOperator.$executeRawUnsafe(`CREATE ROLE "${exact.targetRole}" LOGIN PASSWORD 'fixture-local-only' VALID UNTIL '${expires.toISOString()}'`);
+                        await targetOperator.$executeRawUnsafe(`CREATE DATABASE "${exact.targetDatabase}" OWNER "${exact.targetRole}"`);
+                        const isolated=new PrismaClient({datasources:{db:{url:targetUrl(exact.targetDatabase)}}});
+                        try{expect(await isolated.$queryRaw`SELECT count(*)::int n FROM pg_tables WHERE schemaname='public'`).toEqual([{n:0}]);}
+                        finally{await isolated.$disconnect();}
+                        return {resource:'local-physical-offline-restored',sourceResource:'local-physical-source',sourceHost:'localhost',
+                            url:`postgresql://${exact.targetRole}:fixture-local-only@127.0.0.1:38546/${exact.targetDatabase}?sslmode=verify-full`,
+                            database:exact.targetDatabase,role:exact.targetRole,caSha256:createHash('sha256').update(await readFile(ca)).digest('hex'),
+                            physicalSeparation:true,empty:true,runtimeLoginClosed:true,restoreRoleRestricted:true,roleExpiresAtMs:expires.getTime()};
+                    }});
+            },
+        });
+        const offlinePlanPath=join(root,'offline-owner-plan.json'),offlineKeyPath=join(root,'fixture-offline-owner.pem');
+        await writeFile(offlineKeyPath,offlineOwnerKey.privateKey.export({type:'pkcs8',format:'pem'}),{mode:0o600,flag:'wx'});
+        // The one-command local helper exercises the exact same emergency
+        // signing/stage/plan flow. Fetch uses in-process synthetic gateway.
+        const offlineResult=await requestOfflineRecoveryPlan({privatePath:offlineKeyPath,archivePath:backupPath,operatorOrigin:offlineOrigin,
+            installationId:offlineInstallation,planPath:offlinePlanPath,operatorPublicPath:operatorPem,archivePublicPath:archivePem,
+            fetchImpl:async(url,init)=>{
+                const req=new Request(url,init),response=await workflow(req);
+                if(new URL(req.url).pathname.endsWith('/stage')){
+                    const repeat=await workflow(new Request(req.url,{method:'POST',headers:req.headers,body:Uint8Array.from(envelope)}));
+                    expect(repeat.status).toBe(409);
+                }
+                return response;
+            }});
+        const offlineDone=await restoreVerifiedDatabaseBackup({planPath:offlinePlanPath,operatorPem,archivePem,backupPath,identityPath:ageIdentity,caPath:ca,
+            ageExecutable:'/usr/bin/age',pgRestoreExecutable:'/usr/bin/pg_restore'});
+        const isolatedReservation=offlineReserved as RestoreReservation|null;
+        if(!isolatedReservation)throw new Error('Missing offline fixture reservation');
+        expect(offlineDone.restoreId).toBe(isolatedReservation.restoreId);expect(offlineResult.restoreId).toBe(isolatedReservation.restoreId);
+        await targetOperator.$executeRawUnsafe(`ALTER ROLE "${isolatedReservation.targetRole}" NOLOGIN`);
+        const isolatedRestored=new PrismaClient({datasources:{db:{url:targetUrl(isolatedReservation.targetDatabase)}}});
+        try{
+            expect(await isolatedRestored.$queryRaw`SELECT note FROM fictional_records`).toEqual([{note:'fictional-secret-marker'}]);
+            expect(await isolatedRestored.declaration.count()).toBe(1);
+        }finally{await isolatedRestored.$disconnect();}
+        expect((await offlineRegistry.read())?.catalog.activeDatabaseId).toBe('source');
+        expect((await offlineRegistry.read())?.catalog.entries).toHaveLength(1); // no unverified active candidate
+
     }finally{
         vi.unstubAllEnvs();
         await stageOperator?.close();
         if(server){server.closeAllConnections();await new Promise<void>(resolve=>server!.close(()=>resolve()));}
-        await Promise.allSettled([source,control,proofRead,restoreRegistryClient,switchClient,targetOperator,...(restored?[restored]:[])].map(db=>db.$disconnect()));
+        await Promise.allSettled([source,control,proofRead,restoreRegistryClient,offlineIdentityClient,offlineTicketClient,switchClient,targetOperator,...(restored?[restored]:[])].map(db=>db.$disconnect()));
     }
 },60000);

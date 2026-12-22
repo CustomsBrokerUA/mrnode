@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 // Offline MRNode owner proof utility. Never uploads, logs or returns a private
 // key. No network calls; only explicit file writes to new paths.
-import {generateKeyPairSync,createPrivateKey,randomBytes,sign} from 'node:crypto';
+import {generateKeyPairSync,createPrivateKey,createPublicKey,createHash,randomBytes,sign} from 'node:crypto';
 import {readFile,writeFile,lstat} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
+import {createReadStream} from 'node:fs';
+import {Readable} from 'node:stream';
+import {verifyOfflineRestorePlan} from '../src/lib/admin-database-backup/offline-restore-plan.mjs';
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i,hex=/^[a-f0-9]{64}$/;
-const allowed=new Set(['inspect','prepare-isolated']);
+const allowed=new Set(['inspect','stage-archive','prepare-isolated']);
 function valid(condition){if(!condition)throw new Error('Offline owner command not valid');}
 async function writeNew(path,body){await writeFile(path,body,{flag:'wx',mode:0o600});}
 async function keyAt(path){
@@ -20,31 +23,90 @@ export async function generateOfflineOwnerIdentity(privatePath,publicPath){
     await writeNew(privatePath,keys.privateKey.export({type:'pkcs8',format:'pem'}));
     await writeNew(publicPath,keys.publicKey.export({type:'spki',format:'pem'}));
 }
-export async function signOfflineOwnerIssue({privatePath,installationId,purpose,outputPath}){
-    valid(uuid.test(installationId)&&allowed.has(purpose)&&privatePath!==outputPath);
+export async function signOfflineOwnerIssue({privatePath,installationId,purpose,receiptId=null,outputPath}){
+    valid(uuid.test(installationId)&&allowed.has(purpose)&&privatePath!==outputPath&&(purpose==='prepare-isolated'?uuid.test(receiptId):receiptId===null));
     const key=await keyAt(privatePath);
-    const request={installationId,purpose,nonce:randomBytes(32).toString('hex'),requestedAt:Date.now()};
-    const bytes=Buffer.from(JSON.stringify(['MRNODE_OFFLINE_OWNER_ISSUE_V1',request.installationId,request.purpose,request.nonce,request.requestedAt]));
+    const request={installationId,purpose,receiptId,nonce:randomBytes(32).toString('hex'),requestedAt:Date.now()};
+    const bytes=Buffer.from(JSON.stringify(['MRNODE_OFFLINE_OWNER_ISSUE_V1',request.installationId,request.purpose,request.receiptId,request.nonce,request.requestedAt]));
     await writeNew(outputPath,JSON.stringify({request,signature:sign(null,bytes,key).toString('base64')}));
 }
-export async function signOfflineOwnerChallenge({privatePath,challengePath,installationId,purpose,outputPath}){
-    valid(uuid.test(installationId)&&allowed.has(purpose)&&privatePath!==outputPath&&challengePath!==outputPath);
+export async function signOfflineOwnerChallenge({privatePath,challengePath,installationId,purpose,receiptId=null,outputPath}){
+    valid(uuid.test(installationId)&&allowed.has(purpose)&&privatePath!==outputPath&&challengePath!==outputPath&&(purpose==='prepare-isolated'?uuid.test(receiptId):receiptId===null));
     const key=await keyAt(privatePath),info=await lstat(challengePath);
     valid(info.isFile()&&!info.isSymbolicLink()&&info.size<=4096);
     const c=JSON.parse(await readFile(challengePath,'utf8'));
-    valid(Object.keys(c).sort().join(',')==='catalogRevision,challengeId,expiresAt,installationId,keyGeneration,nonce,purpose'&&
-        c.installationId===installationId&&c.purpose===purpose&&uuid.test(c.challengeId)&&hex.test(c.nonce)&&
+    valid(Object.keys(c).sort().join(',')==='catalogRevision,challengeId,expiresAt,installationId,keyGeneration,nonce,purpose,receiptId'&&
+        c.installationId===installationId&&c.purpose===purpose&&c.receiptId===receiptId&&uuid.test(c.challengeId)&&hex.test(c.nonce)&&
         Number.isSafeInteger(c.keyGeneration)&&c.keyGeneration>0&&c.keyGeneration<=2147483647&&Number.isSafeInteger(c.catalogRevision)&&c.catalogRevision>=0&&c.catalogRevision<=2147483647&&
         Number.isSafeInteger(c.expiresAt)&&c.expiresAt>Date.now()&&c.expiresAt-Date.now()<=120000);
-    const bytes=Buffer.from(JSON.stringify(['MRNODE_OFFLINE_OWNER_V1',c.installationId,c.challengeId,c.keyGeneration,c.catalogRevision,c.purpose,c.nonce,c.expiresAt]));
+    const bytes=Buffer.from(JSON.stringify(['MRNODE_OFFLINE_OWNER_V1',c.installationId,c.challengeId,c.keyGeneration,c.catalogRevision,c.purpose,c.receiptId,c.nonce,c.expiresAt]));
     await writeNew(outputPath,JSON.stringify({challenge:c,signature:sign(null,bytes,key).toString('base64')}));
+}
+async function boundedJson(response,max){
+    valid(response.ok&&response.body);
+    const reader=response.body.getReader(),chunks=[];let size=0;
+    try{for(;;){const part=await reader.read();if(part.done)break;size+=part.value.length;valid(size<=max);chunks.push(part.value);}
+        return JSON.parse(new TextDecoder('utf8',{fatal:true}).decode(Buffer.concat(chunks)));
+    }finally{await reader.cancel().catch(()=>{});}
+}
+async function publicKeyAt(path){
+    const info=await lstat(path);valid(info.isFile()&&!info.isSymbolicLink()&&info.size<=4096);
+    const key=createPublicKey(await readFile(path));valid(key.type==='public'&&key.asymmetricKeyType==='ed25519');return key;
+}
+/** One explicit emergency command: sign locally, transfer only encrypted
+ * archive to exact independently configured HTTPS gateway, receive the signed
+ * plan. No AGE identity or Ed25519 private key is sent, no retry on failure. */
+export async function requestOfflineRecoveryPlan({privatePath,archivePath,operatorOrigin,installationId,planPath,operatorPublicPath,archivePublicPath,fetchImpl=fetch}){
+    const origin=new URL(operatorOrigin);
+    valid(origin.protocol==='https:'&&origin.origin===operatorOrigin&&uuid.test(installationId)&&
+        new Set([privatePath,archivePath,planPath,operatorPublicPath,archivePublicPath]).size===5);
+    const existing=await lstat(planPath).then(()=>true,e=>{if(e?.code==='ENOENT')return false;throw e;});
+    valid(!existing);
+    const archive=await lstat(archivePath);valid(archive.isFile()&&!archive.isSymbolicLink()&&archive.size>72&&archive.size<=256*1024*1024);
+    const key=await keyAt(privatePath),operator=await publicKeyAt(operatorPublicPath),archiveSigner=await publicKeyAt(archivePublicPath);
+    valid(!operator.equals(archiveSigner));
+    const hash=createHash('sha256');let hashed=0;
+    for await(const chunk of createReadStream(archivePath,{start:72})){hashed+=chunk.length;valid(hashed<=archive.size-72);hash.update(chunk);}
+    valid(hashed===archive.size-72);
+    const ciphertextSha256=hash.digest('hex');
+    const base=origin.origin+'/internal/mrnode/offline-owner/';
+    const post=async(path,body)=>fetchImpl(base+path,{method:'POST',redirect:'error',cache:'no-store',
+        headers:{Origin:origin.origin,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(path==='authorize'?115000:15000)});
+    const authorize=async(purpose,receiptId)=>{
+        const request={installationId,purpose,receiptId,nonce:randomBytes(32).toString('hex'),requestedAt:Date.now()};
+        const issueBytes=Buffer.from(JSON.stringify(['MRNODE_OFFLINE_OWNER_ISSUE_V1',installationId,purpose,receiptId,request.nonce,request.requestedAt]));
+        const challenge=await boundedJson(await post('challenge',{request,signature:sign(null,issueBytes,key).toString('base64')}),4096);
+        valid(Object.keys(challenge).sort().join(',')==='catalogRevision,challengeId,expiresAt,installationId,keyGeneration,nonce,purpose,receiptId'&&
+            challenge.installationId===installationId&&challenge.purpose===purpose&&challenge.receiptId===receiptId&&uuid.test(challenge.challengeId)&&hex.test(challenge.nonce)&&
+            Number.isSafeInteger(challenge.keyGeneration)&&challenge.keyGeneration>0&&Number.isSafeInteger(challenge.catalogRevision)&&challenge.catalogRevision>=0&&
+            Number.isSafeInteger(challenge.expiresAt)&&challenge.expiresAt>Date.now()&&challenge.expiresAt-Date.now()<=120000);
+        const bytes=Buffer.from(JSON.stringify(['MRNODE_OFFLINE_OWNER_V1',installationId,challenge.challengeId,challenge.keyGeneration,challenge.catalogRevision,purpose,receiptId,challenge.nonce,challenge.expiresAt]));
+        return {response:await post('authorize',{challenge,signature:sign(null,bytes,key).toString('base64')}),challenge};
+    };
+    const stagedAuth=await authorize('stage-archive',null),grant=await boundedJson(stagedAuth.response,2048);
+    valid(hex.test(grant.ticket)&&uuid.test(grant.receiptId)&&Date.parse(grant.expiresAt)>Date.now()&&Date.parse(grant.expiresAt)-Date.now()<=600000);
+    const same=await lstat(archivePath);
+    valid(same.isFile()&&!same.isSymbolicLink()&&same.size===archive.size&&same.mtimeMs===archive.mtimeMs);
+    const body=Readable.toWeb(createReadStream(archivePath));
+    const stage=await fetchImpl(base+'stage',{method:'POST',redirect:'error',cache:'no-store',headers:{Origin:origin.origin,'Content-Type':'application/octet-stream',
+        'Content-Length':String(archive.size),Authorization:'Bearer '+grant.ticket},body,duplex:'half',signal:AbortSignal.timeout(120000)});
+    const receipt=await boundedJson(stage,2048);
+    valid(receipt.status==='verified'&&receipt.receiptId===grant.receiptId);
+    const authorized=await authorize('prepare-isolated',grant.receiptId);
+    valid(authorized.response.headers.get('Content-Disposition')==='attachment; filename="mrnode-restore-plan.json"');
+    const plan=await boundedJson(authorized.response,8192);
+    const verified=verifyOfflineRestorePlan(plan,operator,archiveSigner);
+    valid(verified.installationId===installationId&&verified.receiptId===grant.receiptId&&verified.catalogRevision===authorized.challenge.catalogRevision&&verified.ciphertextSha256===ciphertextSha256);
+    await writeNew(planPath,JSON.stringify(plan));
+    return {restoreId:verified.restoreId};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
     try{
         const [command,...args]=process.argv.slice(2);
         if(command==='generate'&&args.length===2)await generateOfflineOwnerIdentity(...args);
-        else if(command==='issue'&&args.length===4)await signOfflineOwnerIssue({privatePath:args[0],installationId:args[1],purpose:args[2],outputPath:args[3]});
-        else if(command==='challenge'&&args.length===5)await signOfflineOwnerChallenge({privatePath:args[0],challengePath:args[1],installationId:args[2],purpose:args[3],outputPath:args[4]});
+        else if(command==='issue'&&(args.length===4||args.length===5))await signOfflineOwnerIssue({privatePath:args[0],installationId:args[1],purpose:args[2],outputPath:args[3],receiptId:args[4]??null});
+        else if(command==='challenge'&&(args.length===5||args.length===6))await signOfflineOwnerChallenge({privatePath:args[0],challengePath:args[1],installationId:args[2],purpose:args[3],outputPath:args[4],receiptId:args[5]??null});
+        else if(command==='request-plan'&&args.length===7)await requestOfflineRecoveryPlan({privatePath:args[0],archivePath:args[1],operatorOrigin:args[2],installationId:args[3],planPath:args[4],operatorPublicPath:args[5],archivePublicPath:args[6]});
         else throw new Error('Invalid command');
         process.stdout.write('Offline owner file saved. Keep the private key offline.\n');
     }catch{process.stderr.write('Offline owner command failed; check exact arguments and file permissions. No private key was sent.\n');process.exitCode=1;}

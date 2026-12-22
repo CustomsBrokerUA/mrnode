@@ -16,7 +16,7 @@ it('creates owner key locally, only signs exact selected purpose and refuses ove
         await signOfflineOwnerIssue({privatePath:priv,installationId,purpose:'inspect',outputPath:issue});
         const request=JSON.parse(await readFile(issue,'utf8'));
         expect(verify(null,ownerRecoveryIssueBytes(request.request),key,Buffer.from(request.signature,'base64'))).toBe(true);
-        const c={installationId,challengeId:randomUUID(),keyGeneration:1,catalogRevision:3,purpose:'inspect',nonce:randomBytes(32).toString('hex'),expiresAt:Date.now()+45000};
+        const c={installationId,challengeId:randomUUID(),keyGeneration:1,catalogRevision:3,purpose:'inspect',receiptId:null,nonce:randomBytes(32).toString('hex'),expiresAt:Date.now()+45000};
         await writeFile(challenge,JSON.stringify(c));
         await expect(signOfflineOwnerChallenge({privatePath:priv,challengePath:challenge,installationId,purpose:'prepare-isolated',outputPath:result})).rejects.toThrow();
         await signOfflineOwnerChallenge({privatePath:priv,challengePath:challenge,installationId,purpose:'inspect',outputPath:result});

@@ -44,6 +44,7 @@ sed '/^[[:space:]]*$/d' ops/database-control/010_restore_status.sql | run contro
 sed '/^[[:space:]]*$/d' ops/database-control/004_recovery_authority.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/011_switch_preflight.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/015_switch_access_artifact.sql | run control qa_control
+sed '/^[[:space:]]*$/d' ops/database-control/014_owner_recovery_challenges.sql | run control qa_control
 run control qa_control <<'SQL'
 CREATE ROLE qa_download_control_read LOGIN PASSWORD 'fixture-local-only';
 CREATE ROLE qa_download_control_lease LOGIN PASSWORD 'fixture-local-only';
@@ -52,6 +53,12 @@ CREATE ROLE qa_upload_control_stage LOGIN PASSWORD 'fixture-local-only';
 CREATE ROLE qa_restore_request LOGIN PASSWORD 'fixture-local-only';
 CREATE ROLE qa_restore_request_app LOGIN PASSWORD 'fixture-local-only';
 CREATE ROLE qa_switch_admission LOGIN PASSWORD 'fixture-local-only';
+CREATE ROLE qa_offline_owner LOGIN PASSWORD 'fixture-local-only';
+GRANT USAGE ON SCHEMA mrnode_control TO qa_offline_owner;
+GRANT SELECT ON mrnode_control.registry,mrnode_control.owner_recovery_identity,mrnode_control.owner_recovery_challenge TO qa_offline_owner;
+GRANT UPDATE(revision) ON mrnode_control.registry TO qa_offline_owner;
+GRANT INSERT ON mrnode_control.owner_recovery_challenge TO qa_offline_owner;
+GRANT UPDATE(consumed_at) ON mrnode_control.owner_recovery_challenge TO qa_offline_owner;
 GRANT USAGE ON SCHEMA mrnode_control TO qa_download_control_read,qa_download_control_lease,qa_download_control_reauth;
 GRANT SELECT ON mrnode_control.registry TO qa_download_control_read,qa_download_control_lease;
 GRANT UPDATE(revision) ON mrnode_control.registry TO qa_download_control_lease;

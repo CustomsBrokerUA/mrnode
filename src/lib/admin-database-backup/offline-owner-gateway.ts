@@ -2,6 +2,7 @@ import 'server-only';
 import {z} from 'zod';
 import {bodyJson} from './restore-plan-transport';
 import type {PostgresOfflineOwnerRecovery,OwnerRecoveryChallenge} from './offline-owner-recovery';
+import type {SignedRestorePlan} from './offline-restore-plan.mjs';
 import type {PostgresControlRegistry} from './control-registry';
 const headers={'Cache-Control':'no-store','Content-Type':'application/json','X-Content-Type-Options':'nosniff'};
 const deny=(status:number)=>new Response(null,{status,headers});
@@ -14,13 +15,14 @@ const proofSchema=z.object({challenge:z.unknown(),signature:z.string().max(128)}
 export function createOfflineOwnerGateway(input:{
     auth:Pick<PostgresOfflineOwnerRecovery,'issue'|'consume'>;
     registry:Pick<PostgresControlRegistry,'read'>;
-    prepareIsolated?: (challenge:OwnerRecoveryChallenge,signal:AbortSignal)=>Promise<boolean>;
+    stageArchive?: (challenge:OwnerRecoveryChallenge,signal:AbortSignal)=>Promise<{ticket:string;receiptId:string;expiresAt:string}|null>;
+    prepareIsolated?: (challenge:OwnerRecoveryChallenge,signal:AbortSignal)=>Promise<SignedRestorePlan|null>;
 }){
     return async(request:Request)=>{
         try{
             const url=new URL(request.url);
             if(url.protocol!=='https:'||url.search||request.method!=='POST'||request.headers.get('content-type')!=='application/json')return deny(404);
-            const signal=AbortSignal.any([request.signal,AbortSignal.timeout(10000)]);
+            const signal=AbortSignal.any([request.signal,AbortSignal.timeout(url.pathname.endsWith('/authorize')?120000:10000)]);
             if(url.pathname==='/internal/mrnode/offline-owner/challenge'){
                 const parsed=requestSchema.safeParse(await bodyJson(request.body,signal,2048));
                 if(!parsed.success||signal.aborted)return deny(400);
@@ -39,8 +41,13 @@ export function createOfflineOwnerGateway(input:{
                     databases:view.catalog.entries.map(e=>({id:e.id,state:e.state,managed:e.managed,retentionHold:e.retentionHold})),
                     activeDatabaseId:view.catalog.activeDatabaseId,operation:view.operation?.state.phase??null},{headers});
             }
+            if(challenge.purpose==='stage-archive'&&input.stageArchive){
+                const grant=await input.stageArchive(challenge,signal);
+                return grant&&!signal.aborted?Response.json(grant,{headers}):deny(503);
+            }
             if(challenge.purpose==='prepare-isolated'&&input.prepareIsolated){
-                return await input.prepareIsolated(challenge,signal)&&!signal.aborted?Response.json({status:'isolated-preparation-authorized'},{headers}):deny(503);
+                const plan=await input.prepareIsolated(challenge,signal);
+                return plan&&!signal.aborted?new Response(JSON.stringify(plan),{status:200,headers:{...headers,'Content-Disposition':'attachment; filename="mrnode-restore-plan.json"'}}):deny(503);
             }
             // Not provisioned: no side effect, no reusable session/token.
             return deny(503);
