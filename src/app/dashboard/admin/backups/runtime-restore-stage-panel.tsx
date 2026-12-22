@@ -1,0 +1,52 @@
+'use client';
+
+import {type FormEvent,useRef,useState} from 'react';
+const maxBytes=256*1024*1024;
+
+export function RuntimeRestoreStagePanel({catalogRevision}:{catalogRevision:number}){
+    const running=useRef(false);
+    const [busy,setBusy]=useState(false),[status,setStatus]=useState(''),[error,setError]=useState(false);
+    const [verified,setVerified]=useState(false);
+    async function submit(event:FormEvent<HTMLFormElement>){
+        event.preventDefault();
+        if(running.current||verified)return;
+        const form=event.currentTarget,password=new FormData(form).get('password');
+        const picker=form.elements.namedItem('backup-file');
+        const file=picker instanceof HTMLInputElement?picker.files?.[0]:undefined;
+        if(!(file instanceof File)||file.size<=72||file.size>maxBytes){setError(true);setStatus('Вибери зашифровану копію до 256 МіБ.');return;}
+        if(typeof password!=='string'||!password)return;
+        const field=form.elements.namedItem('password');if(field instanceof HTMLInputElement)field.value='';
+        running.current=true;setBusy(true);setError(false);setStatus('Підтверджуємо доступ…');
+        try{
+            const auth=await fetch('/api/admin/backups/restore/authorize',{method:'POST',credentials:'same-origin',cache:'no-store',
+                headers:{'Content-Type':'application/json'},body:JSON.stringify({catalogRevision,password})});
+            if(!auth.ok){setError(true);setStatus(auth.status===429?'Забагато спроб. Зачекай до 10 хвилин.':
+                auth.status===403?'Не вдалося підтвердити пароль або доступ.':'Не вдалося почати перевірку. Можливо, інша копія вже очікує.');return;}
+            const grant=await auth.json();
+            if(typeof grant.ticket!=='string'||!/^[a-f0-9]{64}$/.test(grant.ticket)||
+                typeof grant.receiptId!=='string')throw new Error('Invalid grant');
+            setStatus('Передаємо зашифровану копію на незалежну перевірку. Не закривай сторінку.');
+            const response=await fetch('/api/admin/backups/restore/stage',{method:'POST',credentials:'same-origin',cache:'no-store',
+                headers:{Authorization:'Bearer '+grant.ticket,'Content-Type':'application/octet-stream'},body:file});
+            if(!response.ok){setError(true);setStatus('Файл не підтверджено. Робочу базу не змінено. Якщо потрібно, повтори після завершення строку попереднього дозволу.');return;}
+            const receipt=await response.json();
+            if(receipt.status!=='verified'||receipt.receiptId!==grant.receiptId)throw new Error('Invalid receipt');
+            setVerified(true);setStatus('Зашифрований файл і підпис перевірено. Робочу базу не змінено; відновлення не запускали.');
+        }catch{setError(true);setStatus('Перевірку не завершено. Робочу базу не змінено.');}
+        finally{running.current=false;setBusy(false);}
+    }
+    return <section className="space-y-3 rounded-lg border p-4" aria-labelledby="runtime-stage-title">
+        <h2 id="runtime-stage-title" className="text-lg font-semibold">Перевірити файл копії</h2>
+        <p className="text-sm text-slate-600 dark:text-slate-300">На цьому кроці перевіряємо підпис і зашифрований файл. Ключ відновлення завантажувати не потрібно. Робоча база не змінюється.</p>
+        <form onSubmit={submit} className="space-y-2">
+            <label htmlFor="runtime-stage-file" className="block text-sm font-medium">Файл зашифрованої копії</label>
+            <input id="runtime-stage-file" name="backup-file" type="file" accept=".mrnode" disabled={busy||verified} required className="block w-full max-w-sm"/>
+            <label htmlFor="runtime-stage-password" className="block text-sm font-medium">Пароль MRNode</label>
+            <input id="runtime-stage-password" name="password" type="password" autoComplete="current-password" disabled={busy||verified} required className="min-h-11 w-full max-w-sm rounded-md border px-3 py-2"/>
+            <button type="submit" disabled={busy||verified} className="block min-h-11 rounded-md border px-3 py-2 focus-visible:ring-2 disabled:opacity-60">
+                {busy?'Перевіряємо…':'Перевірити файл копії'}
+            </button>
+        </form>
+        {status&&<p role={error?'alert':'status'} className="text-sm">{status}</p>}
+    </section>;
+}

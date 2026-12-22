@@ -14,6 +14,8 @@ import {PostgresControlRegistry} from './control-registry';
 import {createBackupBindingProofIssuer} from './backup-binding-proof';
 import {createBackupProofHandler} from './backup-proof-transport';
 import {stageVerifiedDatabaseBackup} from './import';
+import {createRestoreStageOperator} from './restore-stage-transport';
+import {PostgresRestoreUploadTickets} from './restore-upload-ticket';
 
 const enabled=process.env.MRNODE_RUNTIME_DOWNLOAD_ROUTE_FIXTURE==='1';
 const auth=vi.hoisted(()=>vi.fn());
@@ -35,6 +37,7 @@ it.runIf(enabled)('real owner route, HTTPS independent proof, PostgreSQL lease, 
     const signer=generateKeyPairSync('ed25519'),operator=generateKeyPairSync('ed25519');
     const ageIdentity=join(root,'offline-fixture.agekey');
     let server:ReturnType<typeof createServer>|null=null;
+    let stageOperator:ReturnType<typeof createRestoreStageOperator>|null=null;
     try{
         const hash=await bcrypt.hash(password,4);
         await source.$executeRaw`INSERT INTO "User"(id,email,"sessionVersion","passwordHash") VALUES(${owner.id},${owner.email},1,${hash})`;
@@ -51,13 +54,19 @@ it.runIf(enabled)('real owner route, HTTPS independent proof, PostgreSQL lease, 
                 {binding:'exclusive-direct',providerResource:expected.providerResource,destination:expected.destination}:null});
         const token='synthetic-only-proof-caller-token-0123456789';
         const proofHandler=createBackupProofHandler({callerToken:token,issue:issuer});
+        const stageToken='synthetic-only-stage-caller-token-0123456789';
+        const stageRead=new PostgresRestoreUploadTickets(proofRead,installation);
+        stageOperator=createRestoreStageOperator({installationId:installation,callerToken:stageToken,stagingRoot:root,
+            trustedArchiveSigner:signer.publicKey,proofPrivateKey:operator.privateKey.export({type:'pkcs8',format:'pem'}).toString(),
+            readClaim:claim=>stageRead.readClaimForStage(claim)});
         server=createServer({key:await readFile(join(root,'fixture.key')),cert:await readFile(ca)},async(req,res)=>{
             try{
-                const chunks:Buffer[]=[];let size=0;
-                for await(const chunk of req){size+=chunk.length;if(size>4096){res.writeHead(413);res.end();return;}chunks.push(Buffer.from(chunk));}
                 const headers=new Headers();
                 for(const [key,value] of Object.entries(req.headers))if(typeof value==='string')headers.set(key,value);
-                const response=await proofHandler(new Request('https://127.0.0.1:38545'+req.url,{method:req.method,headers,body:new Uint8Array(Buffer.concat(chunks))}));
+                const webRequest=new Request('https://127.0.0.1:38545'+req.url,{method:req.method,headers,
+                    body:Readable.toWeb(req) as unknown as ReadableStream<Uint8Array>,duplex:'half'} as RequestInit&{duplex:'half'});
+                const response=req.url?.startsWith('/internal/mrnode/restore-')?
+                    await stageOperator!.handle(webRequest):await proofHandler(webRequest);
                 res.writeHead(response.status,Object.fromEntries(response.headers));
                 res.end(Buffer.from(await response.arrayBuffer()));
             }catch{res.writeHead(503);res.end();}
@@ -76,6 +85,8 @@ it.runIf(enabled)('real owner route, HTTPS independent proof, PostgreSQL lease, 
             MRNODE_DATABASE_BACKUP_PROOF_PUBLIC_KEY:operator.publicKey.export({type:'spki',format:'pem'}).toString(),
             MRNODE_DATABASE_BACKUP_ORIGIN:'https://app.fixture.invalid',MRNODE_DATABASE_BACKUP_PROOF_ORIGIN:'https://127.0.0.1:38545',
             MRNODE_DATABASE_BACKUP_PROOF_CALLER_TOKEN:token,
+            MRNODE_DATABASE_BACKUP_RESTORE_STAGE_ENABLED:'1',MRNODE_DATABASE_CONTROL_UPLOAD_URL:make('qa_upload_control_stage','control'),
+            MRNODE_DATABASE_BACKUP_STAGE_ORIGIN:'https://127.0.0.1:38545',MRNODE_DATABASE_BACKUP_STAGE_CALLER_TOKEN:stageToken,
         };
         for(const [k,v] of Object.entries(settings))vi.stubEnv(k,v);
         const {POST}=await import('@/app/api/admin/backups/download/route');
@@ -103,10 +114,38 @@ it.runIf(enabled)('real owner route, HTTPS independent proof, PostgreSQL lease, 
         const listing=spawnSync('/usr/bin/pg_restore',['--list'],{input:plaintext.stdout,encoding:'utf8',timeout:10000});
         expect(listing.status).toBe(0);expect(listing.stdout).toContain('fictional_records');
         expect(listing.stdout).toContain('TABLE DATA');
+        const {POST:authorize}=await import('@/app/api/admin/backups/restore/authorize/route');
+        const {POST:upload}=await import('@/app/api/admin/backups/restore/stage/route');
+        const authz=()=>authorize(new Request('https://app.fixture.invalid/api/admin/backups/restore/authorize',{
+            method:'POST',headers:{Origin:'https://app.fixture.invalid','Content-Type':'application/json'},
+            body:JSON.stringify({catalogRevision:2,password}),
+        }));
+        const stage=(grant:{ticket:string},bytes:Buffer)=>upload(new Request('https://app.fixture.invalid/api/admin/backups/restore/stage',{
+            method:'POST',headers:{Origin:'https://app.fixture.invalid','Content-Type':'application/octet-stream',
+                'Content-Length':String(bytes.length),Authorization:'Bearer '+grant.ticket},body:Uint8Array.from(bytes),
+        }));
+        const dbCount=async()=>(await source.$queryRaw<Array<{n:number}>>`SELECT count(*)::int n FROM pg_database`)[0]?.n;
+        const before=await dbCount();
+        const badAuth=await authz();expect(badAuth.status).toBe(200);
+        const badGrant=await badAuth.json(),tampered=Buffer.from(envelope);tampered[tampered.length-1]^=1;
+        expect((await stage(badGrant,tampered)).status).not.toBe(200);
+        expect((await stage(badGrant,envelope)).status).toBe(409);
+        // Fixture provisioner simulates ticket expiry; no app permission to reset.
+        await control.$executeRaw`UPDATE mrnode_control.restore_upload_ticket SET expires_at=clock_timestamp()-interval '1 second'
+            WHERE installation_id=${installation}::uuid`;
+        const stageAuth=await authz();expect(stageAuth.status).toBe(200);
+        const stageGrant=await stageAuth.json(),stagedResponse=await stage(stageGrant,envelope);
+        expect(stagedResponse.status).toBe(200);
+        expect(await stagedResponse.json()).toEqual({status:'verified',receiptId:stageGrant.receiptId});
+        expect((await stage(stageGrant,envelope)).status).toBe(409);
+        expect(await dbCount()).toBe(before);
+        expect(await source.$queryRaw`SELECT note FROM fictional_records`).toEqual([{note:'fictional-secret-marker'}]);
+        expect((await registry.read())?.catalog.activeDatabaseId).toBe('source');
         const attempts=await control.$queryRaw<Array<{attempts:number}>>`SELECT attempts FROM mrnode_control.reauth_window WHERE installation_id=${installation}::uuid`;
-        expect(attempts[0]?.attempts).toBe(3);
+        expect(attempts[0]?.attempts).toBe(5);
     }finally{
         vi.unstubAllEnvs();
+        await stageOperator?.close();
         if(server){server.closeAllConnections();await new Promise<void>(resolve=>server!.close(()=>resolve()));}
         await Promise.allSettled([source,control,proofRead].map(db=>db.$disconnect()));
     }

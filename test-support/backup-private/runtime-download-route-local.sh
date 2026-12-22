@@ -43,14 +43,22 @@ GRANT SELECT ON ALL TABLES IN SCHEMA public TO qa_download_reader;
 SQL
 sed '/^[[:space:]]*$/d' ops/database-control/001_registry.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/002_reauth_window.sql | run control qa_control
+sed '/^[[:space:]]*$/d' ops/database-control/008_restore_upload_tickets.sql | run control qa_control
 run control qa_control <<'SQL'
 CREATE ROLE qa_download_control_read LOGIN PASSWORD 'fixture-local-only';
 CREATE ROLE qa_download_control_lease LOGIN PASSWORD 'fixture-local-only';
 CREATE ROLE qa_download_control_reauth LOGIN PASSWORD 'fixture-local-only';
+CREATE ROLE qa_upload_control_stage LOGIN PASSWORD 'fixture-local-only';
 GRANT USAGE ON SCHEMA mrnode_control TO qa_download_control_read,qa_download_control_lease,qa_download_control_reauth;
 GRANT SELECT ON mrnode_control.registry TO qa_download_control_read,qa_download_control_lease;
 GRANT UPDATE(revision) ON mrnode_control.registry TO qa_download_control_lease;
 GRANT SELECT,INSERT,UPDATE ON mrnode_control.reauth_window TO qa_download_control_reauth;
+GRANT USAGE ON SCHEMA mrnode_control TO qa_upload_control_stage;
+GRANT SELECT ON mrnode_control.registry TO qa_upload_control_stage;
+GRANT UPDATE(revision) ON mrnode_control.registry TO qa_upload_control_stage;
+GRANT SELECT ON mrnode_control.restore_upload_ticket TO qa_download_control_read;
+GRANT SELECT,INSERT ON mrnode_control.restore_upload_ticket TO qa_upload_control_stage;
+GRANT UPDATE(claimed_at,verified_at,ciphertext_sha256,archive_bytes) ON mrnode_control.restore_upload_ticket TO qa_upload_control_stage;
 INSERT INTO mrnode_control.registry(installation_id,revision,catalog) VALUES ('1ff4eff6-e926-46c8-a967-5f6901de50b9',2,'{"revision":2,"activeDatabaseId":"source","entries":[{"id":"source","label":"Fictional source","revision":2,"state":"active","managed":true,"retentionHold":false}]}');
 SQL
 for spec in source:38543 control:38544; do

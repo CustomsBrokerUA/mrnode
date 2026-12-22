@@ -1,7 +1,7 @@
 // @vitest-environment node
 import {generateKeyPairSync,randomUUID} from 'node:crypto';
 import {expect,it} from 'vitest';
-import {parseRuntimeDownloadConfig} from './runtime-download-config';
+import {parseRuntimeUploadConfig,parseRuntimeDownloadConfig} from './runtime-download-config';
 
 function fixture():NodeJS.ProcessEnv{
     const signer=generateKeyPairSync('ed25519'),operator=generateKeyPairSync('ed25519');
@@ -40,4 +40,14 @@ it('rejects a different direct resource or ambiguous control privilege/TLS confi
         {MRNODE_DATABASE_CONTROL_REAUTH_URL:env.MRNODE_DATABASE_CONTROL_REAUTH_URL+'&host=other.invalid'},
         {MRNODE_DATABASE_BACKUP_PROOF_ORIGIN:env.MRNODE_DATABASE_BACKUP_ORIGIN},
     ])expect(parseRuntimeDownloadConfig({...env,...patch})).toBeNull();
+});
+
+it('requires a separate upload-role credential and independent scoped stage token only for explicit opt-in',()=>{
+    const env=fixture();
+    expect(parseRuntimeUploadConfig(env)).toBeNull();
+    const staged={...env,MRNODE_DATABASE_BACKUP_RESTORE_STAGE_ENABLED:'1',MRNODE_DATABASE_CONTROL_UPLOAD_URL:'postgresql://stage:fake@control.invalid/control?sslmode=require&sslaccept=strict',
+        MRNODE_DATABASE_BACKUP_STAGE_ORIGIN:'https://operator.fixture.invalid',MRNODE_DATABASE_BACKUP_STAGE_CALLER_TOKEN:'fictional-stage-token-0123456789abcdef'};
+    expect(parseRuntimeUploadConfig(staged)?.target.entryId).toBe('source');
+    expect(parseRuntimeUploadConfig({...staged,MRNODE_DATABASE_CONTROL_UPLOAD_URL:env.MRNODE_DATABASE_CONTROL_DOWNLOAD_URL})).toBeNull();
+    expect(parseRuntimeUploadConfig({...staged,MRNODE_DATABASE_BACKUP_STAGE_CALLER_TOKEN:env.MRNODE_DATABASE_BACKUP_PROOF_CALLER_TOKEN})).toBeNull();
 });

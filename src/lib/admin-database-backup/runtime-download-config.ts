@@ -70,3 +70,24 @@ export function parseRuntimeDownloadConfig(env:NodeJS.ProcessEnv){
             trustedOrigin,proofOrigin,proofToken,proofPublicKey:proofKey.export({type:'spki',format:'pem'}).toString()};
     }catch{return null;}
 }
+
+/** Separate opt-in encrypted staging, never enables restore or a DB switch.
+ * Current owner authentication still requires the active application DB; when
+ * it is unavailable the independent offline recovery procedure is necessary. */
+export function parseRuntimeUploadConfig(env:NodeJS.ProcessEnv){
+    try{
+        if(env.MRNODE_DATABASE_BACKUP_RESTORE_STAGE_ENABLED!=='1')return null;
+        const base=parseRuntimeDownloadConfig(env);
+        if(!base)return null;
+        const upload=strictPrisma(env.MRNODE_DATABASE_CONTROL_UPLOAD_URL);
+        const read=strictPrisma(env.MRNODE_DATABASE_CONTROL_READ_URL);
+        const lease=strictPrisma(base.leaseUrl),reauth=strictPrisma(base.limiterUrl),app=strictPrisma(env.DATABASE_URL);
+        if(!upload||!read||!lease||!reauth||!app||upload.host!==lease.host||upload.port!==lease.port||upload.db!==lease.db||
+            new Set([read.role,lease.role,reauth.role,app.role,upload.role]).size!==5)return null;
+        const stageOrigin=httpsOrigin(env.MRNODE_DATABASE_BACKUP_STAGE_ORIGIN);
+        const stageToken=z.string().regex(/^[A-Za-z0-9_-]{32,128}$/).parse(env.MRNODE_DATABASE_BACKUP_STAGE_CALLER_TOKEN);
+        if(!stageOrigin||stageOrigin===base.trustedOrigin||stageToken===base.proofToken)return null;
+        return {installationId:base.installationId,ownerId:base.ownerId,uploadUrl:controlUrl(upload),limiterUrl:base.limiterUrl,
+            trustedOrigin:base.trustedOrigin,stageOrigin,stageToken,operatorPublicKey:base.proofPublicKey,target:base.target};
+    }catch{return null;}
+}
