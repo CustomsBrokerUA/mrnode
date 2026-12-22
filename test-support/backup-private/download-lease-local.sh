@@ -33,6 +33,7 @@ sed '/^[[:space:]]*$/d' ops/database-control/006_switch_step_claims.sql | run co
 sed '/^[[:space:]]*$/d' ops/database-control/007_runtime_launch_claims.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/008_restore_upload_tickets.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/009_restore_requests.sql | run control qa_control
+sed '/^[[:space:]]*$/d' ops/database-control/004_recovery_authority.sql | run control qa_control
 run control qa_control <<'SQL'
 CREATE ROLE qa_download LOGIN PASSWORD 'fixture-local-only';
 CREATE ROLE qa_reader LOGIN PASSWORD 'fixture-local-only';
@@ -54,9 +55,10 @@ GRANT SELECT,INSERT ON mrnode_control.restore_upload_ticket TO qa_upload;
 GRANT UPDATE(claimed_at,verified_at,ciphertext_sha256,archive_bytes) ON mrnode_control.restore_upload_ticket TO qa_upload;
 GRANT USAGE ON SCHEMA mrnode_control TO qa_restore_request;
 GRANT SELECT ON mrnode_control.registry,mrnode_control.restore_upload_ticket TO qa_restore_request;
-GRANT UPDATE(revision) ON mrnode_control.registry TO qa_restore_request;
+GRANT UPDATE(revision,catalog) ON mrnode_control.registry TO qa_restore_request;
+GRANT SELECT ON mrnode_control.recovery_authority TO qa_restore_request;
 GRANT SELECT,INSERT ON mrnode_control.restore_request TO qa_restore_request;
-GRANT UPDATE(provision_started_at,target_resource,target_database,plan_expires_at,plan_issued_at) ON mrnode_control.restore_request TO qa_restore_request;
+GRANT UPDATE(provision_started_at,target_resource,target_database,plan_expires_at,plan_issued_at,completed_at,candidate_revision,verification_epoch,verified_at,candidate_snapshot) ON mrnode_control.restore_request TO qa_restore_request;
 INSERT INTO mrnode_control.registry(installation_id,revision,catalog) VALUES ('1ff4eff6-e926-46c8-a967-5f6901de50b9',4,'{"revision":4,"activeDatabaseId":"source","entries":[{"id":"source","label":"Synthetic source","revision":4,"state":"active","managed":true,"retentionHold":false},{"id":"restored","label":"Synthetic target","revision":4,"state":"restored","managed":true,"retentionHold":false}]}');
 SQL
 for spec in control:38531 source:38532 other:38533; do

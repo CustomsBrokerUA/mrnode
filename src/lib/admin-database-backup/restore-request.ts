@@ -4,9 +4,17 @@ import type {PrismaClient} from '@prisma/client';
 import {z} from 'zod';
 import type {CatalogOwner} from './catalog-policy';
 import {lockBackupRegistryView} from './control-registry';
+import {compareRecoveryAccess,type AccessSnapshot} from './recovery-access';
+import {isRecoveryCoverageComplete} from './recovery-coverage';
 
 const uuid=z.string().uuid(),rev=z.number().int().min(0).max(2147483647);
 const resource=/^[a-zA-Z0-9_/-]{1,128}$/;
+export type RestoredCandidateObservation={
+    restoreId:string;targetResource:string;targetDatabase:string;ciphertextSha256:string;checkedAtMs:number;
+    separatePhysical:boolean;integrityVerified:boolean;schemaCompatible:boolean;restoreRoleClosed:boolean;
+    runtimeLoginClosed:boolean;backgroundSyncDisabled:boolean;authorizationEpoch:number;
+    candidateSnapshot:AccessSnapshot;
+};
 export type RestoreReservation={restoreId:string;receiptId:string;installationId:string;catalogRevision:number;
     sourceEntryId:string;targetEntryId:string;ciphertextSha256:string;targetDatabase:string;targetRole:string};
 const names=(restoreId:string)=>{const suffix=restoreId.replace(/-/g,'').toLowerCase().slice(0,16);
@@ -87,4 +95,67 @@ export class PostgresRestoreRequests{
             return changed===1;
         });}catch{return false;}
     }
+
+    /** Independent verification only. Register a *non-active* candidate after
+     * exact target, restore receipt, closed roles, integrity/schema and full
+     * independently recorded authorization equality are re-observed. This
+     * neither opens the candidate nor grants permission to switch/delete. */
+    async registerVerifiedCandidate(input:{
+        reservation:RestoreReservation;observation:RestoredCandidateObservation;label:string;
+    }){
+        const {reservation:r,observation:o,label}=input,now=Date.now();
+        if(r.installationId!==this.installationId||o.restoreId!==r.restoreId||o.targetDatabase!==r.targetDatabase||
+            o.ciphertextSha256!==r.ciphertextSha256||!resource.test(o.targetResource)||!label.trim()||label.length>200||
+            !Number.isSafeInteger(o.checkedAtMs)||o.checkedAtMs>now||now-o.checkedAtMs>30*60*1000||
+            !rev.safeParse(o.authorizationEpoch).success||o.separatePhysical!==true||o.integrityVerified!==true||
+            o.schemaCompatible!==true||o.restoreRoleClosed!==true||o.runtimeLoginClosed!==true||o.backgroundSyncDisabled!==true)return null;
+        try{return await this.control.$transaction(async tx=>{
+            const row=await lockBackupRegistryView(tx,this.installationId);
+            if(!row||row.operation||row.revision!==r.catalogRevision||row.catalog.revision!==r.catalogRevision||
+                row.catalog.activeDatabaseId!==r.sourceEntryId||row.revision>=2147483647||row.catalog.entries.length>=100||
+                row.catalog.entries.some(e=>e.id===r.targetEntryId))return null;
+            const [record]=await tx.$queryRaw<Array<{target_resource:string;target_database:string;issued:boolean;done:boolean;plan_issued_at:Date}>>`
+                SELECT target_resource,target_database,plan_issued_at,plan_issued_at IS NOT NULL AS issued,completed_at IS NOT NULL AS done
+                FROM mrnode_control.restore_request
+                WHERE restore_id=${r.restoreId}::uuid AND receipt_id=${r.receiptId}::uuid AND installation_id=${this.installationId}::uuid
+                  AND catalog_revision=${r.catalogRevision} AND source_entry_id=${r.sourceEntryId} AND target_entry_id=${r.targetEntryId}
+                  AND ciphertext_sha256=${r.ciphertextSha256}
+            `;
+            if(!record?.issued||record.done||record.target_resource!==o.targetResource||record.target_database!==o.targetDatabase||!record.plan_issued_at||o.checkedAtMs<record.plan_issued_at.getTime())return null;
+            // Same registry -> advisory lock order as existing independent
+            // authority readers; never rely on the restored copy's claims.
+            await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${this.installationId}::text,31991::bigint))) AS recovery_lease`;
+            const [authority]=await tx.$queryRaw<Array<{access_epoch:number;complete:boolean;coverage_version:string|null;coverage_mask:number;snapshot:AccessSnapshot}>>`
+                SELECT access_epoch,complete,coverage_version,coverage_mask,snapshot FROM mrnode_control.recovery_authority
+                WHERE installation_id=${this.installationId}::uuid
+            `;
+            if(!authority?.complete||authority.access_epoch!==o.authorizationEpoch||
+                !isRecoveryCoverageComplete(authority.coverage_version,authority.coverage_mask)||
+                compareRecoveryAccess(o.candidateSnapshot,{snapshot:authority.snapshot,epoch:authority.access_epoch,
+                    complete:true,independentlyCollected:true},o.authorizationEpoch)!=='ready')return null;
+            // Store only the selected access fields, never credentials or extra
+            // arbitrary data supplied by a caller.
+            const snapshot:AccessSnapshot={
+                accounts:o.candidateSnapshot.accounts.map(({subject,enabled,sessionVersion,credentialEpoch,administrator})=>({subject,enabled,sessionVersion,credentialEpoch,administrator})),
+                grants:o.candidateSnapshot.grants.map(({subject,company,role})=>({subject,company,role})),
+            };
+            const nextRevision=row.revision+1;
+            const catalog={...row.catalog,revision:nextRevision,entries:[...row.catalog.entries,
+                {id:r.targetEntryId,label:label.trim(),revision:nextRevision,state:'restored' as const,managed:true,retentionHold:false}]};
+            const updated=await tx.$executeRaw`
+                UPDATE mrnode_control.registry SET revision=${nextRevision},catalog=${JSON.stringify(catalog)}::jsonb
+                WHERE installation_id=${this.installationId}::uuid AND revision=${row.revision} AND operation_id IS NULL
+            `;
+            if(updated!==1)throw new Error('Restore registration unavailable');
+            const marked=await tx.$executeRaw`
+                UPDATE mrnode_control.restore_request SET completed_at=clock_timestamp(),candidate_revision=${nextRevision},
+                    verification_epoch=${o.authorizationEpoch},verified_at=${new Date(o.checkedAtMs)},candidate_snapshot=${JSON.stringify(snapshot)}::jsonb
+                WHERE restore_id=${r.restoreId}::uuid AND installation_id=${this.installationId}::uuid
+                    AND completed_at IS NULL AND plan_issued_at IS NOT NULL
+            `;
+            if(marked!==1)throw new Error('Restore registration unavailable');
+            return catalog;
+        });}catch{return null;}
+    }
+
 }

@@ -284,7 +284,7 @@ describe('Sync page', () => {
         expect(await screen.findByText(/Для цієї ролі доступний лише перегляд/)).toBeVisible();
         expect(screen.queryByRole('combobox', {name:'Компанія для перегляду синхронізації'})).not.toBeInTheDocument();
         expect(screen.getByRole('button', {name:/Завантажити список декларацій/})).toBeDisabled();
-        expect(legacy.history).toHaveBeenCalledExactlyOnceWith(4, 'a');
+        await waitFor(() => expect(legacy.history).toHaveBeenCalledExactlyOnceWith(4, 'a'));
     });
 
     it('does not expose the reserve controls in automatic-only mode', async () => {

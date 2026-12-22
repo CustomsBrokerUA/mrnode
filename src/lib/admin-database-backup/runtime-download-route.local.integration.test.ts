@@ -20,6 +20,8 @@ import {PostgresRestoreRequests} from './restore-request';
 import {issueOfflineRestorePlan} from './restore-plan-authority';
 import {PostgresBackupAttemptWindow} from './reauth-window';
 import {restoreVerifiedDatabaseBackup} from '../../../scripts/restore-verified-database-backup.mjs';
+import {ALL_RECOVERY_COVERAGE,RECOVERY_COVERAGE_VERSION} from './recovery-coverage';
+import type {AccessSnapshot} from './recovery-access';
 
 const enabled=process.env.MRNODE_RUNTIME_DOWNLOAD_ROUTE_FIXTURE==='1';
 const auth=vi.hoisted(()=>vi.fn());
@@ -49,7 +51,16 @@ it.runIf(enabled)('real owner route, HTTPS independent proof, PostgreSQL lease, 
     let stageOperator:ReturnType<typeof createRestoreStageOperator>|null=null;
     try{
         const hash=await bcrypt.hash(password,4);
-        await source.$executeRaw`INSERT INTO "User"(id,email,"sessionVersion","passwordHash") VALUES(${owner.id},${owner.email},1,${hash})`;
+        // Full Prisma migrations have run on the disposable source.
+        const company=await source.company.create({data:{id:'fixture-company',name:'Fictional QA',edrpou:'00000009',customsToken:null}});
+        await source.user.create({data:{id:owner.id,email:owner.email,passwordHash:hash,sessionVersion:1,role:'ADMIN',companyId:company.id,activeCompanyId:company.id}});
+        await source.userCompany.create({data:{userId:owner.id,companyId:company.id,role:'OWNER'}});
+        const viewer=await source.user.create({data:{id:'fixture-viewer',email:'viewer@example.invalid',passwordHash:await bcrypt.hash('fixture-viewer-password',4),sessionVersion:1,role:'BROKER'}});
+        await source.userCompany.create({data:{userId:viewer.id,companyId:company.id,role:'VIEWER',isActive:false}});
+        const declared=new Date('2026-12-10T10:00:00Z');
+        await source.declaration.create({data:{id:'fixture-declaration',companyId:company.id,customsId:'fictional-customs-id',
+            mrn:'26UA000000000001U1',status:'CLEARED',date:declared,summary:{create:{registeredDate:declared,customsCompletedAt:declared,declarationType:'ІМ / 40 / ДЕ',invoiceValue:500,invoiceCurrency:'EUR'}}}});
+
         const getIdentity=async(db:PrismaClient)=>(await db.$queryRaw<Array<{id:string}>>`SELECT system_identifier::text id FROM pg_control_system()`)[0]?.id;
         const sourceIdentity=await getIdentity(source);
         expect(sourceIdentity).not.toBe(await getIdentity(control));
@@ -205,6 +216,49 @@ it.runIf(enabled)('real owner route, HTTPS independent proof, PostgreSQL lease, 
         expect(restoredDb).not.toBeNull();
         expect(await restoredDb!.$queryRaw`SELECT note FROM fictional_records`).toEqual([{note:'fictional-secret-marker'}]);
         expect(await source.$queryRaw`SELECT note FROM fictional_records`).toEqual([{note:'fictional-secret-marker'}]);
+        expect((await registry.read())?.catalog.activeDatabaseId).toBe('source');
+        // Full migrated application schema plus selected integrity and access
+        // evidence on the restored database; independent authority is known
+        // synthetic fixture, not a claim about production access coverage.
+        const migrations=(db:PrismaClient)=>db.$queryRaw<Array<{migration_name:string;checksum:string}>>`
+            SELECT migration_name,checksum FROM "_prisma_migrations" WHERE finished_at IS NOT NULL ORDER BY migration_name`;
+        const sourceMigrations=await migrations(source);
+        expect(sourceMigrations.length).toBeGreaterThan(10);
+        expect(await migrations(restoredDb!)).toEqual(sourceMigrations);
+        expect(await restoredDb!.declaration.findMany({select:{mrn:true,companyId:true,status:true}})).toEqual(
+            await source.declaration.findMany({select:{mrn:true,companyId:true,status:true}}));
+        const accounts=async(db:PrismaClient)=>db.user.findMany({orderBy:{id:'asc'},select:{id:true,email:true,role:true,sessionVersion:true,
+            passwordHash:true,companyId:true,activeCompanyId:true}});
+        expect(await accounts(restoredDb!)).toEqual(await accounts(source));
+        expect(await restoredDb!.company.findMany({select:{id:true,isActive:true,deletedAt:true,customsToken:true}})).toEqual(
+            await source.company.findMany({select:{id:true,isActive:true,deletedAt:true,customsToken:true}}));
+        expect(await restoredDb!.userCompany.findMany({orderBy:{userId:'asc'},select:{userId:true,companyId:true,role:true,isActive:true}})).toEqual(
+            await source.userCompany.findMany({orderBy:{userId:'asc'},select:{userId:true,companyId:true,role:true,isActive:true}}));
+        // The fixture has no OAuth identities, invitations or pending sync
+        // jobs; assert preservation rather than assuming absence in recovery.
+        for(const db of [source,restoredDb!]){
+            expect(await db.googleIdentity.count()).toBe(0);expect(await db.companyInvitation.count()).toBe(0);
+            expect(await db.syncJob.count()).toBe(0);expect(await db.passwordReset.count()).toBe(0);
+        }
+        const snapshot=async(db:PrismaClient):Promise<AccessSnapshot>=>({
+            accounts:(await accounts(db)).map(a=>({subject:a.id,enabled:true,sessionVersion:a.sessionVersion,
+                credentialEpoch:1,administrator:a.role==='ADMIN'})), // known fixed synthetic credential epoch
+            grants:(await db.userCompany.findMany({where:{isActive:true,company:{isActive:true,deletedAt:null}},
+                select:{userId:true,companyId:true,role:true}})).map(g=>({subject:g.userId,company:g.companyId,role:g.role as 'OWNER'|'MEMBER'|'VIEWER'})),
+        });
+        const sourceAccess=await snapshot(source),restoredAccess=await snapshot(restoredDb!);
+        await control.$executeRaw`INSERT INTO mrnode_control.recovery_authority(installation_id,access_epoch,complete,coverage_version,coverage_mask,snapshot)
+            VALUES(${installation}::uuid,1,true,${RECOVERY_COVERAGE_VERSION},${ALL_RECOVERY_COVERAGE},${JSON.stringify(sourceAccess)}::jsonb)`;
+        const noLogin=await targetOperator.$queryRaw<Array<{closed:boolean}>>`SELECT NOT rolcanlogin AS closed FROM pg_roles WHERE rolname=${reservation.targetRole}`;
+        expect(noLogin[0].closed).toBe(true);
+        const registered=await requestStore.registerVerifiedCandidate({reservation,label:'Відновлена тестова копія',observation:{
+            restoreId:reservation.restoreId,targetResource:'local-physical-restored',targetDatabase:reservation.targetDatabase,
+            ciphertextSha256:reservation.ciphertextSha256,checkedAtMs:Date.now(),separatePhysical:true,integrityVerified:true,
+            schemaCompatible:true,restoreRoleClosed:true,runtimeLoginClosed:true,backgroundSyncDisabled:true,authorizationEpoch:1,
+            candidateSnapshot:restoredAccess,
+        }});
+        expect(registered?.activeDatabaseId).toBe('source');
+        expect(registered?.entries.find(e=>e.id===reservation.targetEntryId)).toMatchObject({state:'restored',managed:true,revision:3});
         expect((await registry.read())?.catalog.activeDatabaseId).toBe('source');
         const attempts=await control.$queryRaw<Array<{attempts:number}>>`SELECT attempts FROM mrnode_control.reauth_window WHERE installation_id=${installation}::uuid`;
         expect(attempts[0]?.attempts).toBe(6);
