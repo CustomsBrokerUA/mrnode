@@ -3,10 +3,11 @@
 import {type FormEvent,useRef,useState} from 'react';
 const maxBytes=256*1024*1024;
 
-export function RuntimeRestoreStagePanel({catalogRevision}:{catalogRevision:number}){
+export function RuntimeRestoreStagePanel({catalogRevision,prepareEnabled=false}:{catalogRevision:number;prepareEnabled?:boolean}){
     const running=useRef(false);
     const [busy,setBusy]=useState(false),[status,setStatus]=useState(''),[error,setError]=useState(false);
     const [verified,setVerified]=useState(false);
+    const [receiptId,setReceiptId]=useState<string|null>(null),[planReady,setPlanReady]=useState(false);
     async function submit(event:FormEvent<HTMLFormElement>){
         event.preventDefault();
         if(running.current||verified)return;
@@ -31,8 +32,29 @@ export function RuntimeRestoreStagePanel({catalogRevision}:{catalogRevision:numb
             if(!response.ok){setError(true);setStatus('Файл не підтверджено. Робочу базу не змінено. Якщо потрібно, повтори після завершення строку попереднього дозволу.');return;}
             const receipt=await response.json();
             if(receipt.status!=='verified'||receipt.receiptId!==grant.receiptId)throw new Error('Invalid receipt');
-            setVerified(true);setStatus('Зашифрований файл і підпис перевірено. Робочу базу не змінено; відновлення не запускали.');
+            setVerified(true);setReceiptId(receipt.receiptId);setStatus('Зашифрований файл і підпис перевірено. Робочу базу не змінено; відновлення не запускали.');
         }catch{setError(true);setStatus('Перевірку не завершено. Робочу базу не змінено.');}
+        finally{running.current=false;setBusy(false);}
+    }
+    async function prepare(event:FormEvent<HTMLFormElement>){
+        event.preventDefault();
+        if(!prepareEnabled||!receiptId||running.current||planReady)return;
+        const form=event.currentTarget,password=new FormData(form).get('prepare-password');
+        if(typeof password!=='string'||!password)return;
+        const field=form.elements.namedItem('prepare-password');if(field instanceof HTMLInputElement)field.value='';
+        running.current=true;setBusy(true);setError(false);setStatus('Готуємо окрему базу й тимчасовий план. Не закривай сторінку.');
+        try{
+            const response=await fetch('/api/admin/backups/restore/prepare',{method:'POST',credentials:'same-origin',cache:'no-store',
+                headers:{'Content-Type':'application/json'},body:JSON.stringify({receiptId,catalogRevision,password})});
+            if(!response.ok){setError(true);setStatus(response.status===403?'Не вдалося підтвердити пароль або доступ.':
+                response.status===429?'Забагато спроб. Зачекай до 10 хвилин.':
+                'План не підтверджено. Не запускай повторне відновлення, доки не звірено стан окремої бази.');return;}
+            const blob=await response.blob();
+            if(blob.size<=0||blob.size>8192||response.headers.get('Content-Disposition')!=='attachment; filename="mrnode-restore-plan.json"')throw new Error('Invalid plan');
+            const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='mrnode-restore-plan.json';link.click();
+            setTimeout(()=>URL.revokeObjectURL(url),30000);setPlanReady(true);
+            setStatus('Тимчасовий план передано браузеру. Збережи його приватно та використай локальний майстер разом з твоєю копією й ключем. Робоча база не змінена.');
+        }catch{setError(true);setStatus('Не вдалося отримати план. Не повторюй, доки не звірено стан відновлення.');}
         finally{running.current=false;setBusy(false);}
     }
     return <section className="space-y-3 rounded-lg border p-4" aria-labelledby="runtime-stage-title">
@@ -47,6 +69,13 @@ export function RuntimeRestoreStagePanel({catalogRevision}:{catalogRevision:numb
                 {busy?'Перевіряємо…':'Перевірити файл копії'}
             </button>
         </form>
+        {prepareEnabled&&verified&&!planReady&&<form onSubmit={prepare} className="space-y-2 rounded-md border p-3">
+            <p className="font-medium">Підготувати відновлення в окрему базу</p>
+            <p className="text-sm">Це створить або підготує окрему базу за перевіреною копією. Робоче підключення не зміниться. Ключ відновлення залишається на твоєму комп’ютері.</p>
+            <label htmlFor="runtime-plan-password" className="block text-sm font-medium">Підтверди пароль MRNode</label>
+            <input id="runtime-plan-password" name="prepare-password" type="password" required autoComplete="current-password" disabled={busy} className="min-h-11 w-full max-w-sm rounded-md border px-3 py-2"/>
+            <button type="submit" disabled={busy} className="block min-h-11 rounded-md border px-3 py-2 focus-visible:ring-2 disabled:opacity-60">Підготувати план відновлення</button>
+        </form>}
         {status&&<p role={error?'alert':'status'} className="text-sm">{status}</p>}
     </section>;
 }

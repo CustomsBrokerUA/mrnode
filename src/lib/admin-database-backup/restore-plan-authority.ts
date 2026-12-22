@@ -18,15 +18,17 @@ export async function issueOfflineRestorePlan(input:{
     registry:Pick<PostgresRestoreRequests,'claimProvisioning'|'recordPlanIssued'>;
     operatorPrivateKey:string;
     trustedArchiveSigner:KeyObject;
-    provisionAndVerifyTarget(reservation:RestoreReservation):Promise<ReadyTarget|null>;
+    provisionAndVerifyTarget(reservation:RestoreReservation,signal?:AbortSignal):Promise<ReadyTarget|null>;
+    signal?:AbortSignal;
 }):Promise<SignedRestorePlan|null>{
     try{
         const key=createPrivateKey(input.operatorPrivateKey);
         if(key.asymmetricKeyType!=='ed25519'||input.trustedArchiveSigner.type!=='public'||
             input.trustedArchiveSigner.asymmetricKeyType!=='ed25519'||createPublicKey(key).equals(input.trustedArchiveSigner))return null;
         const r=input.reservation;
-        if(!await input.registry.claimProvisioning(r))return null;
-        const target=await input.provisionAndVerifyTarget(r);
+        if(input.signal?.aborted||!await input.registry.claimProvisioning(r))return null;
+        const target=await input.provisionAndVerifyTarget(r,input.signal);
+        if(input.signal?.aborted)return null;
         if(!target||target.physicalSeparation!==true||target.empty!==true||target.runtimeLoginClosed!==true||
             target.restoreRoleRestricted!==true||target.database!==r.targetDatabase||target.role!==r.targetRole||
             target.sourceResource===target.resource)return null;

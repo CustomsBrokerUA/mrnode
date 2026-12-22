@@ -17,7 +17,7 @@ const phases = {
     'needs-recovery': 'Потрібна перевірка перед відновленням',
 } as const;
 
-export function DatabaseBackupScreen({ inventory, fixtureAdapter, downloadIntent, uploadIntent }: { inventory: RegistryView | null; fixtureAdapter?: BackupPanelAdapter; downloadIntent?: {kind:'download';activeDatabaseId:string;catalogRevision:number}|null; uploadIntent?:{catalogRevision:number}|null }) {
+export function DatabaseBackupScreen({ inventory, fixtureAdapter, downloadIntent, uploadIntent }: { inventory: RegistryView | null; fixtureAdapter?: BackupPanelAdapter; downloadIntent?: {kind:'download';activeDatabaseId:string;catalogRevision:number}|null; uploadIntent?:{catalogRevision:number;prepareEnabled?:boolean}|null }) {
     return (
         <section className="w-full min-w-0 max-w-5xl space-y-5">
             <header className="space-y-2">
@@ -36,7 +36,7 @@ export function DatabaseBackupScreen({ inventory, fixtureAdapter, downloadIntent
                 </p>
             </aside>}
             {!fixtureAdapter && downloadIntent && !inventory?.operation && <RuntimeDownloadPanel intent={downloadIntent}/>}
-            {!fixtureAdapter && uploadIntent && !inventory?.operation && <RuntimeRestoreStagePanel catalogRevision={uploadIntent.catalogRevision}/>}
+            {!fixtureAdapter && uploadIntent && !inventory?.operation && <RuntimeRestoreStagePanel catalogRevision={uploadIntent.catalogRevision} prepareEnabled={uploadIntent.prepareEnabled}/>}
             {inventory?.operation && (
                 <aside role="status" className="space-y-1 rounded-lg border p-4">
                     <p className="font-medium">{phases[inventory.operation.state.phase]}</p>

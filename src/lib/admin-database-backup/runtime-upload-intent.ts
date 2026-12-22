@@ -1,5 +1,5 @@
 import 'server-only';
-import {parseRuntimeUploadConfig} from './runtime-download-config';
+import {parseRuntimeUploadConfig,parseRuntimePrepareConfig} from './runtime-download-config';
 import type {RegistryView} from './control-registry';
 
 export function runtimeUploadIntent(inventory:RegistryView|null){
@@ -7,5 +7,5 @@ export function runtimeUploadIntent(inventory:RegistryView|null){
     if(!config||!inventory||inventory.operation||inventory.revision!==inventory.catalog.revision||
         inventory.catalog.activeDatabaseId!==config.target.entryId||
         !inventory.catalog.entries.some(e=>e.id===config.target.entryId&&e.state==='active'&&e.managed&&e.revision===config.target.entryRevision))return null;
-    return {catalogRevision:inventory.catalog.revision};
+    return {catalogRevision:inventory.catalog.revision,prepareEnabled:!!parseRuntimePrepareConfig(process.env)};
 }

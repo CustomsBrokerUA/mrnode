@@ -91,3 +91,25 @@ export function parseRuntimeUploadConfig(env:NodeJS.ProcessEnv){
             trustedOrigin:base.trustedOrigin,stageOrigin,stageToken,operatorPublicKey:base.proofPublicKey,target:base.target};
     }catch{return null;}
 }
+
+/** A separate opt-in for asking a trusted operator to prepare a restore plan.
+ * The runtime role can only reserve a receipt, never provision a provider DB.
+ * No plan preparation when the independent services are not configured. */
+export function parseRuntimePrepareConfig(env:NodeJS.ProcessEnv){
+    try{
+        if(env.MRNODE_DATABASE_BACKUP_RESTORE_PREPARE_ENABLED!=='1')return null;
+        const upload=parseRuntimeUploadConfig(env),base=parseRuntimeDownloadConfig(env);
+        if(!upload||!base)return null;
+        const request=strictPrisma(env.MRNODE_DATABASE_CONTROL_RESTORE_REQUEST_URL);
+        const stage=strictPrisma(upload.uploadUrl),lease=strictPrisma(base.leaseUrl),read=strictPrisma(env.MRNODE_DATABASE_CONTROL_READ_URL),
+            reauth=strictPrisma(base.limiterUrl),app=strictPrisma(env.DATABASE_URL);
+        if(!request||!stage||!lease||!read||!reauth||!app||request.host!==lease.host||request.port!==lease.port||request.db!==lease.db||
+            new Set([app.role,read.role,lease.role,reauth.role,stage.role,request.role]).size!==6)return null;
+        const planOrigin=httpsOrigin(env.MRNODE_DATABASE_BACKUP_RESTORE_OPERATOR_ORIGIN);
+        const planToken=z.string().regex(/^[A-Za-z0-9_-]{32,128}$/).parse(env.MRNODE_DATABASE_BACKUP_RESTORE_CALLER_TOKEN);
+        if(!planOrigin||planOrigin===base.trustedOrigin||[base.proofToken,upload.stageToken].includes(planToken))return null;
+        return {installationId:base.installationId,ownerId:base.ownerId,requestUrl:controlUrl(request),limiterUrl:base.limiterUrl,
+            trustedOrigin:base.trustedOrigin,planOrigin,planToken,operatorPublicKey:base.proofPublicKey,
+            archivePublicKey:createPublicKey(base.exportConfig.signingKey).export({type:'spki',format:'pem'}).toString()};
+    }catch{return null;}
+}

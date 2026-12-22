@@ -67,7 +67,7 @@ export function verifyOfflineRestorePlan(value,operatorKey,archiveKey,now=Date.n
             plan.issuedAt>now+30000||plan.expiresAt<=now||typeof plan.signature!=='string'||!/^[A-Za-z0-9+/]{86}==$/.test(plan.signature))throw fail();
         const sig=Buffer.from(plan.signature,'base64');
         if(sig.toString('base64')!==plan.signature||!verify(null,canonical(plan),operatorKey,sig))throw fail();
-        return {restoreId:plan.restoreId,receiptId:plan.receiptId,ciphertextSha256:plan.ciphertextSha256,caSha256:plan.caSha256,
+        return {installationId:plan.installationId,catalogRevision:plan.catalogRevision,restoreId:plan.restoreId,receiptId:plan.receiptId,ciphertextSha256:plan.ciphertextSha256,caSha256:plan.caSha256,
             expiresAt:plan.expiresAt,target};
     }catch{throw fail();}
 }
