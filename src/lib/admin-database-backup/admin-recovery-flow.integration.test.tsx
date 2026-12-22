@@ -16,6 +16,8 @@ import { decideDatabaseDeletion, type DatabaseCatalog } from './catalog-policy';
 import { PostgresControlRegistry } from './control-registry';
 import { createBackupDownloadController } from './download-controller';
 import { createPostgresBackupLeaseAcquirer } from './postgres-backup-lease';
+import {createBackupBindingProofIssuer,createBackupBindingProofResolver} from './backup-binding-proof';
+import {createBackupProofClient,createBackupProofHandler} from './backup-proof-transport';
 import { stageVerifiedDatabaseBackup, type VerifiedEncryptedBackup } from './import';
 import { withBackupReauthentication } from './protected-command';
 import { executeRegisteredPermanentPromotion } from './permanent-promotion-command';
@@ -53,9 +55,11 @@ it.skipIf(!enabled)('connects backup UI actions to real isolated PostgreSQL and 
     const root = await mkdtemp(join(tmpdir(), 'mrnode-admin-flow-'));
     const connect = (name: string) => new PrismaClient({ datasources: { db: { url: prefix + name + '?sslmode=disable' } } });
     const control = connect('mrnode_admin_flow_control');
+    const proofControl=connect('mrnode_admin_flow_control');
     const primary = new SyntheticDatabase('original', 'admin'), restored = new SyntheticDatabase('restored', 'admin');
     const installation = randomUUID();
     const registry = new PostgresControlRegistry(control, installation);
+    const proofRegistry=new PostgresControlRegistry(proofControl,installation);
     const limit = new PostgresBackupAttemptWindow(control, installation);
     const idFile = join(root, 'owner.agekey');
     const signerFile = join(root, 'signer.pem');
@@ -108,6 +112,27 @@ it.skipIf(!enabled)('connects backup UI actions to real isolated PostgreSQL and 
         const origin = 'https://backup-admin.fixture.invalid';
         const sourceName = 'mrnode_admin_flow_a';
         const destination = { host: '127.0.0.1', port: 55432, database: sourceName };
+        const expected={entryId:'original',entryRevision:0,providerResource:'ci/admin-flow-source',destination};
+        const {privateKey:proofPrivate,publicKey:proofPublic}=generateKeyPairSync('ed25519');
+        const issuer=createBackupBindingProofIssuer({
+            installationId:installation,operatorPrivateKey:proofPrivate.export({type:'pkcs8',format:'pem'}).toString(),
+            provisionedTarget:id=>id===expected.entryId?expected:null,
+            readInventory:()=>proofRegistry.read(),
+            // Provisioned provider evidence synthetic; actual independent read
+            // of the control catalog, signature, lease and pg_dump are real.
+            observeTarget:async()=>({binding:'exclusive-direct',providerResource:expected.providerResource,destination}),
+        });
+        const callerToken='fixture-only-proof-transport-token-123456';
+        const proofHandler=createBackupProofHandler({callerToken,issue:issuer});
+        const requestProof=createBackupProofClient({operatorOrigin:'https://operator.fixture.invalid',callerToken,
+            fetchImpl:(url,init)=>proofHandler(new Request(url,init))});
+        const resolveTrustedBinding=createBackupBindingProofResolver({
+            installationId:installation,operatorPublicKey:proofPublic.export({type:'spki',format:'pem'}).toString(),
+            provisionedTarget:expected,exportConfig:{
+                databaseUrl:prefix.replace('audit@','audit:synthetic@')+sourceName+'?sslmode=verify-full',
+                databaseCaFile:ca,ageRecipient:recipient,signingKey:privateKey,
+            },requestProof,
+        });
         const handleDownload = createBackupDownloadController({
             enabled: true,
             trustedOrigin: origin,
@@ -115,18 +140,7 @@ it.skipIf(!enabled)('connects backup UI actions to real isolated PostgreSQL and 
             reauthenticate: (input, dispatch) => withBackupReauthentication(input, gate, dispatch),
             acquireVerifiedTarget: createPostgresBackupLeaseAcquirer({
                 control, installationId: installation,
-                // Only the provider attestation is modeled here. The lease and
-                // encrypted export run against the actual disposable PostgreSQL.
-                async resolveTrustedBinding() {
-                    return {
-                        expected: { entryId: 'original', entryRevision: 0, providerResource: 'ci/admin-flow-source', destination },
-                        observed: { binding: 'exclusive-direct', providerResource: 'ci/admin-flow-source', destination },
-                        config: {
-                            databaseUrl: prefix.replace('audit@', 'audit:synthetic@') + sourceName + '?sslmode=verify-full',
-                            databaseCaFile: ca, ageRecipient: recipient, signingKey: privateKey,
-                        },
-                    };
-                },
+                resolveTrustedBinding,
             }),
         });
 
@@ -327,7 +341,7 @@ it.skipIf(!enabled)('connects backup UI actions to real isolated PostgreSQL and 
     } finally {
         anchor.mockRestore();
         URL.createObjectURL = createUrl; URL.revokeObjectURL = revokeUrl;
-        await Promise.all([...Array.from(receipts.values(), x => x.release()), control.$disconnect(), primary.close(), restored.close()]);
+        await Promise.all([...Array.from(receipts.values(), x => x.release()), control.$disconnect(), proofControl.$disconnect(), primary.close(), restored.close()]);
         await rm(root, { recursive: true, force: true });
     }
 }, 75_000);

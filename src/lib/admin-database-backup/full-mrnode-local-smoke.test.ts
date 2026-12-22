@@ -48,6 +48,7 @@ it.runIf(enabled)('actual built MRNode login and archive through closed then rel
    const trafficExpiresAt=Date.now()+10000;
    expect(await traffic.admit({expiresAt:trafficExpiresAt,signature:sign(null,recoveryTrafficPermitBytes(launcher.challenge,trafficExpiresAt),privateKey).toString('base64')})).toBe(true);
    expect((await req('/login')).status).toBe(200);
+   expect((await req('/api/admin/backups/download',{method:'POST',body:'{}',headers:{'Content-Type':'application/json'}})).status).toBe(404);
    const signInCsrf=await req('/api/auth/csrf');
    expect(signInCsrf.status).toBe(200);
    const {csrfToken}=await signInCsrf.json();

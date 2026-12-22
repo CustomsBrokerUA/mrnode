@@ -1,6 +1,7 @@
 import type { RegistryView } from '@/lib/admin-database-backup/control-registry';
 import { BackupActionPanel, type BackupPanelAdapter } from './action-panel';
 import { DatabaseInventory } from './database-inventory';
+import {RuntimeDownloadPanel} from './runtime-download-panel';
 
 const phases = {
     freeze: 'Зупинення записів у попередню базу',
@@ -15,7 +16,7 @@ const phases = {
     'needs-recovery': 'Потрібна перевірка перед відновленням',
 } as const;
 
-export function DatabaseBackupScreen({ inventory, fixtureAdapter }: { inventory: RegistryView | null; fixtureAdapter?: BackupPanelAdapter }) {
+export function DatabaseBackupScreen({ inventory, fixtureAdapter, downloadIntent }: { inventory: RegistryView | null; fixtureAdapter?: BackupPanelAdapter; downloadIntent?: {kind:'download';activeDatabaseId:string;catalogRevision:number}|null }) {
     return (
         <section className="w-full min-w-0 max-w-5xl space-y-5">
             <header className="space-y-2">
@@ -27,12 +28,13 @@ export function DatabaseBackupScreen({ inventory, fixtureAdapter }: { inventory:
                     Відновлення створює окрему базу. Поточна база не замінюється під час завантаження файла.
                 </p>
             </header>
-            {!fixtureAdapter && <aside role="status" className="rounded-lg border p-4">
+            {!fixtureAdapter && !downloadIntent && <aside role="status" className="rounded-lg border p-4">
                 <p className="font-medium">Лише перегляд</p>
                 <p className="text-sm text-slate-600 dark:text-slate-300">
                     Завантаження, перемикання та видалення тут ще недоступні. Цей екран не змінює дані.
                 </p>
             </aside>}
+            {!fixtureAdapter && downloadIntent && !inventory?.operation && <RuntimeDownloadPanel intent={downloadIntent}/>}
             {inventory?.operation && (
                 <aside role="status" className="space-y-1 rounded-lg border p-4">
                     <p className="font-medium">{phases[inventory.operation.state.phase]}</p>

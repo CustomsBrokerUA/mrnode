@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation';
 import { currentDatabaseBackupOwner } from '@/lib/admin-database-backup/owner-access';
 import { readDatabaseBackupInventory } from '@/lib/admin-database-backup/inventory-access';
 import { DatabaseBackupScreen } from './screen';
+import {runtimeDownloadIntent} from '@/lib/admin-database-backup/runtime-download';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -9,5 +10,6 @@ export const runtime = 'nodejs';
 export default async function DatabaseBackupPage() {
     if (!await currentDatabaseBackupOwner()) notFound();
     const result = await readDatabaseBackupInventory();
-    return <DatabaseBackupScreen inventory={result.status === 'ready' ? result.inventory : null} />;
+    const inventory=result.status==='ready'?result.inventory:null;
+    return <DatabaseBackupScreen inventory={inventory} downloadIntent={runtimeDownloadIntent(inventory)} />;
 }

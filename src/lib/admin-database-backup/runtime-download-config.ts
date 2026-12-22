@@ -1,0 +1,72 @@
+import 'server-only';
+import {createPrivateKey,createPublicKey} from 'node:crypto';
+import {z} from 'zod';
+import {backupDatabaseDestination,type DatabaseBackupConfig} from './export';
+import type {ProvisionedBackupTarget} from './target-binding';
+
+function strictPrisma(value:string|undefined){
+    if(!value)return null;
+    const url=new URL(value),db=decodeURIComponent(url.pathname.slice(1)),role=decodeURIComponent(url.username);
+    if(!['postgresql:','postgres:'].includes(url.protocol)||!url.hostname||!db||db.includes('/')||!role||!url.password||url.hash||
+        [...url.searchParams.keys()].some(k=>!['sslmode','sslaccept','sslcert','schema','connection_limit','connect_timeout','pool_timeout'].includes(k)||
+            url.searchParams.getAll(k).length!==1)||url.searchParams.get('sslmode')!=='require'||url.searchParams.get('sslaccept')!=='strict'||
+        (url.searchParams.get('schema')??'public')!=='public')return null;
+    const port=Number(url.port||5432);
+    if(!Number.isSafeInteger(port)||port<1||port>65535)return null;
+    return {url,db,role,host:url.hostname,port};
+}
+function httpsOrigin(value:string|undefined){
+    if(!value)return null;
+    const url=new URL(value);
+    return url.protocol==='https:'&&url.origin===value&&!url.username&&!url.password?value:null;
+}
+function controlUrl(parsed:NonNullable<ReturnType<typeof strictPrisma>>){
+    parsed.url.searchParams.set('connection_limit','1');
+    parsed.url.searchParams.set('connect_timeout','3');
+    parsed.url.searchParams.set('pool_timeout','3');
+    return parsed.url.toString();
+}
+
+/** Server-provisioned, explicit opt-in only. No default signing key, endpoint
+ * or role. The independent signed provider assertion is additionally required
+ * under the registry lease for every export. No client-supplied configuration. */
+export function parseRuntimeDownloadConfig(env:NodeJS.ProcessEnv){
+    try{
+        if(env.MRNODE_DATABASE_BACKUP_UI_ENABLED!=='1'||env.MRNODE_DATABASE_BACKUP_DOWNLOAD_ENABLED!=='1'||
+            !env.MRNODE_DATABASE_BACKUP_OWNER_ID?.trim())return null;
+        const installationId=z.string().uuid().parse(env.MRNODE_DATABASE_CONTROL_INSTALLATION_ID);
+        const application=strictPrisma(env.DATABASE_URL);
+        const read=strictPrisma(env.MRNODE_DATABASE_CONTROL_READ_URL);
+        const lease=strictPrisma(env.MRNODE_DATABASE_CONTROL_DOWNLOAD_URL);
+        const limiter=strictPrisma(env.MRNODE_DATABASE_CONTROL_REAUTH_URL);
+        if(!application||!read||!lease||!limiter||lease.host===application.host||lease.db===application.db||
+            lease.host!==limiter.host||lease.port!==limiter.port||lease.db!==limiter.db||
+            read.host!==lease.host||read.port!==lease.port||read.db!==lease.db||
+            new Set([application.role,read.role,lease.role,limiter.role]).size!==4)return null;
+        const exportUrl=env.MRNODE_DATABASE_BACKUP_EXPORT_URL;
+        if(!exportUrl)return null;
+        const ca=env.MRNODE_DATABASE_BACKUP_CA_FILE;
+        const destination=backupDatabaseDestination(exportUrl,ca);
+        if(destination.host!==application.host||destination.port!==application.port||
+            destination.database!==application.db||decodeURIComponent(new URL(exportUrl).username)===application.role)return null;
+        const entryId=z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/).parse(env.MRNODE_DATABASE_BACKUP_ENTRY_ID);
+        const rawRevision=env.MRNODE_DATABASE_BACKUP_ENTRY_REVISION;
+        if(!rawRevision||!/^\d{1,10}$/.test(rawRevision))return null;
+        const entryRevision=z.number().int().min(0).max(2147483647).parse(Number(rawRevision));
+        const providerResource=z.string().min(1).max(128).parse(env.MRNODE_DATABASE_BACKUP_PROVIDER_RESOURCE);
+        const target:ProvisionedBackupTarget={entryId,entryRevision,providerResource,destination};
+        const ageRecipient=z.string().regex(/^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$/).parse(env.MRNODE_DATABASE_BACKUP_AGE_RECIPIENT);
+        if(!env.MRNODE_DATABASE_BACKUP_SIGNER_PRIVATE_KEY||!env.MRNODE_DATABASE_BACKUP_PROOF_PUBLIC_KEY)return null;
+        const signingKey=createPrivateKey(env.MRNODE_DATABASE_BACKUP_SIGNER_PRIVATE_KEY);
+        const proofKey=createPublicKey(env.MRNODE_DATABASE_BACKUP_PROOF_PUBLIC_KEY);
+        if(signingKey.asymmetricKeyType!=='ed25519'||proofKey.asymmetricKeyType!=='ed25519'||
+            createPublicKey(signingKey).equals(proofKey))return null;
+        const exportConfig:DatabaseBackupConfig={databaseUrl:exportUrl,databaseCaFile:ca,ageRecipient,signingKey};
+        const trustedOrigin=httpsOrigin(env.MRNODE_DATABASE_BACKUP_ORIGIN);
+        const proofOrigin=httpsOrigin(env.MRNODE_DATABASE_BACKUP_PROOF_ORIGIN);
+        const proofToken=z.string().regex(/^[A-Za-z0-9_-]{32,128}$/).parse(env.MRNODE_DATABASE_BACKUP_PROOF_CALLER_TOKEN);
+        if(!trustedOrigin||!proofOrigin||trustedOrigin===proofOrigin)return null;
+        return {installationId,ownerId:env.MRNODE_DATABASE_BACKUP_OWNER_ID,leaseUrl:controlUrl(lease),limiterUrl:controlUrl(limiter),target,exportConfig,
+            trustedOrigin,proofOrigin,proofToken,proofPublicKey:proofKey.export({type:'spki',format:'pem'}).toString()};
+    }catch{return null;}
+}
