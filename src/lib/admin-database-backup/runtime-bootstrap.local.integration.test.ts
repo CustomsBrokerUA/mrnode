@@ -6,7 +6,10 @@ import {PostgresControlRegistry} from './control-registry';
 import {executeSwitchStep} from './switch-operator';
 import {PostgresRuntimeBootstrap,createRenderBootstrapRequest} from './runtime-bootstrap';
 import {createRuntimeBootstrapHandler,createRuntimeBootstrapClient} from './runtime-bootstrap-transport';
-import {runtimeBindingForNonce} from './runtime-launch-gate';
+import {createRuntimeOpenClient,createRuntimeOpenHandler} from './runtime-open-transport';
+import {createRuntimeOpenCoordinator} from './runtime-open-coordinator';
+import {ALL_RECOVERY_COVERAGE,RECOVERY_COVERAGE_VERSION} from './recovery-coverage';
+import {runtimeBindingForNonce,createRecoveryLaunchGate} from './runtime-launch-gate';
 const enabled=process.env.MRNODE_LOCAL_DOWNLOAD_LEASE_FIXTURE==='1';
 it.runIf(enabled)('bootstrap binds one fresh instance to actual durable provider deployment claim, refuses old or concurrent instances',async()=>{
     const url=(role:string)=>'postgresql://'+role+':fixture-local-only@127.0.0.1:38531/qa_control';
@@ -56,5 +59,55 @@ it.runIf(enabled)('bootstrap binds one fresh instance to actual durable provider
         const [stored]=await admin.$queryRaw<Array<{token_digest:string;instance_id:string}>>`SELECT token_digest,instance_id FROM mrnode_control.runtime_bootstrap WHERE installation_id=${installationId}::uuid`;
         expect(stored.token_digest).not.toBe(token);expect(stored.instance_id).toBe('new-instance');
         expect((await registry.read())?.catalog.activeDatabaseId).toBe('source');
+        // The fixture's provider is synthetic; precise authority/claim and
+        // separate launch/traffic coordination are actually persisted in PG.
+        const selectedIndex=results.findIndex(Boolean);
+        const bootstrapRequest=selectedIndex===0?request:{...request,nonce:'c'.repeat(64),databaseBinding:runtimeBindingForNonce('c'.repeat(64),env.DATABASE_URL!)};
+        const boot=results[selectedIndex]!;
+        const scope={installationId,operationId:boot.operationId,revision:boot.launchRevision,deploymentId:boot.deploymentId,databaseId:boot.databaseId};
+        const gate=createRecoveryLaunchGate({scope,runtimeEnv:env,operatorPublicKey:keys.publicKey.export({type:'spki',format:'pem'}).toString(),launch:async()=>true});
+        const snapshot={accounts:[{subject:'owner',enabled:true,sessionVersion:1,credentialEpoch:1,administrator:true}],grants:[]};
+        await admin.$executeRaw`INSERT INTO mrnode_control.recovery_authority(installation_id,access_epoch,complete,coverage_version,coverage_mask,snapshot)
+            VALUES(${installationId}::uuid,1,true,${RECOVERY_COVERAGE_VERSION},${ALL_RECOVERY_COVERAGE},${JSON.stringify(snapshot)}::jsonb)`;
+        await admin.$executeRaw`INSERT INTO mrnode_control.switch_preflight(installation_id,catalog_revision,source_id,source_revision,target_id,target_revision,
+            source_recovery_checked_at,target_checked_at,source_archive_downloadable,source_archive_restored_separately,target_isolated,target_schema_compatible,target_background_disabled,access_epoch,target_snapshot)
+            VALUES(${installationId}::uuid,0,'source',0,'target',0,clock_timestamp(),clock_timestamp(),true,true,true,true,true,1,${JSON.stringify(snapshot)}::jsonb)`;
+        await admin.$executeRaw`INSERT INTO mrnode_control.switch_access_artifact(installation_id,catalog_revision,source_id,source_revision,target_id,target_revision,
+            access_epoch,source_artifact_digest,target_artifact_digest,source_migration_digest,target_migration_digest,source_quiescent,target_quiescent,checked_at)
+            VALUES(${installationId}::uuid,0,'source',0,'target',0,1,${'a'.repeat(64)},${'a'.repeat(64)},${'b'.repeat(64)},${'b'.repeat(64)},true,true,clock_timestamp())`;
+        expect((await executeSwitchStep({registry,operationId,revision:3,rollbackAuthorized:false,verifyBeforeOpen:async()=>null,perform:async claim=>({
+            operationId,claimId:claim.claimId,revision:3,phase:'verify-target',outcome:'verified',observedDatabaseId:'target',deploymentId,
+            originalWritesClosed:true,targetWritesClosed:true,workerCount:0,
+        })})).status).toBe('advanced');
+        let roleOpen=false,privateReady=false,trafficAdmitted=false;
+        const launchObserve=async()=>({deploymentId,databaseId:'target',exclusiveDirectBinding:true,accessVerified:true,
+            oldRuntimeClosed:true,targetRuntimeClosed:!roleOpen,workerCount:0});
+        const trafficObserve=async()=>({deploymentId,databaseId:'target',exclusiveDirectBinding:true,accessVerified:true,
+            oldRuntimeClosed:true,targetRuntimeOpen:roleOpen,privateRuntimeReady:privateReady,workerCount:0});
+        const openExact=vi.fn(async()=>{roleOpen=true;});
+        const coordinator=createRuntimeOpenCoordinator({bootstrap,registry,operatorPrivateKey:keys.privateKey.export({type:'pkcs8',format:'pem'}).toString(),
+            expectedRuntimeUrl:async()=>env.DATABASE_URL!,observeBeforeLaunch:launchObserve,openExactRuntimeRole:openExact,
+            observePrivateReady:trafficObserve,observeTrafficAdmitted:async()=>trafficAdmitted?{...await trafficObserve(),trafficAdmitted:true}:null});
+        const waiting={bootstrap:bootstrapRequest,challenge:gate.challenge};
+        const openHandler=createRuntimeOpenHandler(coordinator);
+        const openClient=createRuntimeOpenClient({operatorOrigin:'https://operator.fixture.invalid',fetchImpl:(u,i)=>openHandler(new Request(u,i))});
+        expect(await openClient.launch({...waiting,challenge:{...gate.challenge,databaseBinding:'f'.repeat(64)}},signal)).toBeNull();
+        expect((await registry.inspectSwitchStep())?.claimed).toBe(false);
+        expect(await openClient.ready(waiting,signal)).toBe(true);
+        const permit=await openClient.launch(waiting,signal);
+        expect(permit).not.toBeNull();expect(openExact).toHaveBeenCalledOnce();
+        expect(await openClient.ready(waiting,signal)).toBe(false);
+        expect(await openClient.launch(waiting,signal)).toBeNull();
+        expect(await openClient.traffic(waiting,signal)).toBeNull();
+        expect(await gate.release(permit!)).toBe(true);privateReady=true;
+        const traffic=await openClient.traffic(waiting,signal);expect(traffic).not.toBeNull();
+        expect(await openClient.traffic(waiting,signal)).toBeNull();
+        expect(await openClient.confirm(waiting,signal)).toBe(false); // positive independent ingress still absent
+        trafficAdmitted=true;
+        expect(await openClient.confirm(waiting,signal)).toBe(true);
+        expect((await registry.read())?.catalog.activeDatabaseId).toBe('target');
+        expect((await registry.read())?.catalog.entries.find(e=>e.id==='source')).toMatchObject({state:'retired',retentionHold:true});
+        const restart=createRenderBootstrapRequest({...env,RENDER_INSTANCE_ID:'same-sha-restart'},installationId)!;
+        expect(await client(restart,signal)).toBeNull();
     }finally{await Promise.allSettled([admin.$disconnect(),op.$disconnect()]);}
 },15000);

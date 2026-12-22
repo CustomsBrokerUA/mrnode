@@ -59,6 +59,28 @@ export class PostgresRuntimeBootstrap{
             return claim?.deployment_id===p.deployment_id?{...p,verifyRevision:row.revision}:null;
         });}catch{return null;}
     }
+    /** Authenticate the waiting process again for exact OPEN phase without a
+     * reusable app session. Bootstrap token is known only to the newly
+     * provisioned instance; old instance/nonce/artifact cannot match. */
+    async readBound(request:BootstrapRequest){
+        if(!requestSchema.safeParse(request).success||request.installationId!==this.installationId)return null;
+        try{return await this.control.$transaction(async tx=>{
+            const row=await lockBackupRegistryView(tx,this.installationId);
+            if(!row?.operation||row.operation.state.phase!=='open-target'||
+                (request.operationId!==null&&request.operationId!==row.operation.id))return null;
+            const [p]=await tx.$queryRaw<Array<{deployment_id:string;target_id:string;instance_id:string;operation_id:string}>>`
+                SELECT b.deployment_id,b.target_id,b.instance_id,b.operation_id::text
+                FROM mrnode_control.runtime_bootstrap b JOIN mrnode_control.switch_step_claim s ON s.claim_id=b.claim_id
+                WHERE b.installation_id=${this.installationId}::uuid AND b.operation_id=${row.operation.id}::uuid
+                  AND b.token_digest=${digest(request.token)} AND b.service_id=${request.serviceId} AND b.expected_artifact=${request.artifact}
+                  AND b.instance_id=${request.instanceId} AND b.nonce=${request.nonce} AND b.bound_at IS NOT NULL
+                  AND b.expires_at>clock_timestamp() AND s.completed_at IS NOT NULL AND s.revision=${row.revision-2}
+            `;
+            return p&&p.target_id===row.operation.state.targetId?{deploymentId:p.deployment_id,databaseId:p.target_id,
+                instanceId:p.instance_id,operationId:p.operation_id,revision:row.revision}:null;
+        });}catch{return null;}
+    }
+
     /** Consume only after independently verified fresh live provider instance. */
     async consume(request:BootstrapRequest,p:Pending){
         if(!requestSchema.safeParse(request).success||request.installationId!==this.installationId||!p.deployment_id||(request.operationId!==null&&p.operation_id!==request.operationId))return false;
@@ -75,7 +97,7 @@ export class PostgresRuntimeBootstrap{
 type ProviderObservation={deploymentId:string;serviceId:string;artifact:string;live:boolean;noCompetingDeployment:boolean;
     instances:readonly {id:string;createdAtMs:number;ready:boolean}[];oldWritesClosed:boolean;targetWritesClosed:boolean;workerCount:number};
 type BootstrapResult={installationId:string;operationId:string;deploymentId:string;databaseId:string;instanceId:string;nonce:string;databaseBinding:string;launchRevision:number;expiresAt:number};
-function permitBytes(p:BootstrapResult){return Buffer.from(JSON.stringify(['MRNODE_RENDER_BOOTSTRAP_V1',p.installationId,p.operationId,p.deploymentId,p.databaseId,p.instanceId,p.nonce,p.databaseBinding,p.launchRevision,p.expiresAt]));}
+export function runtimeBootstrapPermitBytes(p:BootstrapResult){return Buffer.from(JSON.stringify(['MRNODE_RENDER_BOOTSTRAP_V1',p.installationId,p.operationId,p.deploymentId,p.databaseId,p.instanceId,p.nonce,p.databaseBinding,p.launchRevision,p.expiresAt]));}
 /** No undocumented RENDER_DEPLOY_ID and no public health-response inference.
  * Real adapter must independently verify provider service/deploy/artifact,
  * all old instances gone, exact new singleton and both writes closed. */
@@ -94,7 +116,7 @@ export async function issueRuntimeBootstrap(input:{registry:Pick<PostgresRuntime
         if(!valid(await input.observe(p))||!await input.registry.consume(r,p)||!valid(await input.observe(p)))return null;
         const result:BootstrapResult={installationId:r.installationId,operationId:p.operation_id,deploymentId:p.deployment_id,databaseId:p.target_id,
             instanceId:r.instanceId,nonce:r.nonce,databaseBinding:r.databaseBinding,launchRevision:p.verifyRevision+1,expiresAt:Date.now()+15000};
-        return {...result,signature:sign(null,permitBytes(result),key).toString('base64')};
+        return {...result,signature:sign(null,runtimeBootstrapPermitBytes(result),key).toString('base64')};
     }catch{return null;}
 }
 export function verifyRuntimeBootstrap(input:{result:BootstrapResult&{signature:string};request:BootstrapRequest;operatorPublicKey:KeyObject}){
@@ -103,7 +125,7 @@ export function verifyRuntimeBootstrap(input:{result:BootstrapResult&{signature:
             r.databaseBinding===q.databaseBinding&&Number.isSafeInteger(r.launchRevision)&&r.launchRevision>0&&deploy.safeParse(r.deploymentId).success&&id.safeParse(r.databaseId).success&&
             r.expiresAt>Date.now()&&r.expiresAt-Date.now()<=15000&&input.operatorPublicKey.type==='public'&&input.operatorPublicKey.asymmetricKeyType==='ed25519'&&
             typeof r.signature==='string'&&/^[A-Za-z0-9+/]{86}==$/.test(r.signature)&&Buffer.from(r.signature,'base64').toString('base64')===r.signature&&
-            verify(null,permitBytes(r),input.operatorPublicKey,Buffer.from(r.signature,'base64'));
+            verify(null,runtimeBootstrapPermitBytes(r),input.operatorPublicKey,Buffer.from(r.signature,'base64'));
     }catch{return false;}
 }
 

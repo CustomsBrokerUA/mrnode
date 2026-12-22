@@ -7,14 +7,14 @@ const deny=(status:number)=>new Response(null,{status,headers:{'Cache-Control':'
  * All handlers are independently configured server-only. Disable unconfigured
  * capability by omission; never infer destination from input browser URL. */
 export function createIndependentOperatorRouter(input:{
-    origin:string;proof?:Handler;stage?:Handler;plan?:Handler;verify?:Handler;switchAdmission?:Handler;management?:Handler;offline?:Handler;bootstrap?:Handler;
+    origin:string;proof?:Handler;stage?:Handler;plan?:Handler;verify?:Handler;switchAdmission?:Handler;management?:Handler;offline?:Handler;bootstrap?:Handler;open?:Handler;
 }){
     const origin=new URL(input.origin);
     if(origin.protocol!=='https:'||origin.origin!==input.origin||origin.username||origin.password)throw new Error('Invalid operator origin');
     const handlers=new Map<string,Handler|undefined>([
         ['/internal/mrnode/backup-proof',input.proof],['/internal/mrnode/restore-stage',input.stage],['/internal/mrnode/restore-discard',input.stage],
         ['/internal/mrnode/restore-plan',input.plan],['/internal/mrnode/restore-verify',input.verify],['/internal/mrnode/switch-admit',input.switchAdmission],
-        ['/internal/mrnode/database-management',input.management],['/internal/mrnode/runtime-bootstrap',input.bootstrap],['/internal/mrnode/offline-owner/challenge',input.offline],
+        ['/internal/mrnode/database-management',input.management],['/internal/mrnode/runtime-bootstrap',input.bootstrap],['/internal/mrnode/runtime-open-ready',input.open],['/internal/mrnode/runtime-launch',input.open],['/internal/mrnode/runtime-traffic',input.open],['/internal/mrnode/runtime-confirm',input.open],['/internal/mrnode/offline-owner/challenge',input.offline],
         ['/internal/mrnode/offline-owner/authorize',input.offline],['/internal/mrnode/offline-owner/stage',input.offline],
     ]);
     return async(request:Request)=>{

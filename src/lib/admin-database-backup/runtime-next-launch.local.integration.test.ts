@@ -9,6 +9,8 @@ import { join, resolve } from 'node:path';
 import { once } from 'node:events';
 import { describe, expect, it } from 'vitest';
 import { createRecoveryNextLaunchGate, matchesExpectedRuntimeUrl, recoveryLaunchPermitBytes } from './runtime-launch-gate';
+import {createGuardedRuntimeSupervisor} from './guarded-runtime-supervisor';
+import {runtimeBootstrapPermitBytes} from './runtime-bootstrap';
 import { createRecoveryTrafficGate,recoveryTrafficPermitBytes } from './runtime-traffic-gate';
 
 const enabled = process.env.MRNODE_SYNTHETIC_NEXT_LAUNCH === '1';
@@ -29,6 +31,7 @@ describe.skipIf(!enabled)('real Next.js closed startup fixture (entirely synthet
         const root = mkdtempSync(join(tmpdir(), 'mrnode-recovery-next-'));
         let child: ChildProcess | null = null;
         let traffic:ReturnType<typeof createRecoveryTrafficGate>|null=null;
+        let supervisor:ReturnType<typeof createGuardedRuntimeSupervisor>|null=null;
         try {
             const marker = join(root, 'runtime-marker');
             mkdirSync(join(root, 'app/api/probe'),{recursive:true});
@@ -113,7 +116,44 @@ describe.skipIf(!enabled)('real Next.js closed startup fixture (entirely synthet
             child!.kill('SIGTERM');
             await childExit;
             expect((await fetch(ingress)).status).toBe(503);
+            // Full standalone guarded supervisor with real built Next fixture.
+            // Provider identity and signed operator responses are synthetic;
+            // web/loopback/maintenance behavior is real.
+            const supervisorPort=await unusedLoopbackPort(),supervisorLocalPort=await unusedLoopbackPort(),supervisorMarker=join(root,'supervisor-marker');
+            const installationId='11111111-1111-4111-8111-111111111111',operationId='22222222-2222-4222-8222-222222222222';
+            const newEnv={...runtimeEnv,RENDER:'true',RENDER_SERVICE_ID:'srv-fixture',RENDER_INSTANCE_ID:'instance-new',RENDER_GIT_COMMIT:'a'.repeat(40),
+                MRNODE_RECOVERY_BOOTSTRAP_TOKEN:'b'.repeat(64),QA_RUNTIME_MARKER:supervisorMarker};
+            let readyCalls=0,launchCalls=0,trafficCalls=0,confirmCalls=0;
+            supervisor=createGuardedRuntimeSupervisor({runtimeEnv:newEnv,installationId,appDirectory:root,localPort:supervisorLocalPort,
+                publicHost:`127.0.0.1:${supervisorPort}`,healthHost:'health.fixture.invalid',publicProtocol:'http',operatorOrigin:'https://operator.fixture.invalid',
+                operatorPublicKey:publicKey.export({type:'spki',format:'pem'}).toString(),pollIntervalMs:50,
+                verifyPrivateReadiness:async()=>existsSync(supervisorMarker)&&JSON.parse(readFileSync(supervisorMarker,'utf8')).workersPaused===true,
+                bootstrapClient:async request=>{
+                    const result={installationId,operationId,deploymentId:'dep-fixture',databaseId:'target',instanceId:request.instanceId,nonce:request.nonce,
+                        databaseBinding:request.databaseBinding,launchRevision:4,expiresAt:Date.now()+15000};
+                    return {...result,signature:sign(null,runtimeBootstrapPermitBytes(result),privateKey).toString('base64')};
+                },
+                openClient:{
+                    ready:async()=>++readyCalls>1,
+                    launch:async waiting=>{launchCalls++;const expiresAt=Date.now()+15000;return {expiresAt,signature:sign(null,recoveryLaunchPermitBytes(waiting.challenge,expiresAt),privateKey).toString('base64')};},
+                    traffic:async waiting=>{trafficCalls++;const expiresAt=Date.now()+15000;return {expiresAt,signature:sign(null,recoveryTrafficPermitBytes(waiting.challenge,expiresAt),privateKey).toString('base64')};},
+                    confirm:async()=>{confirmCalls++;return true;},
+                }});
+            supervisor.server.listen(supervisorPort,'127.0.0.1');await once(supervisor.server,'listening');
+            const guardedIngress=`http://127.0.0.1:${supervisorPort}`;
+            expect((await fetch(guardedIngress+'/__mrnode_recovery_health')).status).toBe(200);
+            expect((await fetch(guardedIngress)).status).toBe(503);
+            expect((await fetch(guardedIngress+'/api/probe',{method:'POST',body:'before'})).status).toBe(503);
+            expect(existsSync(supervisorMarker)).toBe(false);
+            expect(await supervisor.start()).toBe(true);
+            expect(launchCalls).toBe(1);expect(trafficCalls).toBe(1);expect(confirmCalls).toBe(1);
+            expect((await fetch(guardedIngress)).status).toBe(200);
+            expect(await (await fetch(guardedIngress)).text()).toContain('synthetic recovery ready');
+            expect(JSON.parse(readFileSync(supervisorMarker,'utf8'))).toEqual({workersPaused:true,bound:true});
+            supervisor.stop();
+            expect((await fetch(guardedIngress)).status).toBe(503);
         } finally {
+            if(supervisor){supervisor.stop();supervisor.server.closeAllConnections();await new Promise<void>(resolve=>supervisor!.server.close(()=>resolve()));}
             if(traffic){traffic.stop();traffic.server.closeAllConnections();await new Promise<void>(resolve=>traffic!.server.close(()=>resolve()));}
             if (child && child.exitCode === null && child.signalCode === null) {
                 const exited = once(child,'exit');

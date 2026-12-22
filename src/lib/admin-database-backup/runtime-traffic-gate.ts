@@ -43,6 +43,7 @@ function maintenance(res:ServerResponse){
 export function createRecoveryTrafficGate(input:{
     challenge:RecoveryLaunchChallenge;
     publicHost:string;
+    healthHost?:string;
     publicProtocol:'http'|'https';
     localPort:number;
     operatorPublicKey:string;
@@ -50,7 +51,8 @@ export function createRecoveryTrafficGate(input:{
 }){
     const challenge=Object.freeze({...input.challenge});
     const {publicHost,publicProtocol,localPort}=input;
-    if(!/^[a-zA-Z0-9.-]+(?::[0-9]{1,5})?$/.test(publicHost) ||
+    const healthHost=input.healthHost??publicHost;
+    if(!/^[a-zA-Z0-9.-]+(?::[0-9]{1,5})?$/.test(publicHost) || !/^[a-zA-Z0-9.-]+(?::[0-9]{1,5})?$/.test(healthHost) ||
         !['http','https'].includes(publicProtocol) ||
         !Number.isSafeInteger(localPort)||localPort<1024||localPort>65535)throw new Error('Recovery ingress configuration invalid');
     const key=createPublicKey(input.operatorPublicKey);
@@ -68,6 +70,7 @@ export function createRecoveryTrafficGate(input:{
     const server=createServer((req,res)=>{
         // Health is NEITHER application readiness nor a private control channel.
         if(req.method==='GET'&&req.url===healthPath){
+            if(req.headers.host!==healthHost&&req.headers.host!==publicHost){res.writeHead(400,{'Cache-Control':'no-store'});res.end();return;}
             res.writeHead(200,{'content-type':'text/plain','cache-control':'no-store'});
             res.end('supervisor alive');return;
         }

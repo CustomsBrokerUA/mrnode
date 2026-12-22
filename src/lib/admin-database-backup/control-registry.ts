@@ -485,6 +485,27 @@ export class PostgresControlRegistry {
         });
     }
 
+    /** Read the exact unfinished OPEN claim and the single reserved runtime
+     * launch, used only by the independent asynchronous traffic coordinator. */
+    async readOpenRuntimeClaim(challenge:RecoveryLaunchChallenge){
+        if(challenge.installationId!==this.installationId||!z.uuid().safeParse(challenge.operationId).success||!rev.safeParse(challenge.revision).success)return null;
+        try{return await this.control.$transaction(async tx=>{
+            const row=await this.lock(tx);
+            if(!row?.operation||row.operation.id!==challenge.operationId||row.revision!==challenge.revision||
+                row.operation.state.phase!=='open-target'||row.operation.state.targetId!==challenge.databaseId)return null;
+            const [claim]=await tx.$queryRaw<Array<{claim_id:string;deployment_id:string;traffic:boolean}>>`
+                SELECT sc.claim_id::text,lc.deployment_id,tc.claim_id IS NOT NULL AS traffic
+                FROM mrnode_control.switch_step_claim sc JOIN mrnode_control.runtime_launch_claim lc ON lc.claim_id=sc.claim_id
+                LEFT JOIN mrnode_control.runtime_traffic_claim tc ON tc.claim_id=lc.claim_id
+                WHERE sc.installation_id=${this.installationId}::uuid AND sc.operation_id=${challenge.operationId}::uuid
+                  AND sc.revision=${challenge.revision} AND sc.phase='open-target' AND sc.completed_at IS NULL
+                  AND lc.deployment_id=${challenge.deploymentId} AND lc.database_id=${challenge.databaseId} AND lc.nonce=${challenge.nonce}
+            `;
+            return claim?{claimId:claim.claim_id,operationId:challenge.operationId,state:row.operation.state,
+                previousDeploymentId:claim.deployment_id,trafficReserved:claim.traffic}:null;
+        });}catch{return null;}
+    }
+
     /** Commit one separate public traffic grant after an exact launch claim.
      * No timeout takeover; a lost permit may already have opened traffic. */
     async reserveRuntimeTraffic(claimId:string,c:RecoveryLaunchChallenge):Promise<boolean>{
