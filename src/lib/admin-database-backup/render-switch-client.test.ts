@@ -62,6 +62,10 @@ describe('isolated Render switch client',()=>{
         expect(await f.verify()).toBe('live');
         expect(f.fence.mock.calls.length).toBeGreaterThanOrEqual(5);
     });
+    it.each([['free',true],['starter',false],[undefined,false],['FREE',false]] as const)('asserts exact provider Free plan %s',async(plan,expected)=>{
+        const f=fixture({service:{serviceDetails:{plan}}});expect(await f.client.isFreeService()).toBe(expected);
+        expect(f.requests.every(r=>r.method==='GET')).toBe(true);
+    });
     it('sets only a separate exact bootstrap secret with previous-value guard, then pinned deploy',async()=>{
         const f=fixture();expect(await f.client.listServiceInstances()).toEqual([{id:'instance-old',createdAtMs:Date.parse('2026-12-22T12:00:00Z'),ready:true}]);
         expect(await f.client.activate({sourceId:'old',targetId:'new',bootstrap:{previous:'a'.repeat(64),next:'b'.repeat(64)}})).toEqual({deploymentId:deployed.id});

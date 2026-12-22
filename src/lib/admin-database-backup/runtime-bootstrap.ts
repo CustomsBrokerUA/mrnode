@@ -11,6 +11,24 @@ export type BootstrapRequest=z.infer<typeof requestSchema>;
 type Pending={claim_id:string;operation_id:string;target_id:string;service_id:string;expected_artifact:string;prior_instances:string[];
     created_at:Date;expires_at:Date;deployment_id:string|null;instance_id:string|null;verifyRevision:number};
 const digest=(token:string)=>createHash('sha256').update(token,'utf8').digest('hex');
+/** Live Free QA (22 Dec): Render's API returns service ID + pod suffix,
+ * while RENDER_INSTANCE_ID includes the hibernate deployment hash. This is
+ * only a narrowly observed alias, not a general suffix/hostname rule. */
+export function renderFreeHibernateProviderId(serviceId:string,runtimeId:string):string|null {
+    if(!/^srv-[a-z0-9]+$/.test(serviceId)||serviceId!==serviceId.trim())return null;
+    const prefix=serviceId+'-hibernate-';
+    if(!runtimeId.startsWith(prefix))return null;
+    const tail=runtimeId.slice(prefix.length),match=/^[a-f0-9]{9,10}-([a-z0-9]{5})$/.exec(tail);
+    return match?.[0]===tail?serviceId+'-'+match[1]:null;
+}
+function priorInstanceId(request:BootstrapRequest){
+    // Conservatively exclude both representations even if alias support is OFF.
+    return renderFreeHibernateProviderId(request.serviceId,request.instanceId)??request.instanceId;
+}
+function excludesPrior(request:BootstrapRequest,prior:readonly string[]){
+    return !prior.includes(request.instanceId)&&!prior.includes(priorInstanceId(request));
+}
+
 export class PostgresRuntimeBootstrap{
     private readonly installationId:string;
     constructor(private readonly control:Pick<PrismaClient,'$transaction'>,installationId:string){this.installationId=uuid.parse(installationId);}
@@ -53,7 +71,7 @@ export class PostgresRuntimeBootstrap{
                 FROM mrnode_control.runtime_bootstrap WHERE installation_id=${this.installationId}::uuid AND operation_id=${row.operation.id}::uuid
                   AND token_digest=${digest(request.token)} AND service_id=${request.serviceId} AND expected_artifact=${request.artifact}
                   AND expires_at>clock_timestamp() AND deployment_id IS NOT NULL AND bound_at IS NULL`;
-            if(!p||!Array.isArray(p.prior_instances)||p.prior_instances.includes(request.instanceId))return null;
+            if(!p||!Array.isArray(p.prior_instances)||!excludesPrior(request,p.prior_instances))return null;
             const [claim]=await tx.$queryRaw<Array<{deployment_id:string|null}>>`SELECT deployment_id FROM mrnode_control.switch_step_claim WHERE claim_id=${p.claim_id}::uuid
                 AND completed_at IS NOT NULL AND revision=${row.revision-1}`;
             return claim?.deployment_id===p.deployment_id?{...p,verifyRevision:row.revision}:null;
@@ -90,12 +108,15 @@ export class PostgresRuntimeBootstrap{
             return await tx.$executeRaw`UPDATE mrnode_control.runtime_bootstrap SET instance_id=${request.instanceId},nonce=${request.nonce},bound_at=clock_timestamp()
                 WHERE claim_id=${p.claim_id}::uuid AND installation_id=${this.installationId}::uuid AND operation_id=${row.operation.id}::uuid
                   AND token_digest=${digest(request.token)} AND service_id=${request.serviceId} AND expected_artifact=${request.artifact}
-                  AND deployment_id=${p.deployment_id} AND NOT prior_instances ? ${request.instanceId} AND bound_at IS NULL AND expires_at>clock_timestamp()`===1;
+                  AND deployment_id=${p.deployment_id} AND NOT prior_instances ? ${request.instanceId}
+                  AND NOT prior_instances ? ${priorInstanceId(request)} AND bound_at IS NULL AND expires_at>clock_timestamp()`===1;
         });}catch{return false;}
     }
 }
 type ProviderObservation={deploymentId:string;serviceId:string;artifact:string;live:boolean;noCompetingDeployment:boolean;
-    instances:readonly {id:string;createdAtMs:number;ready:boolean}[];oldWritesClosed:boolean;targetWritesClosed:boolean;workerCount:number};
+    instances:readonly {id:string;createdAtMs:number;ready:boolean}[];oldWritesClosed:boolean;targetWritesClosed:boolean;workerCount:number;
+    /** Set only by the independent provider adapter after exact Free plan verification. */
+    instanceIdentityMode?:'render-free-hibernate'};
 type BootstrapResult={installationId:string;operationId:string;deploymentId:string;databaseId:string;instanceId:string;nonce:string;databaseBinding:string;launchRevision:number;expiresAt:number};
 export function runtimeBootstrapPermitBytes(p:BootstrapResult){return Buffer.from(JSON.stringify(['MRNODE_RENDER_BOOTSTRAP_V1',p.installationId,p.operationId,p.deploymentId,p.databaseId,p.instanceId,p.nonce,p.databaseBinding,p.launchRevision,p.expiresAt]));}
 /** No undocumented RENDER_DEPLOY_ID and no public health-response inference.
@@ -111,8 +132,10 @@ export async function issueRuntimeBootstrap(input:{registry:Pick<PostgresRuntime
         if(key.asymmetricKeyType!=='ed25519')return null;
         const valid=(o:ProviderObservation|null)=>o?.deploymentId===p.deployment_id&&o.serviceId===r.serviceId&&o.artifact===r.artifact&&
             o.live===true&&o.noCompetingDeployment===true&&o.oldWritesClosed===true&&o.targetWritesClosed===true&&o.workerCount===0&&
-            o.instances.length===1&&o.instances[0].id===r.instanceId&&o.instances[0].ready===true&&
-            o.instances[0].createdAtMs>=p.created_at.getTime()&&!p.prior_instances.includes(r.instanceId);
+            o.instances.length===1&&o.instances[0].ready===true&&
+            (o.instances[0].id===r.instanceId||
+                (o.instanceIdentityMode==='render-free-hibernate'&&o.instances[0].id===renderFreeHibernateProviderId(r.serviceId,r.instanceId)))&&
+            o.instances[0].createdAtMs>=p.created_at.getTime()&&excludesPrior(r,p.prior_instances)&&!p.prior_instances.includes(o.instances[0].id);
         if(!valid(await input.observe(p))||!await input.registry.consume(r,p)||!valid(await input.observe(p)))return null;
         const result:BootstrapResult={installationId:r.installationId,operationId:p.operation_id,deploymentId:p.deployment_id,databaseId:p.target_id,
             instanceId:r.instanceId,nonce:r.nonce,databaseBinding:r.databaseBinding,launchRevision:p.verifyRevision+1,expiresAt:Date.now()+15000};

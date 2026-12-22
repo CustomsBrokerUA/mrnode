@@ -10,9 +10,11 @@ type Client=ReturnType<typeof createRenderSwitchClient>;
  * role fences and actual process/worker count are read via trusted adapters.
  * No live provider calls are made by building this object. */
 export function createRenderBootstrapCoordinator(input:{
-    provider:Pick<Client,'listServiceInstances'|'readBootstrapToken'|'verifyProviderDeployment'>;
+    provider:Pick<Client,'listServiceInstances'|'readBootstrapToken'|'verifyProviderDeployment'|'isFreeService'>;
     registry:Pick<PostgresRuntimeBootstrap,'reserve'|'bindDeployment'>;
     serviceId:string;artifact:string;
+    /** Trusted operator configuration only; never inferred from runtime text. */
+    instanceIdentityMode?:'render-free-hibernate';
     /** Independently registered old token digest; no arbitrary current
      * environment accepted as known prior state. */
     expectedPreviousTokenDigest():Promise<string|null>;
@@ -22,6 +24,7 @@ export function createRenderBootstrapCoordinator(input:{
     return {
         async prepareBootstrap(claim:Claim){
             if(!['activate-target','rollback'].includes(claim.state.phase))return null;
+            if(input.instanceIdentityMode==='render-free-hibernate'&&!await input.provider.isFreeService())return null;
             const targetId=claim.state.phase==='rollback'?claim.state.originalId:claim.state.targetId;
             if(!await input.fences(claim.state.originalId,claim.state.targetId)||await input.workers()!==0)return null;
             const previous=await input.provider.readBootstrapToken(),expected=await input.expectedPreviousTokenDigest();
@@ -37,10 +40,11 @@ export function createRenderBootstrapCoordinator(input:{
          * does not associate instance ID with deploy ID. */
         async observe(inputScope:{sourceId:string;targetId:string;deploymentId:string}){
             if(await input.provider.verifyProviderDeployment(inputScope)!=='live')return null;
+            if(input.instanceIdentityMode==='render-free-hibernate'&&!await input.provider.isFreeService())return null;
             const instances=await input.provider.listServiceInstances(),fenced=await input.fences(inputScope.sourceId,inputScope.targetId),workerCount=await input.workers();
             if(workerCount===null)return null;
             return {deploymentId:inputScope.deploymentId,serviceId:input.serviceId,artifact:input.artifact,live:true,noCompetingDeployment:true,
-                instances,oldWritesClosed:fenced,targetWritesClosed:fenced,workerCount};
+                instances,oldWritesClosed:fenced,targetWritesClosed:fenced,workerCount,instanceIdentityMode:input.instanceIdentityMode};
         },
     };
 }

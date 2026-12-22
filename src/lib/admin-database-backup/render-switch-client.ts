@@ -120,6 +120,7 @@ export function createRenderSwitchClient(input: {
                 (s.imagePath===artifact.imageRepository || s.imagePath.startsWith(artifact.imageRepository+':') ||
                     s.imagePath.startsWith(artifact.imageRepository+'@')));
         }
+        return s;
     }
     function binding(id: string) { const b=bindings.get(id); requireValue(b); return b; }
     async function assertEnvironment(expectedId: string) {
@@ -147,6 +148,13 @@ export function createRenderSwitchClient(input: {
         else requireValue(live.length<=1);
     }
     return {
+        /** Alias support is opt-in and only for the specifically observed Free
+         * service format. Missing/unknown plan is not a Free assertion. */
+        async isFreeService(){
+            const s=await assertService();
+            const details=s.serviceDetails;
+            return !!details&&typeof details==='object'&&!Array.isArray(details)&&(details as Json).plan==='free';
+        },
         /** Call exactly once for a durable activation claim. Unknown PUT/POST
          * effect is deliberately not retried by this method. A new claim must
          * not be manufactured from a failed response. */
