@@ -101,3 +101,50 @@ describe('isolated Render switch client',()=>{
         }
     });
 });
+
+
+// Observed on the real isolated image-backed Render service: repo and build
+// source are absent, autoDeploy=yes and autoDeployTrigger=commit despite
+// Render's documented lack of auto-deploy support for prebuilt images.
+describe('image-only Render deployment defaults',()=>{
+    const imageRepository='docker.io/library/python';
+    const digest='sha256:'+'a'.repeat(64);
+    const qaService={id,ownerId,environmentId,type:'web_service',suspended:'not_suspended',
+        autoDeploy:'yes',autoDeployTrigger:'commit',imagePath:imageRepository+':3.12-slim'};
+    function imageFixture(patch:Record<string,unknown>={}){
+        let db=source.databaseUrl, live=false;
+        const writes:Array<{method:string,path:string,body:unknown}>=[];
+        const fetchImpl=vi.fn(async (url:URL|RequestInfo,init?:RequestInit)=>{
+            const u=new URL(String(url));const method=init?.method??'GET';const path=u.pathname;
+            const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status});
+            if(method!=='GET')writes.push({method,path,body:init?.body?JSON.parse(init.body as string):undefined});
+            if(path==='/v1/services/'+id)return json({...qaService,...patch});
+            if(path.endsWith('/env-vars/DATABASE_URL')){
+                if(method==='GET')return json({key:'DATABASE_URL',value:db});
+                db=JSON.parse(init!.body as string).value;return json({key:'DATABASE_URL',value:db});
+            }
+            if(path.endsWith('/deploys') && method==='GET') return json([{deploy:{id:live?'dep-newimage':'dep-oldimage',status:'live'}}]);
+            if(path.endsWith('/deploys') && method==='POST'){
+                live=true;return json({id:'dep-newimage',status:'created',image:{sha:digest}},201);
+            }
+            if(path.endsWith('/deploys/dep-newimage'))return json({id:'dep-newimage',status:'live',image:{sha:digest}});
+            throw Error('unexpected endpoint');
+        });
+        const client=createRenderSwitchClient({service:{id,ownerId,environmentId,artifact:{kind:'image',imageRepository,digest}},
+            token:'synthetic-token-only-123456',bindings:[source,target],bothWritesFenced:async()=>true,fetchImpl:fetchImpl as typeof fetch});
+        return {writes,client};
+    }
+    it('allows the actual default only when no Git repository or build source exists, and pins the exact image',async()=>{
+        const f=imageFixture();
+        expect(await f.client.activate({sourceId:'old',targetId:'new'})).toEqual({deploymentId:'dep-newimage'});
+        expect(await f.client.verifyProviderDeployment({sourceId:'old',targetId:'new',deploymentId:'dep-newimage'})).toBe('live');
+        expect(f.writes).toEqual([{method:'PUT',path:'/v1/services/'+id+'/env-vars/DATABASE_URL',body:{value:target.databaseUrl}},
+            {method:'POST',path:'/v1/services/'+id+'/deploys',body:{imageUrl:imageRepository+'@'+digest}}]);
+    });
+    it.each([{repo:'https://github.com/example/real'},{buildSourceId:'bld-source'}, {imagePath:'docker.io/library/python-other:latest'},
+        {autoDeployTrigger:'checksPass'},{autoDeploy:'unknown'}, {ownerId:'tea-other'}])('refuses ambiguous/mixed service %j before mutation',async(patch)=>{
+        const f=imageFixture(patch);
+        await expect(f.client.activate({sourceId:'old',targetId:'new'})).rejects.toThrow('Render switch needs reconciliation');
+        expect(f.writes).toEqual([]);
+    });
+});

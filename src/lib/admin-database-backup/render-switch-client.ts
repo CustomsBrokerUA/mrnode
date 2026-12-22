@@ -101,13 +101,24 @@ export function createRenderSwitchClient(input: {
     async function assertService() {
         const s=object(await request('GET',base));
         requireValue(s.id===config.id && s.ownerId===config.ownerId &&
-            s.environmentId===config.environmentId && s.type==='web_service' && s.suspended==='not_suspended' &&
-            (s.autoDeploy==='no' || s.autoDeploy===false) &&
-            (s.autoDeployTrigger===undefined || s.autoDeployTrigger==='off'));
-        if (artifact.kind==='git') requireValue(s.repo===artifact.repository);
-        else requireValue(typeof s.imagePath==='string' &&
-            (s.imagePath===artifact.imageRepository || s.imagePath.startsWith(artifact.imageRepository+':') ||
-                s.imagePath.startsWith(artifact.imageRepository+'@')));
+            s.environmentId===config.environmentId && s.type==='web_service' && s.suspended==='not_suspended');
+        if (artifact.kind==='git') {
+            // Git-backed services genuinely auto-deploy; never relax this guard.
+            requireValue(s.repo===artifact.repository && (s.autoDeploy==='no' || s.autoDeploy===false) &&
+                (s.autoDeployTrigger===undefined || s.autoDeployTrigger==='off'));
+        } else {
+            // Render's image-backed services do not support Git auto-deploys,
+            // although the live API reports the default yes/commit fields.
+            // Only permit this documented case for a verified image-only
+            // service, without any Git repository or build source.
+            requireValue((s.repo===undefined || s.repo===null || s.repo==='') &&
+                (s.buildSourceId===undefined || s.buildSourceId===null || s.buildSourceId==='') &&
+                (s.autoDeploy==='yes' || s.autoDeploy==='no' || s.autoDeploy===true || s.autoDeploy===false) &&
+                (s.autoDeployTrigger===undefined || s.autoDeployTrigger==='off' || s.autoDeployTrigger==='commit') &&
+                typeof s.imagePath==='string' &&
+                (s.imagePath===artifact.imageRepository || s.imagePath.startsWith(artifact.imageRepository+':') ||
+                    s.imagePath.startsWith(artifact.imageRepository+'@')));
+        }
     }
     function binding(id: string) { const b=bindings.get(id); requireValue(b); return b; }
     async function assertEnvironment(expectedId: string) {
