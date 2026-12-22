@@ -20,9 +20,12 @@ export function createOfflineRecoveryWorkflow(input:{
     requests:Pick<PostgresRestoreRequests,'reserve'>;
     stageVerifiedEnvelope:Parameters<typeof createRestoreUploadController>[0]['stageVerifiedEnvelope'];
     requestPlan(reservation:RestoreReservation,signal:AbortSignal):Promise<SignedRestorePlan|null>;
+    /** Configured only by independent operator, never available to browser or app DB. */
+    quarantineIsolated?:Parameters<typeof createOfflineOwnerGateway>[0]['quarantineIsolated'];
+    emergencyStatus?:Parameters<typeof createOfflineOwnerGateway>[0]['emergencyStatus'];
 }){
     const owner=()=>input.auth.currentOfflineOwner();
-    const gateway=createOfflineOwnerGateway({auth:input.auth,registry:input.registry,
+    const gateway=createOfflineOwnerGateway({auth:input.auth,registry:input.registry,quarantineIsolated:input.quarantineIsolated,emergencyStatus:input.emergencyStatus,
         stageArchive:async(c,signal)=>{
             const current=await owner();
             if(!current||current.sessionVersion!==c.keyGeneration||signal.aborted)return null;

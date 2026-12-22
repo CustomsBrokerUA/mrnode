@@ -4,7 +4,7 @@ import type {PrismaClient} from '@prisma/client';
 import {z} from 'zod';
 import {lockBackupRegistryView} from './control-registry';
 const uuid=z.string().uuid(),revision=z.number().int().min(0).max(2147483647);
-const purposeSchema=z.enum(['inspect','stage-archive','prepare-isolated']);
+const purposeSchema=z.enum(['inspect','stage-archive','prepare-isolated','quarantine-isolated']);
 export type RecoveryPurpose=z.infer<typeof purposeSchema>;
 const challengeSchema=z.object({installationId:uuid,challengeId:uuid,keyGeneration:z.number().int().min(1).max(2147483647),
     catalogRevision:revision,purpose:purposeSchema,receiptId:uuid.nullable(),nonce:z.string().regex(/^[a-f0-9]{64}$/),expiresAt:z.number().int().positive()}).strict();
@@ -57,7 +57,7 @@ export class PostgresOfflineOwnerRecovery{
         if(!parsed.success||!sig||parsed.data.installationId!==this.installationId||
             Math.abs(now-parsed.data.requestedAt)>60000)return null;
         const {purpose,receiptId}=parsed.data;
-        if((purpose==='prepare-isolated')!==(receiptId!==null))return null;
+        if((['prepare-isolated','quarantine-isolated'].includes(purpose))!==(receiptId!==null))return null;
         try{return await this.control.$transaction(async tx=>{
             const row=await lockBackupRegistryView(tx,this.installationId);
             if(!row||(row.operation&&purpose!=='inspect'))return null;
@@ -82,7 +82,7 @@ export class PostgresOfflineOwnerRecovery{
         const parsed=challengeSchema.safeParse(raw),bytes=signatureBytes(signature);
         if(!parsed.success||parsed.data.installationId!==this.installationId||!bytes)return null;
         const c=parsed.data;
-        if((c.purpose==='prepare-isolated')!==(c.receiptId!==null)||c.expiresAt<=Date.now()||c.expiresAt-Date.now()>120000)return null;
+        if((['prepare-isolated','quarantine-isolated'].includes(c.purpose))!==(c.receiptId!==null)||c.expiresAt<=Date.now()||c.expiresAt-Date.now()>120000)return null;
         try{return await this.control.$transaction(async tx=>{
             const row=await lockBackupRegistryView(tx,this.installationId);
             if(!row||(row.operation&&c.purpose!=='inspect')||row.revision!==c.catalogRevision)return null;

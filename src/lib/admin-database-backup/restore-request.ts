@@ -108,7 +108,7 @@ export class PostgresRestoreRequests{
                 SELECT restore_id::text,receipt_id::text,source_entry_id,target_entry_id,ciphertext_sha256,target_database
                 FROM mrnode_control.restore_request WHERE installation_id=${this.installationId}::uuid
                 AND catalog_revision=${row.revision} AND owner_id=${input.owner.id} AND session_version=${input.owner.sessionVersion}
-                AND completed_at IS NULL AND plan_issued_at IS NOT NULL
+                AND completed_at IS NULL AND plan_issued_at IS NOT NULL AND emergency_claim_id IS NULL
             `;
             if(records.length!==1)return null;
             const x=records[0],generated=names(x.restore_id);
@@ -132,7 +132,7 @@ export class PostgresRestoreRequests{
                 SELECT target_resource,target_database FROM mrnode_control.restore_request
                 WHERE restore_id=${r.restoreId}::uuid AND receipt_id=${r.receiptId}::uuid AND installation_id=${this.installationId}::uuid
                 AND catalog_revision=${r.catalogRevision} AND source_entry_id=${r.sourceEntryId} AND target_entry_id=${r.targetEntryId}
-                AND ciphertext_sha256=${r.ciphertextSha256} AND completed_at IS NULL AND plan_issued_at IS NOT NULL
+                AND ciphertext_sha256=${r.ciphertextSha256} AND completed_at IS NULL AND plan_issued_at IS NOT NULL AND emergency_claim_id IS NULL
             `;
             return record&&resource.test(record.target_resource)&&record.target_database===r.targetDatabase?
                 {resource:record.target_resource,database:record.target_database,role:r.targetRole}:null;
@@ -162,7 +162,7 @@ export class PostgresRestoreRequests{
                 FROM mrnode_control.restore_request
                 WHERE restore_id=${r.restoreId}::uuid AND receipt_id=${r.receiptId}::uuid AND installation_id=${this.installationId}::uuid
                   AND catalog_revision=${r.catalogRevision} AND source_entry_id=${r.sourceEntryId} AND target_entry_id=${r.targetEntryId}
-                  AND ciphertext_sha256=${r.ciphertextSha256}
+                  AND ciphertext_sha256=${r.ciphertextSha256} AND emergency_claim_id IS NULL
             `;
             if(!record?.issued||record.done||record.target_resource!==o.targetResource||record.target_database!==o.targetDatabase||!record.plan_issued_at||o.checkedAtMs<record.plan_issued_at.getTime())return null;
             // Same registry -> advisory lock order as existing independent
@@ -194,7 +194,7 @@ export class PostgresRestoreRequests{
                 UPDATE mrnode_control.restore_request SET completed_at=clock_timestamp(),candidate_revision=${nextRevision},
                     verification_epoch=${o.authorizationEpoch},verified_at=${new Date(o.checkedAtMs)},candidate_snapshot=${JSON.stringify(snapshot)}::jsonb
                 WHERE restore_id=${r.restoreId}::uuid AND installation_id=${this.installationId}::uuid
-                    AND completed_at IS NULL AND plan_issued_at IS NOT NULL
+                    AND completed_at IS NULL AND plan_issued_at IS NOT NULL AND emergency_claim_id IS NULL
             `;
             if(marked!==1)throw new Error('Restore registration unavailable');
             return catalog;

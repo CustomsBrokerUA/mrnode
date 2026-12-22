@@ -47,7 +47,12 @@ CREATE ROLE qa_reader LOGIN PASSWORD 'fixture-local-only';
 CREATE ROLE qa_switch LOGIN PASSWORD 'fixture-local-only';
 CREATE ROLE qa_upload LOGIN PASSWORD 'fixture-local-only';
 CREATE ROLE qa_restore_request LOGIN PASSWORD 'fixture-local-only';
+CREATE ROLE qa_emergency_operator LOGIN PASSWORD 'fixture-local-only';
 CREATE ROLE qa_offline_owner LOGIN PASSWORD 'fixture-local-only';
+GRANT USAGE ON SCHEMA mrnode_control TO qa_emergency_operator;
+GRANT SELECT ON mrnode_control.registry,mrnode_control.owner_recovery_identity,mrnode_control.owner_recovery_challenge,mrnode_control.restore_request TO qa_emergency_operator;
+GRANT UPDATE(revision) ON mrnode_control.registry TO qa_emergency_operator;
+GRANT UPDATE(emergency_claim_id,emergency_challenge_id,emergency_started_at,emergency_verified_at,emergency_evidence) ON mrnode_control.restore_request TO qa_emergency_operator;
 GRANT USAGE ON SCHEMA mrnode_control TO qa_offline_owner;
 GRANT SELECT ON mrnode_control.registry,mrnode_control.owner_recovery_identity,mrnode_control.owner_recovery_challenge TO qa_offline_owner;
 GRANT UPDATE(revision) ON mrnode_control.registry TO qa_offline_owner;
@@ -84,4 +89,4 @@ for spec in control:38531 source:38532 other:38533; do
     "$pg/pg_ctl" -D "$root/$inst" -o "-h 127.0.0.1 -p $port -c unix_socket_directories=" -l "$root/$inst-server.log" -w start
     started="$inst $started"
 done
-env -i PATH="$PATH" HOME="$root" MRNODE_LOCAL_DOWNLOAD_LEASE_FIXTURE=1 timeout 35 node_modules/.bin/vitest run src/lib/admin-database-backup/download-lease.local.integration.test.ts src/lib/admin-database-backup/switch-operator.local.integration.test.ts src/lib/admin-database-backup/restore-upload-ticket.local.integration.test.ts src/lib/admin-database-backup/switch-admission.local.integration.test.ts src/lib/admin-database-backup/database-delete.local.integration.test.ts src/lib/admin-database-backup/offline-owner-recovery.local.integration.test.ts src/lib/admin-database-backup/runtime-bootstrap.local.integration.test.ts
+env -i PATH="$PATH" HOME="$root" MRNODE_LOCAL_DOWNLOAD_LEASE_FIXTURE=1 timeout 35 node_modules/.bin/vitest run src/lib/admin-database-backup/download-lease.local.integration.test.ts src/lib/admin-database-backup/switch-operator.local.integration.test.ts src/lib/admin-database-backup/restore-upload-ticket.local.integration.test.ts src/lib/admin-database-backup/switch-admission.local.integration.test.ts src/lib/admin-database-backup/database-delete.local.integration.test.ts src/lib/admin-database-backup/offline-owner-recovery.local.integration.test.ts src/lib/admin-database-backup/runtime-bootstrap.local.integration.test.ts src/lib/admin-database-backup/emergency-quarantine.local.integration.test.ts

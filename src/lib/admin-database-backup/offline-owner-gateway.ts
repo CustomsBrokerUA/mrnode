@@ -4,6 +4,7 @@ import {bodyJson} from './restore-plan-transport';
 import type {PostgresOfflineOwnerRecovery,OwnerRecoveryChallenge} from './offline-owner-recovery';
 import type {SignedRestorePlan} from './offline-restore-plan.mjs';
 import type {PostgresControlRegistry} from './control-registry';
+import type {PostgresEmergencyQuarantine} from './emergency-quarantine-registry';
 const headers={'Cache-Control':'no-store','Content-Type':'application/json','X-Content-Type-Options':'nosniff'};
 const deny=(status:number)=>new Response(null,{status,headers});
 const requestSchema=z.object({request:z.unknown(),signature:z.string().max(128)}).strict();
@@ -17,6 +18,8 @@ export function createOfflineOwnerGateway(input:{
     registry:Pick<PostgresControlRegistry,'read'>;
     stageArchive?: (challenge:OwnerRecoveryChallenge,signal:AbortSignal)=>Promise<{ticket:string;receiptId:string;expiresAt:string}|null>;
     prepareIsolated?: (challenge:OwnerRecoveryChallenge,signal:AbortSignal)=>Promise<SignedRestorePlan|null>;
+    quarantineIsolated?: (challenge:OwnerRecoveryChallenge,signal:AbortSignal)=>Promise<boolean>;
+    emergencyStatus?:()=>ReturnType<PostgresEmergencyQuarantine['status']>;
 }){
     return async(request:Request)=>{
         try{
@@ -37,9 +40,11 @@ export function createOfflineOwnerGateway(input:{
             if(challenge.purpose==='inspect'){
                 const view=await input.registry.read();
                 if(!view||view.revision!==challenge.catalogRevision||signal.aborted)return deny(503);
+                const emergencyRecovery=input.emergencyStatus?await input.emergencyStatus():undefined;
+                if(signal.aborted)return deny(503);
                 return Response.json({status:'confirmed',revision:view.revision,
                     databases:view.catalog.entries.map(e=>({id:e.id,state:e.state,managed:e.managed,retentionHold:e.retentionHold})),
-                    activeDatabaseId:view.catalog.activeDatabaseId,operation:view.operation?.state.phase??null},{headers});
+                    activeDatabaseId:view.catalog.activeDatabaseId,operation:view.operation?.state.phase??null,...(emergencyRecovery?{emergencyRecovery}:{})},{headers});
             }
             if(challenge.purpose==='stage-archive'&&input.stageArchive){
                 const grant=await input.stageArchive(challenge,signal);
@@ -48,6 +53,10 @@ export function createOfflineOwnerGateway(input:{
             if(challenge.purpose==='prepare-isolated'&&input.prepareIsolated){
                 const plan=await input.prepareIsolated(challenge,signal);
                 return plan&&!signal.aborted?new Response(JSON.stringify(plan),{status:200,headers:{...headers,'Content-Disposition':'attachment; filename="mrnode-restore-plan.json"'}}):deny(503);
+            }
+            if(challenge.purpose==='quarantine-isolated'&&input.quarantineIsolated){
+                const quarantined=await input.quarantineIsolated(challenge,signal);
+                return quarantined&&!signal.aborted?Response.json({status:'quarantined',requiresReapproval:true,activeConnectionChanged:false},{headers}):deny(503);
             }
             // Not provisioned: no side effect, no reusable session/token.
             return deny(503);

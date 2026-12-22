@@ -22,6 +22,18 @@ CREATE TABLE mrnode_control.restore_request (
     target_database text CHECK(length(target_database) BETWEEN 1 AND 63),
     plan_expires_at timestamptz,
     plan_issued_at timestamptz,
+    -- Emergency recovery has a separate durable claim: never an ordinary restored
+    -- catalog candidate until independent revalidation policy is complete.
+    emergency_claim_id uuid UNIQUE,
+    emergency_challenge_id uuid UNIQUE,
+    emergency_started_at timestamptz,
+    emergency_verified_at timestamptz,
+    emergency_evidence jsonb CHECK(jsonb_typeof(emergency_evidence)='object'),
+    CHECK((emergency_claim_id IS NULL)=(emergency_challenge_id IS NULL)),
+    CHECK((emergency_claim_id IS NULL)=(emergency_started_at IS NULL)),
+    CHECK((emergency_verified_at IS NULL)=(emergency_evidence IS NULL)),
+    CHECK(emergency_verified_at IS NULL OR emergency_started_at IS NOT NULL),
+    CHECK(emergency_started_at IS NULL OR (plan_issued_at IS NOT NULL AND completed_at IS NULL)),
     CHECK((plan_issued_at IS NULL)=(target_resource IS NULL)),
     CHECK((plan_issued_at IS NULL)=(target_database IS NULL)),
     CHECK((plan_issued_at IS NULL)=(plan_expires_at IS NULL)),
