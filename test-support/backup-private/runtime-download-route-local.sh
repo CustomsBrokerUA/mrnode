@@ -40,6 +40,7 @@ sed '/^[[:space:]]*$/d' ops/database-control/001_registry.sql | run control qa_c
 sed '/^[[:space:]]*$/d' ops/database-control/002_reauth_window.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/008_restore_upload_tickets.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/009_restore_requests.sql | run control qa_control
+sed '/^[[:space:]]*$/d' ops/database-control/010_restore_status.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/004_recovery_authority.sql | run control qa_control
 run control qa_control <<'SQL'
 CREATE ROLE qa_download_control_read LOGIN PASSWORD 'fixture-local-only';
@@ -55,7 +56,7 @@ GRANT SELECT,INSERT,UPDATE ON mrnode_control.reauth_window TO qa_download_contro
 GRANT USAGE ON SCHEMA mrnode_control TO qa_upload_control_stage;
 GRANT SELECT ON mrnode_control.registry TO qa_upload_control_stage;
 GRANT UPDATE(revision) ON mrnode_control.registry TO qa_upload_control_stage;
-GRANT SELECT ON mrnode_control.restore_upload_ticket TO qa_download_control_read;
+GRANT SELECT ON mrnode_control.restore_upload_ticket,mrnode_control.restore_pending_status TO qa_download_control_read;
 GRANT SELECT,INSERT ON mrnode_control.restore_upload_ticket TO qa_upload_control_stage;
 GRANT UPDATE(claimed_at,verified_at,ciphertext_sha256,archive_bytes) ON mrnode_control.restore_upload_ticket TO qa_upload_control_stage;
 GRANT USAGE ON SCHEMA mrnode_control TO qa_restore_request,qa_restore_request_app;

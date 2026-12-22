@@ -2,6 +2,7 @@ import type { RegistryView } from '@/lib/admin-database-backup/control-registry'
 import { BackupActionPanel, type BackupPanelAdapter } from './action-panel';
 import { DatabaseInventory } from './database-inventory';
 import {RuntimeRestoreStagePanel} from './runtime-restore-stage-panel';
+import type {RestorePendingStatus} from '@/lib/admin-database-backup/runtime-restore-status';
 import {RuntimeDownloadPanel} from './runtime-download-panel';
 
 const phases = {
@@ -17,7 +18,14 @@ const phases = {
     'needs-recovery': 'Потрібна перевірка перед відновленням',
 } as const;
 
-export function DatabaseBackupScreen({ inventory, fixtureAdapter, downloadIntent, uploadIntent }: { inventory: RegistryView | null; fixtureAdapter?: BackupPanelAdapter; downloadIntent?: {kind:'download';activeDatabaseId:string;catalogRevision:number}|null; uploadIntent?:{catalogRevision:number;prepareEnabled?:boolean}|null }) {
+const pendingText:Record<Exclude<RestorePendingStatus,'idle'>,string>={
+    reserved:'Запит відновлення зарезервовано. Не починай інше відновлення до звірки оператором.',
+    provisioning:'Окрема база готується. Не запускай підготовку повторно.',
+    'plan-issued':'Тимчасовий план видано. Виконай локальне відновлення, після чого оператор перевірить окрему базу.',
+    expired:'Строк тимчасового плану минув. Потрібно перевірити стан окремої бази перед новою спробою.',
+    unavailable:'Стан відновлення не підтверджено. Нове відновлення тимчасово недоступне.',
+};
+export function DatabaseBackupScreen({ inventory, fixtureAdapter, downloadIntent, uploadIntent, restoreStatus }: { inventory: RegistryView | null; fixtureAdapter?: BackupPanelAdapter; downloadIntent?: {kind:'download';activeDatabaseId:string;catalogRevision:number}|null; uploadIntent?:{catalogRevision:number;prepareEnabled?:boolean}|null; restoreStatus?:RestorePendingStatus }) {
     return (
         <section className="w-full min-w-0 max-w-5xl space-y-5">
             <header className="space-y-2">
@@ -36,7 +44,8 @@ export function DatabaseBackupScreen({ inventory, fixtureAdapter, downloadIntent
                 </p>
             </aside>}
             {!fixtureAdapter && downloadIntent && !inventory?.operation && <RuntimeDownloadPanel intent={downloadIntent}/>}
-            {!fixtureAdapter && uploadIntent && !inventory?.operation && <RuntimeRestoreStagePanel catalogRevision={uploadIntent.catalogRevision} prepareEnabled={uploadIntent.prepareEnabled}/>}
+            {!fixtureAdapter && restoreStatus && restoreStatus!=='idle' && <aside role="status" className="rounded-lg border p-4">{pendingText[restoreStatus]}</aside>}
+            {!fixtureAdapter && uploadIntent && !inventory?.operation && (!uploadIntent.prepareEnabled||restoreStatus==='idle') && <RuntimeRestoreStagePanel catalogRevision={uploadIntent.catalogRevision} prepareEnabled={uploadIntent.prepareEnabled}/>}
             {inventory?.operation && (
                 <aside role="status" className="space-y-1 rounded-lg border p-4">
                     <p className="font-medium">{phases[inventory.operation.state.phase]}</p>

@@ -21,6 +21,7 @@ import {issueOfflineRestorePlan} from './restore-plan-authority';
 import {createRestorePlanOperatorHandler} from './restore-plan-transport';
 import {restoreVerifiedDatabaseBackup} from '../../../scripts/restore-verified-database-backup.mjs';
 import {ALL_RECOVERY_COVERAGE,RECOVERY_COVERAGE_VERSION} from './recovery-coverage';
+import {readRuntimeRestoreStatus} from './runtime-restore-status';
 import type {AccessSnapshot} from './recovery-access';
 
 const enabled=process.env.MRNODE_RUNTIME_DOWNLOAD_ROUTE_FIXTURE==='1';
@@ -202,6 +203,7 @@ it.runIf(enabled)('real owner route, HTTPS independent proof, PostgreSQL lease, 
         expect(await source.$queryRaw`SELECT note FROM fictional_records`).toEqual([{note:'fictional-secret-marker'}]);
         expect((await registry.read())?.catalog.activeDatabaseId).toBe('source');
         // Explicit owner password and independent durable reservation through the actual cabinet route.
+        expect(await readRuntimeRestoreStatus()).toBe('idle');
         const {POST:prepare}=await import('@/app/api/admin/backups/restore/prepare/route');
         const prepared=await prepare(new Request('https://app.fixture.invalid/api/admin/backups/restore/prepare',{
             method:'POST',headers:{Origin:'https://app.fixture.invalid','Content-Type':'application/json'},
@@ -213,6 +215,7 @@ it.runIf(enabled)('real owner route, HTTPS independent proof, PostgreSQL lease, 
         const reservation=preparedReservation as RestoreReservation|null;
         if(!reservation)throw new Error('Fixture reservation missing');
         expect(provisionCount).toBe(1);
+        expect(await readRuntimeRestoreStatus()).toBe('plan-issued');
         const planPath=join(root,'signed-restore-plan.json'),operatorPem=join(root,'operator.pem'),archivePem=join(root,'archive.pem'),backupPath=join(root,'verified-local.mrnode');
         await writeFile(planPath,JSON.stringify(signedPlan),{mode:0o600,flag:'wx'});
         await writeFile(operatorPem,operator.publicKey.export({type:'spki',format:'pem'}),{mode:0o600,flag:'wx'});
@@ -267,6 +270,7 @@ it.runIf(enabled)('real owner route, HTTPS independent proof, PostgreSQL lease, 
             schemaCompatible:true,restoreRoleClosed:true,runtimeLoginClosed:true,backgroundSyncDisabled:true,authorizationEpoch:1,
             candidateSnapshot:restoredAccess,
         }});
+        expect(await readRuntimeRestoreStatus()).toBe('idle');
         expect(registered?.activeDatabaseId).toBe('source');
         expect(registered?.entries.find(e=>e.id===reservation.targetEntryId)).toMatchObject({state:'restored',managed:true,revision:3});
         expect((await registry.read())?.catalog.activeDatabaseId).toBe('source');

@@ -9,6 +9,7 @@ const deps = vi.hoisted(() => ({
 vi.mock('next/navigation', () => ({ notFound: deps.notFound }));
 vi.mock('@/lib/admin-database-backup/owner-access', () => ({ currentDatabaseBackupOwner: deps.owner }));
 vi.mock('@/lib/admin-database-backup/inventory-access', () => ({ readDatabaseBackupInventory: deps.read }));
+vi.mock('@/lib/admin-database-backup/runtime-restore-status',()=>({readRuntimeRestoreStatus:vi.fn()}));
 
 import DatabaseBackupPage from './page';
 import { DatabaseBackupScreen } from './screen';
@@ -64,4 +65,16 @@ describe('backup cabinet and inventory', () => {
         expect(screen.getByText(/Наступне перемикання заблоковане/)).toBeTruthy();
         expect(screen.queryByText('Перемикання завершено')).toBeNull();
     });
+});
+
+it('hides new restore when pending or unverified, and shows safe next step',()=>{
+    const intent={catalogRevision:1,prepareEnabled:true};
+    const result=render(<DatabaseBackupScreen inventory={inventory} uploadIntent={intent} restoreStatus="plan-issued"/>);
+    expect(screen.getByText(/Тимчасовий план видано/)).toBeTruthy();
+    expect(screen.queryByRole('button',{name:'Перевірити файл копії'})).toBeNull();
+    result.rerender(<DatabaseBackupScreen inventory={inventory} uploadIntent={intent} restoreStatus="unavailable"/>);
+    expect(screen.getByText(/Стан відновлення не підтверджено/)).toBeTruthy();
+    expect(screen.queryByRole('button',{name:'Перевірити файл копії'})).toBeNull();
+    result.rerender(<DatabaseBackupScreen inventory={inventory} uploadIntent={intent} restoreStatus="idle"/>);
+    expect(screen.getByRole('button',{name:'Перевірити файл копії'})).toBeTruthy();
 });

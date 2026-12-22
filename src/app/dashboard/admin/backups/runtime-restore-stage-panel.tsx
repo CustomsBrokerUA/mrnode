@@ -7,7 +7,7 @@ export function RuntimeRestoreStagePanel({catalogRevision,prepareEnabled=false}:
     const running=useRef(false);
     const [busy,setBusy]=useState(false),[status,setStatus]=useState(''),[error,setError]=useState(false);
     const [verified,setVerified]=useState(false);
-    const [receiptId,setReceiptId]=useState<string|null>(null),[planReady,setPlanReady]=useState(false);
+    const [receiptId,setReceiptId]=useState<string|null>(null),[planReady,setPlanReady]=useState(false),[planUncertain,setPlanUncertain]=useState(false);
     async function submit(event:FormEvent<HTMLFormElement>){
         event.preventDefault();
         if(running.current||verified)return;
@@ -38,7 +38,7 @@ export function RuntimeRestoreStagePanel({catalogRevision,prepareEnabled=false}:
     }
     async function prepare(event:FormEvent<HTMLFormElement>){
         event.preventDefault();
-        if(!prepareEnabled||!receiptId||running.current||planReady)return;
+        if(!prepareEnabled||!receiptId||running.current||planReady||planUncertain)return;
         const form=event.currentTarget,password=new FormData(form).get('prepare-password');
         if(typeof password!=='string'||!password)return;
         const field=form.elements.namedItem('prepare-password');if(field instanceof HTMLInputElement)field.value='';
@@ -46,7 +46,7 @@ export function RuntimeRestoreStagePanel({catalogRevision,prepareEnabled=false}:
         try{
             const response=await fetch('/api/admin/backups/restore/prepare',{method:'POST',credentials:'same-origin',cache:'no-store',
                 headers:{'Content-Type':'application/json'},body:JSON.stringify({receiptId,catalogRevision,password})});
-            if(!response.ok){setError(true);setStatus(response.status===403?'Не вдалося підтвердити пароль або доступ.':
+            if(!response.ok){if(response.status!==403&&response.status!==429)setPlanUncertain(true);setError(true);setStatus(response.status===403?'Не вдалося підтвердити пароль або доступ.':
                 response.status===429?'Забагато спроб. Зачекай до 10 хвилин.':
                 'План не підтверджено. Не запускай повторне відновлення, доки не звірено стан окремої бази.');return;}
             const blob=await response.blob();
@@ -54,7 +54,7 @@ export function RuntimeRestoreStagePanel({catalogRevision,prepareEnabled=false}:
             const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='mrnode-restore-plan.json';link.click();
             setTimeout(()=>URL.revokeObjectURL(url),30000);setPlanReady(true);
             setStatus('Тимчасовий план передано браузеру. Збережи його приватно та використай локальний майстер разом з твоєю копією й ключем. Робоча база не змінена.');
-        }catch{setError(true);setStatus('Не вдалося отримати план. Не повторюй, доки не звірено стан відновлення.');}
+        }catch{setPlanUncertain(true);setError(true);setStatus('Не вдалося отримати план. Не повторюй, доки не звірено стан відновлення.');}
         finally{running.current=false;setBusy(false);}
     }
     return <section className="space-y-3 rounded-lg border p-4" aria-labelledby="runtime-stage-title">
@@ -69,7 +69,7 @@ export function RuntimeRestoreStagePanel({catalogRevision,prepareEnabled=false}:
                 {busy?'Перевіряємо…':'Перевірити файл копії'}
             </button>
         </form>
-        {prepareEnabled&&verified&&!planReady&&<form onSubmit={prepare} className="space-y-2 rounded-md border p-3">
+        {prepareEnabled&&verified&&!planReady&&!planUncertain&&<form onSubmit={prepare} className="space-y-2 rounded-md border p-3">
             <p className="font-medium">Підготувати відновлення в окрему базу</p>
             <p className="text-sm">Це створить або підготує окрему базу за перевіреною копією. Робоче підключення не зміниться. Ключ відновлення залишається на твоєму комп’ютері.</p>
             <label htmlFor="runtime-plan-password" className="block text-sm font-medium">Підтверди пароль MRNode</label>
