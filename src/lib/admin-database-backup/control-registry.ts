@@ -277,6 +277,16 @@ export class PostgresControlRegistry {
                     isolated:proof.target_isolated,schemaCompatible:proof.target_schema_compatible,backgroundSyncDisabled:proof.target_background_disabled},
                 nowMs:Date.now(),freshnessMs:30*60*1000});
             if(decision!=='ready')return {decision};
+            const [artifact]=await tx.$queryRaw<Array<{complete:boolean}>>`
+                SELECT source_artifact_digest=target_artifact_digest AND source_migration_digest=target_migration_digest
+                    AND source_quiescent AND target_quiescent AND checked_at<=clock_timestamp()
+                    AND checked_at>clock_timestamp()-interval '30 minutes' AS complete
+                FROM mrnode_control.switch_access_artifact WHERE installation_id=${this.installationId}::uuid
+                  AND catalog_revision=${row.revision} AND source_id=${active.id} AND source_revision=${active.revision}
+                  AND target_id=${intent.toId} AND target_revision=${intent.toRevision} AND access_epoch=${authority.access_epoch}
+            `;
+            if(artifact?.complete!==true)return {decision:'needs-verified-restore'};
+
             const operationId=randomUUID(),state:SwitchState={phase:'freeze',revision:row.revision+1,
                 originalId:active.id,activeId:active.id,targetId:intent.toId,expectedWorkerCount:input.expectedWorkerCount};
             await this.write(tx,row,row.catalog,operationId,state,false);
@@ -396,7 +406,16 @@ export class PostgresControlRegistry {
                 SELECT access_epoch,target_snapshot FROM mrnode_control.switch_preflight WHERE installation_id=${this.installationId}::uuid
                 AND catalog_revision=${row.catalog.revision} AND source_id=${source.id} AND source_revision=${source.revision}
                 AND target_id=${target.id} AND target_revision=${target.revision}`;
-            return !!authority?.complete&&!!proof&&isRecoveryCoverageComplete(authority.coverage_version,authority.coverage_mask)&&
+            if(!authority?.complete||!proof)return false;
+            const [artifact]=await tx.$queryRaw<Array<{complete:boolean}>>`
+                SELECT source_artifact_digest=target_artifact_digest AND source_migration_digest=target_migration_digest
+                    AND source_quiescent AND target_quiescent AND checked_at<=clock_timestamp()
+                    AND checked_at>clock_timestamp()-interval '30 minutes' AS complete
+                FROM mrnode_control.switch_access_artifact WHERE installation_id=${this.installationId}::uuid
+                  AND catalog_revision=${row.catalog.revision} AND source_id=${source.id} AND source_revision=${source.revision}
+                  AND target_id=${target.id} AND target_revision=${target.revision} AND access_epoch=${authority.access_epoch}
+            `;
+            return artifact?.complete===true&&isRecoveryCoverageComplete(authority.coverage_version,authority.coverage_mask)&&
                 proof.access_epoch===authority.access_epoch&&compareRecoveryAccess(proof.target_snapshot,{
                     snapshot:authority.snapshot,epoch:authority.access_epoch,complete:true,independentlyCollected:true},authority.access_epoch)==='ready';
         });}catch{return false;}

@@ -45,7 +45,7 @@ export class PostgresOfflineOwnerRecovery{
         const {purpose}=parsed.data;
         try{return await this.control.$transaction(async tx=>{
             const row=await lockBackupRegistryView(tx,this.installationId);
-            if(!row||row.operation)return null;
+            if(!row||(row.operation&&purpose!=='inspect'))return null;
             const [identity]=await tx.$queryRaw<Identity[]>`SELECT owner_id,key_fingerprint,public_key,generation,active
                 FROM mrnode_control.owner_recovery_identity WHERE installation_id=${this.installationId}::uuid`;
             if(!identity?.active||identity.owner_id!==this.ownerId)return null;
@@ -70,7 +70,7 @@ export class PostgresOfflineOwnerRecovery{
         if(c.expiresAt<=Date.now()||c.expiresAt-Date.now()>120000)return null;
         try{return await this.control.$transaction(async tx=>{
             const row=await lockBackupRegistryView(tx,this.installationId);
-            if(!row||row.operation||row.revision!==c.catalogRevision)return null;
+            if(!row||(row.operation&&c.purpose!=='inspect')||row.revision!==c.catalogRevision)return null;
             const [identity]=await tx.$queryRaw<Identity[]>`SELECT owner_id,key_fingerprint,public_key,generation,active
                 FROM mrnode_control.owner_recovery_identity WHERE installation_id=${this.installationId}::uuid`;
             if(!identity?.active||identity.owner_id!==this.ownerId||identity.generation!==c.keyGeneration)return null;

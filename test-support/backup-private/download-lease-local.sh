@@ -37,6 +37,7 @@ sed '/^[[:space:]]*$/d' ops/database-control/009_restore_requests.sql | run cont
 sed '/^[[:space:]]*$/d' ops/database-control/003_permanent_promotion_audit.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/004_recovery_authority.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/011_switch_preflight.sql | run control qa_control
+sed '/^[[:space:]]*$/d' ops/database-control/015_switch_access_artifact.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/013_database_deletion.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/014_owner_recovery_challenges.sql | run control qa_control
 run control qa_control <<'SQL'
@@ -53,7 +54,7 @@ GRANT INSERT ON mrnode_control.owner_recovery_challenge TO qa_offline_owner;
 GRANT UPDATE(consumed_at) ON mrnode_control.owner_recovery_challenge TO qa_offline_owner;
 GRANT USAGE ON SCHEMA mrnode_control TO qa_download,qa_reader,qa_switch;
 GRANT SELECT ON mrnode_control.registry TO qa_download,qa_reader,qa_switch;
-GRANT SELECT ON mrnode_control.restore_request,mrnode_control.recovery_authority,mrnode_control.switch_preflight,mrnode_control.database_deletion_observation TO qa_switch;
+GRANT SELECT ON mrnode_control.restore_request,mrnode_control.recovery_authority,mrnode_control.switch_preflight,mrnode_control.switch_access_artifact,mrnode_control.database_deletion_observation TO qa_switch;
 GRANT SELECT,INSERT ON mrnode_control.database_deletion_claim TO qa_switch;
 GRANT UPDATE(started_at,completed_at) ON mrnode_control.database_deletion_claim TO qa_switch;
 GRANT UPDATE (revision) ON mrnode_control.registry TO qa_download;

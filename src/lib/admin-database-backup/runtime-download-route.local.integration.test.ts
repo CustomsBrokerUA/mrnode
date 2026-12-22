@@ -1,5 +1,5 @@
 // @vitest-environment node
-import {createHash,generateKeyPairSync} from 'node:crypto';
+import {createHash,generateKeyPairSync,randomBytes} from 'node:crypto';
 import {execFile as execFileCb,spawnSync} from 'node:child_process';
 import {createServer} from 'node:https';
 import {readFile,writeFile} from 'node:fs/promises';
@@ -25,6 +25,7 @@ import {createSwitchAdmissionAuthority} from './switch-admission-authority';
 import {verifyAndRegisterRestoredCandidate} from './restore-verify-authority';
 import {restoreVerifiedDatabaseBackup} from '../../../scripts/restore-verified-database-backup.mjs';
 import {ALL_RECOVERY_COVERAGE,RECOVERY_COVERAGE_VERSION} from './recovery-coverage';
+import {collectRecoveryAccessEvidence,compareObservedRecoveryEvidence} from './recovery-access-observer';
 import {readRuntimeRestoreStatus} from './runtime-restore-status';
 import type {AccessSnapshot} from './recovery-access';
 
@@ -124,6 +125,7 @@ it.runIf(enabled)('real owner route, HTTPS independent proof, PostgreSQL lease, 
             },
         });
         const verifyToken='synthetic-only-verify-caller-token-0123456789';
+        let verifiedArtifact:{sourceArtifact:string;targetArtifact:string;sourceMigration:string;targetMigration:string}|null=null;
         let verifyObserver:((target:{resource:string;database:string;role:string},r:RestoreReservation,signal:AbortSignal)=>Promise<RestoredCandidateObservation|null>)|null=null;
         const verifyHandler=createRestoreVerifyOperatorHandler({installationId:installation,callerToken:verifyToken,
             verify:(reservation,signal)=>verifyAndRegisterRestoredCandidate({registry:requestStore,reservation,signal,
@@ -276,6 +278,19 @@ it.runIf(enabled)('real owner route, HTTPS independent proof, PostgreSQL lease, 
             grants:(await db.userCompany.findMany({where:{isActive:true,company:{isActive:true,deletedAt:null}},
                 select:{userId:true,companyId:true,role:true}})).map(g=>({subject:g.userId,company:g.companyId,role:g.role as 'OWNER'|'MEMBER'|'VIEWER'})),
         });
+        const accessKey=randomBytes(32);
+        const beforeAccess=await collectRecoveryAccessEvidence(source,accessKey),afterAccess=await collectRecoveryAccessEvidence(restoredDb!,accessKey);
+        expect(compareObservedRecoveryEvidence(beforeAccess,afterAccess)).toBe(true);
+        // An actual restored permission/credential mismatch must fail even
+        // when the number of declarations is unchanged.
+        await restoredDb!.userCompany.update({where:{userId_companyId:{userId:viewer.id,companyId:company.id}},data:{isActive:true}});
+        expect(compareObservedRecoveryEvidence(beforeAccess,await collectRecoveryAccessEvidence(restoredDb!,accessKey))).toBe(false);
+        await restoredDb!.userCompany.update({where:{userId_companyId:{userId:viewer.id,companyId:company.id}},data:{isActive:false}});
+        expect(compareObservedRecoveryEvidence(beforeAccess,await collectRecoveryAccessEvidence(restoredDb!,accessKey))).toBe(true);
+        if(!beforeAccess||!afterAccess)throw new Error('Fixture artifact evidence missing');
+        verifiedArtifact={sourceArtifact:beforeAccess.artifactDigest,targetArtifact:afterAccess.artifactDigest,
+            sourceMigration:beforeAccess.migrationDigest,targetMigration:afterAccess.migrationDigest};
+        accessKey.fill(0);
         const sourceAccess=await snapshot(source),restoredAccess=await snapshot(restoredDb!);
         await control.$executeRaw`INSERT INTO mrnode_control.recovery_authority(installation_id,access_epoch,complete,coverage_version,coverage_mask,snapshot)
             VALUES(${installation}::uuid,1,true,${RECOVERY_COVERAGE_VERSION},${ALL_RECOVERY_COVERAGE},${JSON.stringify(sourceAccess)}::jsonb)`;
@@ -306,6 +321,12 @@ it.runIf(enabled)('real owner route, HTTPS independent proof, PostgreSQL lease, 
             source_recovery_checked_at,target_checked_at,source_archive_downloadable,source_archive_restored_separately,target_isolated,target_schema_compatible,target_background_disabled,access_epoch,target_snapshot)
             SELECT installation_id,3,'source',2,target_entry_id,candidate_revision,clock_timestamp(),verified_at,true,true,true,true,true,verification_epoch,candidate_snapshot
             FROM mrnode_control.restore_request WHERE restore_id=${reservation.restoreId}::uuid AND completed_at IS NOT NULL`;
+        const artifact=verifiedArtifact as {sourceArtifact:string;targetArtifact:string;sourceMigration:string;targetMigration:string}|null;
+        if(!artifact)throw new Error('Fixture artifact evidence missing');
+        await control.$executeRaw`INSERT INTO mrnode_control.switch_access_artifact(installation_id,catalog_revision,source_id,source_revision,target_id,target_revision,
+            access_epoch,source_artifact_digest,target_artifact_digest,source_migration_digest,target_migration_digest,source_quiescent,target_quiescent,checked_at)
+            VALUES(${installation}::uuid,3,'source',2,${reservation.targetEntryId},3,1,${artifact.sourceArtifact},${artifact.targetArtifact},
+                ${artifact.sourceMigration},${artifact.targetMigration},true,true,clock_timestamp())`;
         const {POST:switchDatabase}=await import('@/app/api/admin/backups/switch/route');
         const admitted=await switchDatabase(new Request('https://app.fixture.invalid/api/admin/backups/switch',{
             method:'POST',headers:{Origin:'https://app.fixture.invalid','Content-Type':'application/json'},

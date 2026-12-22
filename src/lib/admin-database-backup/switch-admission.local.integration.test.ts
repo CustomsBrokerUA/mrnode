@@ -35,6 +35,13 @@ it.runIf(enabled)('admits actual exact switch only with independent current back
         await provision.$executeRaw`UPDATE mrnode_control.switch_preflight SET source_recovery_checked_at=clock_timestamp(),target_snapshot=${JSON.stringify({accounts:[],grants:[]})}::jsonb WHERE installation_id=${id}::uuid`;
         expect(await registry.startSwitchWithAuthority(input)).toEqual({decision:'needs-verified-restore'});
         await provision.$executeRaw`UPDATE mrnode_control.switch_preflight SET target_snapshot=${JSON.stringify(snapshot)}::jsonb WHERE installation_id=${id}::uuid`;
+        expect(await registry.startSwitchWithAuthority(input)).toEqual({decision:'needs-verified-restore'});
+        await provision.$executeRaw`INSERT INTO mrnode_control.switch_access_artifact(installation_id,catalog_revision,source_id,source_revision,target_id,target_revision,
+            access_epoch,source_artifact_digest,target_artifact_digest,source_migration_digest,target_migration_digest,source_quiescent,target_quiescent,checked_at)
+            VALUES(${id}::uuid,0,'source',0,'restored',0,1,${'a'.repeat(64)},${'b'.repeat(64)},${'c'.repeat(64)},${'c'.repeat(64)},true,true,clock_timestamp())`;
+        expect(await registry.startSwitchWithAuthority(input)).toEqual({decision:'needs-verified-restore'});
+        await provision.$executeRaw`UPDATE mrnode_control.switch_access_artifact SET target_artifact_digest=source_artifact_digest WHERE installation_id=${id}::uuid`;
+
         expect(await registry.startSwitchWithAuthority({...input,intent:{...input.intent,toRevision:1}})).not.toMatchObject({decision:'ready'});
         const [a,b]=await Promise.all([registry.startSwitchWithAuthority(input),registry.startSwitchWithAuthority(input)]);
         expect([a.decision,b.decision].sort()).toEqual(['ready','unavailable']);

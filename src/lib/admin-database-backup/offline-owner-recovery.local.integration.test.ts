@@ -47,5 +47,17 @@ it.runIf(enabled)('offline owner proof remains independent of application DB, pu
         expect(confirmed.status).toBe(200);
         expect(await confirmed.json()).toMatchObject({status:'confirmed',activeDatabaseId:'fictional',databases:[{id:'fictional',state:'active'}]});
         expect((await http('authorize',proof)).status).toBe(403);
+        // Broken or unfinished switch must still allow independent inspection,
+        // but not new isolated preparation while the prior effect is unknown.
+        const operationId=randomUUID(),nextCatalog={...catalog,entries:[...catalog.entries,{id:'restored',label:'Synthetic target',state:'restored',revision:0,managed:true,retentionHold:false}]};
+        await admin.$executeRaw`UPDATE mrnode_control.registry SET revision=1,catalog=${JSON.stringify(nextCatalog)}::jsonb,operation_id=${operationId}::uuid,
+            operation=${JSON.stringify({phase:'needs-recovery',originalId:'fictional',targetId:'restored',activeId:'fictional',revision:1,expectedWorkerCount:0})}::jsonb WHERE installation_id=${id}::uuid`;
+        const urgent={...req,nonce:randomBytes(32).toString('hex'),requestedAt:Date.now()};
+        const check=await registry.issue(urgent,sign(null,ownerRecoveryIssueBytes(urgent),keys.privateKey).toString('base64'));
+        expect(check).not.toBeNull();
+        const urgentResult=await http('authorize',{challenge:check,signature:sign(null,ownerRecoveryBytes(check!),keys.privateKey).toString('base64')});
+        expect(await urgentResult.json()).toMatchObject({status:'confirmed',operation:'needs-recovery'});
+        const blocked={...urgent,purpose:'prepare-isolated' as const,nonce:randomBytes(32).toString('hex')};
+        expect(await registry.issue(blocked,sign(null,ownerRecoveryIssueBytes(blocked),keys.privateKey).toString('base64'))).toBeNull();
     }finally{await Promise.allSettled([admin.$disconnect(),gateway.$disconnect()]);}
 },15000);
