@@ -37,12 +37,13 @@ function validBinding(binding: Binding) {
             decodeURIComponent(url.pathname.slice(1)) === binding.database &&
             decodeURIComponent(url.username) === binding.runtimeRole && !!url.password &&
             !url.hash && !!binding.runtimeRole && !!binding.database &&
-            [...url.searchParams.keys()].every(k=>['sslmode','schema','connection_limit','connect_timeout','pool_timeout','sslrootcert','sslcert','sslkey'].includes(k) && url.searchParams.getAll(k).length===1) &&
+            [...url.searchParams.keys()].every(k=>['sslmode','sslaccept','schema','connection_limit','connect_timeout','pool_timeout','sslcert'].includes(k) && url.searchParams.getAll(k).length===1) &&
             !url.searchParams.has('host') && !url.searchParams.has('hostaddr') &&
             !url.searchParams.has('user') && !url.searchParams.has('port') &&
             !url.searchParams.has('dbname') && !url.searchParams.has('password') &&
             !url.searchParams.has('options') && url.searchParams.getAll('sslmode').length === 1 &&
-            url.searchParams.get('sslmode') === 'verify-full';
+            url.searchParams.get('sslmode') === 'require' &&
+            url.searchParams.get('sslaccept') === 'strict';
     } catch { return false; }
 }
 function artifactMatches(value: Json, artifact: Artifact) {

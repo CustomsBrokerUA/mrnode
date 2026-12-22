@@ -4,8 +4,8 @@ import { createRenderSwitchClient } from './render-switch-client';
 const id='srv-test123', ownerId='tea-qa123', environmentId='evm-qa123';
 const repo='https://github.com/example/synthetic';
 const commitId='1'.repeat(40);
-const source={databaseId:'old',databaseUrl:'postgresql://old_role:fakeA@old.invalid:5432/source?sslmode=verify-full',host:'old.invalid',port:5432,database:'source',runtimeRole:'old_role'};
-const target={databaseId:'new',databaseUrl:'postgresql://new_role:fakeB@new.invalid:5432/target?sslmode=verify-full',host:'new.invalid',port:5432,database:'target',runtimeRole:'new_role'};
+const source={databaseId:'old',databaseUrl:'postgresql://old_role:fakeA@old.invalid:5432/source?sslmode=require&sslaccept=strict',host:'old.invalid',port:5432,database:'source',runtimeRole:'old_role'};
+const target={databaseId:'new',databaseUrl:'postgresql://new_role:fakeB@new.invalid:5432/target?sslmode=require&sslaccept=strict',host:'new.invalid',port:5432,database:'target',runtimeRole:'new_role'};
 const service={id,ownerId,environmentId,type:'web_service',suspended:'not_suspended',autoDeploy:'no',autoDeployTrigger:'off',repo};
 const artifact={kind:'git' as const,repository:repo,commitId};
 const deployed={id:'dep-result1',status:'created',commit:{id:commitId}};
@@ -92,9 +92,10 @@ describe('isolated Render switch client',()=>{
     it('does not accept unchecked URL host, internal TLS or overridden connection options',()=>{
         for(const url of [
             target.databaseUrl.replace('new.invalid','other.invalid'),
-            target.databaseUrl.replace('verify-full','require'),
+            target.databaseUrl.replace('sslaccept=strict','sslaccept=accept_invalid_certs'),
+            target.databaseUrl.replace('sslmode=require&sslaccept=strict','sslmode=verify-full'),
             target.databaseUrl+'&host=other.invalid',
-            target.databaseUrl+'&sslmode=require',
+            target.databaseUrl+'&sslmode=prefer',
         ]){
             expect(()=>createRenderSwitchClient({service:{id,ownerId,environmentId,artifact},token:'synthetic-token-only-123456',bindings:[source,{...target,databaseUrl:url}],bothWritesFenced:async()=>true})).toThrow();
         }

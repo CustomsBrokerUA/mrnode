@@ -18,6 +18,10 @@ trap cleanup EXIT
 printf 'fixture-local-only\n' >"$root/pw"
 "$pg/initdb" -D "$root/pg" -U qaprovision --pwfile="$root/pw" --auth-local=trust --auth-host=scram-sha-256 --no-locale > "$root/init.log"
 rm "$root/pw"
-"$pg/pg_ctl" -D "$root/pg" -o "-h 127.0.0.1 -p $port -c unix_socket_directories= -c max_prepared_transactions=0" -l "$root/server.log" -w start
+openssl req -new -newkey rsa:2048 -x509 -nodes -sha256 -days 1 \
+    -subj /CN=localhost -addext subjectAltName=DNS:localhost \
+    -keyout "$root/pg/fixture.key" -out "$root/pg/fixture.crt" 2>/dev/null
+chmod 600 "$root/pg/fixture.key"
+"$pg/pg_ctl" -D "$root/pg" -o "-h 127.0.0.1 -p $port -c unix_socket_directories= -c max_prepared_transactions=0 -c ssl=on -c ssl_cert_file=fixture.crt -c ssl_key_file=fixture.key" -l "$root/server.log" -w start
 started=1
-env -i PATH="$PATH" HOME="$root" MRNODE_LOCAL_RUNTIME_FENCE_FIXTURE=1 timeout 40 node_modules/.bin/vitest run --no-file-parallelism src/lib/admin-database-backup/postgres-runtime-fence.local.integration.test.ts src/lib/admin-database-backup/runtime-write-fence.local.integration.test.ts
+env -i PATH="$PATH" HOME="$root" MRNODE_LOCAL_RUNTIME_FENCE_FIXTURE=1 MRNODE_TLS_FIXTURE_CA="$root/pg/fixture.crt" timeout 40 node_modules/.bin/vitest run --no-file-parallelism src/lib/admin-database-backup/postgres-runtime-fence.local.integration.test.ts src/lib/admin-database-backup/runtime-write-fence.local.integration.test.ts src/lib/admin-database-backup/prisma-runtime-tls.local.integration.test.ts
