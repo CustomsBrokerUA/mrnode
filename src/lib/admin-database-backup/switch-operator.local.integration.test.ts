@@ -1,8 +1,11 @@
-import { randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { expect, it, vi } from 'vitest';
 import { PostgresControlRegistry } from './control-registry';
 import { executeSwitchStep, type SwitchStepReceipt } from './switch-operator';
+import { createRecoveryLaunchGate } from './runtime-launch-gate';
+import { issueRuntimeLaunchPermit } from './runtime-release-authority';
+import { createPostgresRuntimeFence,createPostgresRuntimeOpening } from './postgres-runtime-fence';
 
 const enabled = process.env.MRNODE_LOCAL_DOWNLOAD_LEASE_FIXTURE === '1';
 type Claim = Parameters<Parameters<typeof executeSwitchStep>[0]['perform']>[0];
@@ -101,6 +104,102 @@ it.runIf(enabled)('claims exact switch steps durably and stops on stale or unkno
         expect(await lostFence.step(4,{perform:neverOpen,verifyBeforeOpen:async c=>receipt(c,{originalWritesClosed:false})})).toEqual({status:'reconcile'});
         expect(neverOpen).not.toHaveBeenCalled();
         expect(await lostFence.step(4)).toEqual({status:'not-claimed'});
+
+        const launchFixture=await fixture();
+        await launchFixture.step(1); await launchFixture.step(2); await launchFixture.step(3);
+        // Two actual disposable physical PostgreSQL instances, in addition
+        // to the independent registry above. No shared runtime connection.
+        const url=(role:string,port:number)=>`postgresql://${role}:fixture-local-only@127.0.0.1:${port}/qa_physical?sslmode=disable&connection_limit=1&connect_timeout=2`;
+        const conn=(role:string,port:number)=>new PrismaClient({datasources:{db:{url:url(role,port)}}});
+        const cp=[38532,38533].map(port=>conn('qaprovision',port));
+        const ops=[38532,38533].map(port=>conn('qa_launch_operator',port));
+        const staleSource=conn('qa_launch_runtime',38532), earlyTarget=conn('qa_launch_runtime',38533);
+        try {
+            for(let i=0;i<2;i++){
+                await cp[i].$executeRaw`CREATE ROLE qa_launch_operator LOGIN CREATEROLE PASSWORD 'fixture-local-only'`;
+                await ops[i].$executeRaw`CREATE ROLE qa_launch_runtime NOLOGIN PASSWORD 'fixture-local-only'`;
+                await ops[i].$executeRaw`GRANT qa_launch_runtime TO qa_launch_operator WITH INHERIT TRUE, SET TRUE`;
+                await cp[i].$executeRaw`CREATE TABLE launch_probe (n integer)`;
+                await cp[i].$executeRaw`GRANT SELECT, INSERT ON launch_probe TO qa_launch_runtime`;
+            }
+            await ops[0].$executeRaw`ALTER ROLE qa_launch_runtime LOGIN`;
+            await staleSource.$queryRaw`SELECT 1`;
+            const sourceFence=createPostgresRuntimeFence({control:ops[0],databaseId:'old',runtimeRole:'qa_launch_runtime',operatorRole:'qa_launch_operator',attest:async id=>id==='old'});
+            const targetFence=createPostgresRuntimeFence({control:ops[1],databaseId:'new',runtimeRole:'qa_launch_runtime',operatorRole:'qa_launch_operator',attest:async id=>id==='new'});
+            await sourceFence.close();
+            expect(await sourceFence.isClosed()).toBe(true);
+            expect(await targetFence.isClosed()).toBe(true);
+            await expect(staleSource.$executeRaw`INSERT INTO launch_probe VALUES (99)`).rejects.toThrow();
+            await expect(earlyTarget.$queryRaw`SELECT 1`).rejects.toThrow();
+            const reservations=async()=>admin.$queryRaw<Array<{count:number}>>`
+                SELECT count(*)::int AS count FROM mrnode_control.runtime_launch_claim lc
+                JOIN mrnode_control.switch_step_claim sc USING(claim_id)
+                WHERE sc.installation_id=${launchFixture.id}::uuid`;
+            const opening=createPostgresRuntimeOpening({
+                control:ops[1],databaseId:'new',runtimeRole:'qa_launch_runtime',operatorRole:'qa_launch_operator',attest:async id=>id==='new',
+                authorizeOpening:async()=>await sourceFence.isClosed() && (await reservations())[0]?.count===1,
+            });
+            const {publicKey,privateKey}=generateKeyPairSync('ed25519');
+            const runtimeEnv:NodeJS.ProcessEnv={NODE_ENV:'test',DATABASE_URL:url('qa_launch_runtime',38533)};
+            const launch=vi.fn(async (env:Readonly<NodeJS.ProcessEnv>)=>{
+                const runtime=new PrismaClient({datasources:{db:{url:env.DATABASE_URL}}});
+                try{
+                    expect(env.MRNODE_RECOVERY_DISABLE_SCHEDULED_WORKERS).toBe('1');
+                    await runtime.$executeRaw`INSERT INTO launch_probe VALUES (7)`;
+                    return true;
+                }finally{await runtime.$disconnect();}
+            });
+            const scope={installationId:launchFixture.id,operationId:launchFixture.start.operationId,
+                revision:4,deploymentId:'fixture-deploy-new',databaseId:'new'};
+            const gate=createRecoveryLaunchGate({scope,runtimeEnv,operatorPublicKey:publicKey.export({type:'spki',format:'pem'}).toString(),launch});
+            const second=createRecoveryLaunchGate({scope,runtimeEnv,operatorPublicKey:publicKey.export({type:'spki',format:'pem'}).toString(),launch});
+            const open=vi.fn(()=>opening.openOnce());
+            let provenInside=false;
+            expect(await launchFixture.step(4,{perform:async claim=>{
+                const config={
+                    claim,installationId:launchFixture.id,challenge:gate.challenge,
+                    expectedRuntimeUrl:runtimeEnv.DATABASE_URL!,
+                    operatorPrivateKey:privateKey.export({type:'pkcs8',format:'pem'}).toString(),
+                    observe:async()=>{
+                        const closed=await targetFence.isClosed();
+                        if(!closed && !await opening.isOpenBeforeLaunch())return null;
+                        return {deploymentId:'fixture-deploy-new',databaseId:'new',
+                            exclusiveDirectBinding:true as const,oldRuntimeClosed:await sourceFence.isClosed(),targetRuntimeClosed:closed,workerCount:0};
+                    },
+                    openExactRuntimeRole:open,
+                };
+                expect(await issueRuntimeLaunchPermit({...config,registry:launchFixture.a,expectedRuntimeUrl:'postgresql://fake@wrong.invalid/demo'})).toBeNull();
+                expect(await issueRuntimeLaunchPermit({...config,registry:launchFixture.a,challenge:{...gate.challenge,deploymentId:'wrong'}})).toBeNull();
+                expect(open).not.toHaveBeenCalled();
+                const results=await Promise.all([
+                    issueRuntimeLaunchPermit({...config,registry:launchFixture.a}),
+                    issueRuntimeLaunchPermit({...config,registry:launchFixture.b,challenge:second.challenge}),
+                ]);
+                expect(results.filter(Boolean)).toHaveLength(1);
+                expect(open).toHaveBeenCalledTimes(1);
+                expect(launch).not.toHaveBeenCalled();
+                const index=results.findIndex(Boolean);
+                expect(await (index===0?gate:second).release(results[index]!)).toBe(true);
+                expect((index===0?second:gate).release(results[index]!)).toBeNull();
+                expect(launch).toHaveBeenCalledTimes(1);
+                expect(await sourceFence.isClosed()).toBe(true);
+                expect(await cp[0].$queryRaw`SELECT * FROM launch_probe`).toEqual([]);
+                expect(await cp[1].$queryRaw`SELECT * FROM launch_probe`).toEqual([{n:7}]);
+                await expect(opening.openOnce()).rejects.toThrow();
+                provenInside=true;
+                // No completion receipt: worker/public opening isn't
+                // implemented; uncertain operation stays durably claimed.
+                return null;
+            }})).toEqual({status:'reconcile'});
+            expect(provenInside).toBe(true); // operator catches callback errors, so assert completion independently
+            expect(open).toHaveBeenCalledTimes(1);
+            expect(launch).toHaveBeenCalledTimes(1);
+            expect(await cp[0].$queryRaw`SELECT * FROM launch_probe`).toEqual([]);
+            expect(await cp[1].$queryRaw`SELECT * FROM launch_probe`).toEqual([{n:7}]);
+            expect(await launchFixture.step(4)).toEqual({status:'not-claimed'});
+            expect((await reservations())[0]?.count).toBe(1);
+            expect((await launchFixture.a.read())?.catalog.activeDatabaseId).toBe('old');
+        }finally{await Promise.allSettled([...cp,...ops,staleSource,earlyTarget].map(c=>c.$disconnect()));}
 
         const afterWrite=await fixture();
         await afterWrite.step(1); await afterWrite.step(2); await afterWrite.step(3);

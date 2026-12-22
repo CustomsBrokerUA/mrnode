@@ -30,6 +30,7 @@ for inst in source other; do
 done
 sed '/^[[:space:]]*$/d' ops/database-control/001_registry.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/006_switch_step_claims.sql | run control qa_control
+sed '/^[[:space:]]*$/d' ops/database-control/007_runtime_launch_claims.sql | run control qa_control
 run control qa_control <<'SQL'
 CREATE ROLE qa_download LOGIN PASSWORD 'fixture-local-only';
 CREATE ROLE qa_reader LOGIN PASSWORD 'fixture-local-only';
@@ -41,6 +42,7 @@ GRANT UPDATE (revision,catalog,operation_id,operation) ON mrnode_control.registr
 GRANT INSERT ON mrnode_control.switch_audit TO qa_switch;
 GRANT SELECT,INSERT ON mrnode_control.switch_step_claim TO qa_switch;
 GRANT UPDATE(completed_at,deployment_id) ON mrnode_control.switch_step_claim TO qa_switch;
+GRANT SELECT,INSERT ON mrnode_control.runtime_launch_claim TO qa_switch;
 INSERT INTO mrnode_control.registry(installation_id,revision,catalog) VALUES ('1ff4eff6-e926-46c8-a967-5f6901de50b9',4,'{"revision":4,"activeDatabaseId":"source","entries":[{"id":"source","label":"Synthetic source","revision":4,"state":"active","managed":true,"retentionHold":false},{"id":"restored","label":"Synthetic target","revision":4,"state":"restored","managed":true,"retentionHold":false}]}');
 SQL
 for spec in control:38531 source:38532 other:38533; do

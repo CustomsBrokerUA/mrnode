@@ -6,6 +6,7 @@ import { decideDatabaseSwitch, planPermanentPromotion, type DatabaseCatalog, typ
 import { bindVerifiedRecovery, type AccessSnapshot } from './recovery-access';
 import { isRecoveryCoverageComplete } from './recovery-coverage';
 import { advanceSwitch, type DeploymentObservation, type SwitchState } from './switch-state';
+import type { RecoveryLaunchChallenge } from './runtime-launch-gate';
 
 const dbId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 const rev = z.number().int().min(0).max(2147483647);
@@ -251,6 +252,45 @@ export class PostgresControlRegistry {
                 ON CONFLICT (installation_id,operation_id,revision) DO NOTHING
             `;
             return inserted === 1 ? { claimId, state, previousDeploymentId: previous?.deployment_id ?? null } : null;
+        });
+    }
+
+    /** Reserve a single waiting process for an exact unfinished OPEN claim.
+     * Only a separate operator may call this after independent attestations.
+     * Store no runtime URL, URL digest, key or signed permit. A lost response
+     * leaves the reservation in place; never retry opening or signing. */
+    async reserveRuntimeLaunch(claimId: string, challenge: RecoveryLaunchChallenge): Promise<boolean> {
+        if (!z.uuid().safeParse(claimId).success || !challenge ||
+            challenge.installationId !== this.installationId || !z.uuid().safeParse(challenge.operationId).success ||
+            !rev.safeParse(challenge.revision).success || !dbId.safeParse(challenge.databaseId).success ||
+            !/^[A-Za-z0-9_-]{1,128}$/.test(challenge.deploymentId) ||
+            !/^[a-f0-9]{64}$/.test(challenge.nonce) || !/^[a-f0-9]{64}$/.test(challenge.databaseBinding)) return false;
+        return this.control.$transaction(async tx => {
+            const row = await this.lock(tx);
+            if (!row?.operation || row.operation.id !== challenge.operationId || row.revision !== challenge.revision) return false;
+            const state = row.operation.state;
+            if (state.phase !== 'open-target' && state.phase !== 'open-original') return false;
+            const expected = state.phase === 'open-target' ? state.targetId : state.originalId;
+            if (challenge.databaseId !== expected || state.activeId !== expected) return false;
+            const [claim] = await tx.$queryRaw<Array<{claim_id:string; phase:string; completed:boolean}>>`
+                SELECT claim_id,phase,completed_at IS NOT NULL AS completed
+                FROM mrnode_control.switch_step_claim
+                WHERE installation_id=${this.installationId}::uuid AND operation_id=${challenge.operationId}::uuid
+                  AND revision=${challenge.revision}
+            `;
+            const [previous] = await tx.$queryRaw<Array<{deployment_id:string|null}>>`
+                SELECT deployment_id FROM mrnode_control.switch_step_claim
+                WHERE installation_id=${this.installationId}::uuid AND operation_id=${challenge.operationId}::uuid
+                  AND revision=${challenge.revision - 1} AND completed_at IS NOT NULL
+            `;
+            if (!claim || claim.claim_id !== claimId || claim.completed || claim.phase !== state.phase ||
+                previous?.deployment_id !== challenge.deploymentId) return false;
+            const inserted = await tx.$executeRaw`
+                INSERT INTO mrnode_control.runtime_launch_claim(claim_id,nonce,deployment_id,database_id)
+                VALUES(${claimId}::uuid,${challenge.nonce},${challenge.deploymentId},${challenge.databaseId})
+                ON CONFLICT DO NOTHING
+            `;
+            return inserted === 1;
         });
     }
 

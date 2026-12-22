@@ -4,8 +4,8 @@ import type { PrismaClient } from '@prisma/client';
 /** Independent operator connection, never the app DATABASE_URL. The operator
  * must have a provisioned inherited membership ONLY in the dedicated runtime
  * role (Render's CREATEROLE-created membership alone cannot terminate it).
- * This primitive does not grant membership, mutate a shared login, or open
- * writes. The caller holds the durable switch claim and independently attests
+ * These primitives do not grant membership or mutate a shared login. The
+ * opening path is separate from the closing adapter. The caller holds the durable switch claim and independently attests
  * the direct provider identity; a database-internal marker is insufficient. */
 type Client = Pick<PrismaClient,'$queryRaw'|'$executeRawUnsafe'>;
 type RoleObservation = {
@@ -18,10 +18,12 @@ function unavailable(){return new Error('Runtime fence unavailable; reconcile be
 function requireValue(condition:unknown):asserts condition{if(!condition)throw unavailable();}
 const identifier = /^[a-z][a-z0-9_]{2,62}$/;
 
-export function createPostgresRuntimeFence(input:{
+type RoleInput = {
     control:Client; databaseId:string; runtimeRole:string; operatorRole:string;
     attest(databaseId:string):Promise<boolean>;
-}){
+};
+
+function createRoleGuard(input:RoleInput){
     const {control,databaseId,runtimeRole,operatorRole}=input;
     requireValue(!!databaseId && identifier.test(runtimeRole) && identifier.test(operatorRole) && runtimeRole!==operatorRole);
     async function attest(){
@@ -55,6 +57,25 @@ export function createPostgresRuntimeFence(input:{
         async isClosed():Promise<boolean>{
             try{return closed(await observe());}catch{return false;}
         },
+        async isOpenBeforeLaunch():Promise<boolean>{
+            try{
+                const row=await observe();
+                return row.canLogin===true && row.sessions===0 && row.prepared===0;
+            }catch{return false;}
+        },
+        async openAfterAuthorization(authorize:()=>Promise<boolean>):Promise<void>{
+            try{
+                requireValue(closed(await observe()));
+                requireValue(await authorize()===true);
+                requireValue(closed(await observe()));
+                // Never accept arbitrary roles or SQL. Caller owns the durable
+                // exclusive OPEN claim, has reserved one runtime launch and
+                // guarantees no concurrent provider or role mutation.
+                await control.$executeRawUnsafe('ALTER ROLE "'+runtimeRole+'" LOGIN');
+                const opened=await observe();
+                requireValue(opened.canLogin===true && opened.sessions===0 && opened.prepared===0);
+            }catch{throw unavailable();}
+        },
         async close():Promise<void>{
             try{
                 const initial=await observe();
@@ -79,6 +100,29 @@ export function createPostgresRuntimeFence(input:{
                 }
                 requireValue(closed(await observe()));
             }catch{throw unavailable();}
+        },
+    };
+}
+
+/** Existing closed-write adapter deliberately exposes no opening operation. */
+export function createPostgresRuntimeFence(input:RoleInput) {
+    const guard=createRoleGuard(input);
+    return { isClosed:guard.isClosed,close:guard.close };
+}
+
+/** Separate trusted OPEN-step primitive. Not an application or public route.
+ * Authorization must re-observe the other fenced role, exclusive provider
+ * authority and the durable reservation immediately before opening. In-memory
+ * one-shot plus durable operator reservation; uncertain effects never retry. */
+export function createPostgresRuntimeOpening(input:RoleInput & {authorizeOpening():Promise<boolean>}) {
+    const guard=createRoleGuard(input);
+    let attempted=false;
+    return {
+        isOpenBeforeLaunch:guard.isOpenBeforeLaunch,
+        async openOnce() {
+            if(attempted)throw unavailable();
+            attempted=true;
+            await guard.openAfterAuthorization(input.authorizeOpening);
         },
     };
 }
