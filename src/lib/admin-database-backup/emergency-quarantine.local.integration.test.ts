@@ -1,6 +1,7 @@
 // @vitest-environment node
 import {randomUUID,randomBytes,generateKeyPairSync,sign,createHash} from 'node:crypto';
 import bcrypt from 'bcryptjs';
+import {encode} from '@auth/core/jwt';
 import {execFile,spawn,type ChildProcess} from 'node:child_process';
 import {once} from 'node:events';
 import {createServer as createNetServer} from 'node:net';
@@ -70,7 +71,7 @@ async function realFixtureArchive(input:{role:string;database:string;backupDb:st
     try{await binary(pgRestore,['--single-transaction','--exit-on-error','--no-owner','--no-privileges','--no-password','--dbname',input.backupDb],decoded,pgEnv(38535,'qaprovision',input.backupDb));}finally{decoded.fill(0);}
     const copy=client(38535,'qaprovision',input.backupDb);
     try{
-        expect(await copy.declaration.count()).toBe(1);expect(await copy.declarationComment.count()).toBe(1);
+        expect(await copy.declaration.count()).toBe(2);expect(await copy.declarationComment.count()).toBe(1);
         expect(await copy.userCompany.count({where:{isActive:true}})).toBe(1);expect(await copy.user.count({where:{recoveryLockedAt:{not:null}}})).toBe(1);
         expect(await copy.company.count({where:{customsToken:{not:null}}})).toBe(0);
         const [schema]=await copy.$queryRaw<Array<{operator_schema:boolean}>>`SELECT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname='mrnode_recovery_quarantine') AS operator_schema`;
@@ -113,6 +114,7 @@ it.runIf(enabled)('quarantines, selectively reapproves, reserves and switches an
         await target.user.update({where:{id:u.id},data:{companyId:c.id,activeCompanyId:c.id}});
         await target.userCompany.createMany({data:[{userId:u.id,companyId:c.id,role:'OWNER',isActive:true},{userId:v.id,companyId:c.id,role:'VIEWER',isActive:false},{userId:u.id,companyId:unrelated.id,role:'OWNER',isActive:true}]});
         const d=await target.declaration.create({data:{id:'fictional-md',companyId:c.id,mrn:'SYNTHETIC-001',xmlData:'fictional declaration payload'}});
+        await target.declaration.create({data:{id:'unrelated-md',companyId:unrelated.id,mrn:'SYNTHETIC-002',xmlData:'fictional unrelated payload'}});
         await target.declarationComment.create({data:{id:'fictional-comment',declarationId:d.id,userId:u.id,text:'fictional private comment'}});
         await target.googleIdentity.create({data:{subject:'old-google',userId:u.id,canRecoverByEmail:true}});
         await target.passwordReset.create({data:{userId:u.id,tokenDigest:'old-reset-digest',credentialDigest:'old-credential',destination:'old-owner@example.invalid',expiresAt:new Date(Date.now()+60000)}});
@@ -174,7 +176,7 @@ it.runIf(enabled)('quarantines, selectively reapproves, reserves and switches an
         expect((await target.declarationComment.findUniqueOrThrow({where:{id:'fictional-comment'}})).text).toBe('fictional private comment');
         expect(await source.$queryRaw`SELECT id FROM qa_quarantine_source_probe WHERE id=${restoreId}`).toEqual([{id:restoreId}]);
         const [record]=await control.$queryRaw<Array<{emergency_evidence:unknown;verified:boolean;completed:boolean}>>`SELECT emergency_evidence,emergency_verified_at IS NOT NULL AS verified,completed_at IS NOT NULL AS completed FROM mrnode_control.restore_request WHERE restore_id=${restoreId}::uuid`;
-        expect(record).toMatchObject({verified:true,completed:false,emergency_evidence:{requiresReapproval:true,records:{accounts:3,companies:2,memberships:3,declarations:1,comments:1}}});
+        expect(record).toMatchObject({verified:true,completed:false,emergency_evidence:{requiresReapproval:true,records:{accounts:3,companies:2,memberships:3,declarations:2,comments:1}}});
         expect(JSON.stringify(record)).not.toMatch(/fictional declaration|fictional private|fictional-password|old-owner@example/);
         const normal=new PostgresRestoreRequests(ordinary,installationId);
         expect(await normal.pendingTarget(reservation)).toBeNull();
@@ -232,7 +234,7 @@ it.runIf(enabled)('quarantines, selectively reapproves, reserves and switches an
         expect(await target.userCompany.findMany({where:{isActive:true},select:{userId:true,companyId:true,role:true}})).toEqual([{userId:u.id,companyId:c.id,role:'OWNER'}]);
         expect((await target.company.findUniqueOrThrow({where:{id:unrelated.id}})).recoveryLockedAt).toBeInstanceOf(Date);
         expect((await target.company.findUniqueOrThrow({where:{id:c.id}}))).toMatchObject({recoveryLockedAt:null,customsToken:null,isActive:true});
-        expect(await target.declaration.count()).toBe(1);expect(await target.declarationComment.count()).toBe(1);
+        expect(await target.declaration.count()).toBe(2);expect(await target.declarationComment.count()).toBe(1);
         expect(await target.backgroundSyncState.count({where:{pausedAt:null}})).toBe(0);
         expect(await reapprove(grant,signed(grant),undefined,signaled)).toBeNull();
         const ledger=await control.$queryRaw<Array<{decision:unknown;verified_at:Date}>>`SELECT decision,verified_at FROM mrnode_control.emergency_reapproval WHERE restore_id=${restoreId}::uuid`;
@@ -248,7 +250,7 @@ it.runIf(enabled)('quarantines, selectively reapproves, reserves and switches an
             credentialCommitment:reapprovalCommitment(ownerScope.decisionId,'fresh-credential',ownerPassword)};
         expect(await reapproval.claim({...admin,kind:'account'},signed({...admin,kind:'account'}),attest({...admin,kind:'account'}))).toBeNull();
         expect(await reapprove(admin,signed(admin),{email:GOOGLE_ADMIN_EMAIL,passwordHash:ownerPassword},signaled)).toMatchObject({status:'reapproved',activeConnectionChanged:false});
-        const ready=await readiness();expect(ready).toMatchObject({approvedAccounts:2,lockedAccounts:1,approvedMemberships:1,declarations:1,comments:1,
+        const ready=await readiness();expect(ready).toMatchObject({approvedAccounts:2,lockedAccounts:1,approvedMemberships:1,declarations:2,comments:1,
             readyForSeparateReleaseAuthorization:true,runtimeStillClosed:true,requiresSourceFenceAndSecretRotation:true});
         // Privileged fixture-only tampering must be detected even if a later
         // operator accidentally bypasses the normal reapproval path.
@@ -374,12 +376,13 @@ it.runIf(enabled)('quarantines, selectively reapproves, reserves and switches an
         // Merely claiming OPEN cannot mark it completed.
         expect(await switcher.completeClaimedSwitchStep(manifest.releaseId,openClaim.claimId,{revision:openState.revision,type:'writes-enabled',observedDatabaseId:reservation.targetEntryId,workerCount:0},deployId)).toBeNull();
         const freePort=async()=>{const probe=createNetServer();probe.listen(0,'127.0.0.1');await once(probe,'listening');const a=probe.address();if(!a||typeof a==='string')throw new Error('fixture port');const port=a.port;await new Promise<void>(resolve=>probe.close(()=>resolve()));return port;};
-        const localPort=await freePort(),publicPort=await freePort(),publicHost='127.0.0.1:'+publicPort,runtimePem=provider.publicKey.export({type:'spki',format:'pem'}).toString(),
+        const appDir=process.env.MRNODE_EMERGENCY_NEXT_APP_DIR||'',localPort=await freePort(),publicPort=await freePort(),publicHost='127.0.0.1:'+publicPort,runtimePem=provider.publicKey.export({type:'spki',format:'pem'}).toString(),
             runtimePrivate=provider.privateKey.export({type:'pkcs8',format:'pem'}).toString();
         expect(()=>createRecoveryLaunchGate({scope:{installationId,operationId:manifest.releaseId,revision:openState.revision,deploymentId:deployId,databaseId:reservation.targetEntryId,authSecretFingerprint:manifest.newAuthSecretFingerprint},runtimeEnv:{NODE_ENV:'test',DATABASE_URL:runtimeUrl,AUTH_SECRET:oldAuthSecret},operatorPublicKey:runtimePem,launch:()=>true})).toThrow();
         const gate=createRecoveryLaunchGate({scope:{installationId,operationId:manifest.releaseId,revision:openState.revision,deploymentId:deployId,databaseId:reservation.targetEntryId,authSecretFingerprint:manifest.newAuthSecretFingerprint},
-            runtimeEnv:{NODE_ENV:'test',PATH:process.env.PATH,DATABASE_URL:runtimeUrl,AUTH_SECRET:newAuthSecret},operatorPublicKey:runtimePem,
+            runtimeEnv:{NODE_ENV:appDir?'production':'test',PATH:process.env.PATH,DATABASE_URL:runtimeUrl,AUTH_SECRET:newAuthSecret,AUTH_TRUST_HOST:'true',AUTH_URL:'http://'+publicHost,MRNODE_BACKGROUND_SYNC_ENABLED:'0',MRNODE_DATABASE_BACKUP_UI_ENABLED:'1',MRNODE_DATABASE_BACKUP_OWNER_ID:ownerId,NEXT_TELEMETRY_DISABLED:'1'},operatorPublicKey:runtimePem,
             launch(env){expect(authFingerprint(env.AUTH_SECRET!)).toBe(manifest.newAuthSecretFingerprint);expect(env.MRNODE_RECOVERY_DISABLE_SCHEDULED_WORKERS).toBe('1');
+                if(appDir)return spawn(process.execPath,[join(appDir,'node_modules/next/dist/bin/next'),'start','--hostname','127.0.0.1','--port',String(localPort)],{cwd:appDir,env:{...env},stdio:'ignore'});
                 return spawn(process.execPath,['-e',`require('node:http').createServer((_,r)=>r.end('synthetic emergency runtime')).listen(${localPort},'127.0.0.1')`],{stdio:'ignore',env:{NODE_ENV:'test',PATH:process.env.PATH}});}});
         const exactTargetRole=async()=>{
             const [r]=await target.$queryRaw<Array<{login:boolean;connect:boolean}>>`SELECT rolcanlogin AS login,has_database_privilege(${runtimeRole},current_database(),'CONNECT') AS connect FROM pg_roles WHERE rolname=${runtimeRole}`;
@@ -389,8 +392,8 @@ it.runIf(enabled)('quarantines, selectively reapproves, reserves and switches an
             try{
                 if(!activeRuntime)return false;
                 const active=await activeRuntime.userCompany.findMany({where:{isActive:true},select:{userId:true,companyId:true,role:true}});
-                const [md]=await activeRuntime.declaration.findMany({select:{mrn:true}});
-                return active.length===1&&active[0].userId===u.id&&active[0].companyId===c.id&&active[0].role==='OWNER'&&md?.mrn==='SYNTHETIC-001'&&
+                const mds=await activeRuntime.declaration.findMany({select:{mrn:true}});
+                return active.length===1&&active[0].userId===u.id&&active[0].companyId===c.id&&active[0].role==='OWNER'&&mds.some(md=>md.mrn==='SYNTHETIC-001')&&mds.some(md=>md.mrn==='SYNTHETIC-002')&&
                     (await activeRuntime.user.count({where:{recoveryLockedAt:{not:null}}}))===1&&(await activeRuntime.company.count({where:{customsToken:{not:null}}}))===0;
             }catch{return false;}
         };
@@ -411,7 +414,7 @@ it.runIf(enabled)('quarantines, selectively reapproves, reserves and switches an
         expect(trafficGate.attachChild(child)).toBe(true);
         activeRuntime=client(38533,runtimeRole,targetDatabase);
         expect(await privateReadiness()).toBe(true);
-        for(let n=0;n<50;n++){try{if((await fetch('http://127.0.0.1:'+localPort+'/')).ok)break;}catch{}await new Promise(resolve=>setTimeout(resolve,20));}
+        for(let n=0;n<(appDir?150:50);n++){try{if((await fetch('http://127.0.0.1:'+localPort+'/',{redirect:'manual'})).status<500)break;}catch{}await new Promise(resolve=>setTimeout(resolve,appDir?100:20));}
         expect((await fetch('http://'+publicHost+'/')).status).toBe(503);
         expect(await trafficGate.admit(launch!)).toBe(false);
         const trafficPermit=await issueRuntimeTrafficPermit({registry:switcher,claim:openClaim,installationId,challenge:gate.challenge,expectedRuntimeUrl:runtimeUrl,operatorPrivateKey:runtimePrivate,
@@ -420,7 +423,39 @@ it.runIf(enabled)('quarantines, selectively reapproves, reserves and switches an
                 privateRuntimeReady:await privateReadiness(),workerCount:0};}});
         expect(trafficPermit).not.toBeNull();expect(await trafficGate.admit(trafficPermit!)).toBe(true);
         expect(await trafficGate.admit(trafficPermit!)).toBe(false);
-        const live=await fetch('http://'+publicHost+'/');expect(live.status).toBe(200);expect(await live.text()).toBe('synthetic emergency runtime');
+        if(appDir){
+            const baseUrl='http://'+publicHost,jar=new Map<string,string>();
+            const req=async(path:string,init:RequestInit={})=>{
+                const headers=new Headers(init.headers);if(jar.size)headers.set('Cookie',Array.from(jar.entries()).map(([k,v])=>k+'='+v).join('; '));
+                const response=await fetch(baseUrl+path,{...init,redirect:'manual',headers});
+                for(const cookie of response.headers.getSetCookie()){const first=cookie.split(';')[0],i=first.indexOf('=');if(i>0)jar.set(first.slice(0,i),first.slice(i+1));}
+                return response;
+            };
+            const login=async(loginEmail:string,password:string)=>{
+                jar.clear();const csrf=await req('/api/auth/csrf');expect(csrf.status).toBe(200);
+                const {csrfToken}=await csrf.json();
+                const form=new URLSearchParams({csrfToken,email:loginEmail,password,callbackUrl:baseUrl+'/dashboard'});
+                const logged=await req('/api/auth/callback/credentials',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:form});
+                expect([200,302,303,307]).toContain(logged.status);
+                const session=await req('/api/auth/session');expect(session.status).toBe(200);return session.json();
+            };
+            const unauth=await req('/api/declarations/fictional-md');expect(unauth.status).toBe(401);
+            const previousToken=await encode({secret:oldAuthSecret,salt:'authjs.session-token',token:{sub:u.id,email,sessionVersion:14},maxAge:60});
+            const stale=await fetch(baseUrl+'/api/declarations/fictional-md',{headers:{Cookie:'authjs.session-token='+previousToken}});
+            expect(stale.status).toBe(401);
+            const newSession=await login(email,'fresh-fictional-password');
+            expect(newSession.user).toMatchObject({id:u.id,email,companies:[{companyId:c.id,role:'OWNER'}]});
+            const granted=await req('/api/declarations/fictional-md');expect(granted.status).toBe(200);expect(await granted.json()).toMatchObject({id:'fictional-md',xmlData:'fictional declaration payload'});
+            expect((await req('/api/declarations/unrelated-md')).status).toBe(404);
+            const forbidden=await req('/dashboard/admin/backups'),forbiddenBody=await forbidden.text();
+            // Next streaming notFound may have committed HTTP 200. Check the actual denied body, not a status alone.
+            expect(forbidden.status===200?(/NEXT_HTTP_ERROR_FALLBACK;404|This page could not be found|404: This page/.test(forbiddenBody)&&!/<h1[^>]*>Резервні копії та бази<\/h1>/.test(forbiddenBody)):[302,303,307,308,403,404].includes(forbidden.status)).toBe(true);
+            const adminSession=await login(GOOGLE_ADMIN_EMAIL,'fictional-new-system-owner-password');
+            expect(adminSession.user).toMatchObject({id:currentOperator.id,email:GOOGLE_ADMIN_EMAIL,companies:[]});
+            const adminPage=await req('/dashboard/admin/backups');expect(adminPage.status).toBe(200);expect(await adminPage.text()).toContain('Резервні копії та бази');
+        }else{
+            const live=await fetch('http://'+publicHost+'/');expect(live.status).toBe(200);expect(await live.text()).toBe('synthetic emergency runtime');
+        }
         expect((await switcher.read())?.catalog.activeDatabaseId).toBe('source');
         expect(await switcher.completeClaimedSwitchStep(manifest.releaseId,openClaim.claimId,{revision:openState.revision,type:'writes-enabled',observedDatabaseId:reservation.targetEntryId,workerCount:0},deployId)).toMatchObject({phase:'done',activeId:reservation.targetEntryId});
         const final=await switcher.read();expect(final?.operation).toBeNull();expect(final?.catalog.activeDatabaseId).toBe(reservation.targetEntryId);
@@ -436,4 +471,4 @@ it.runIf(enabled)('quarantines, selectively reapproves, reserves and switches an
         if(child.exitCode===null){const ended=once(child,'exit');child.kill('SIGTERM');await ended;}child=undefined;
 
     }finally{if(trafficGate){trafficGate.stop();trafficGate.server.close();}if(child&&child.exitCode===null)child.kill('SIGTERM');if(activeRuntime)await activeRuntime.$disconnect();if(keyRoot)await rm(keyRoot,{recursive:true,force:true});await Promise.allSettled([control,controlOp,offline,ordinary,reapprovalOp,releaseOp,switchOp,other,source,target,...(reopened?[reopened]:[])].map(x=>x.$disconnect()));}
-},45000);
+},70000);
