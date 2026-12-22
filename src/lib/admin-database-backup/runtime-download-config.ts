@@ -113,3 +113,16 @@ export function parseRuntimePrepareConfig(env:NodeJS.ProcessEnv){
             archivePublicKey:createPublicKey(base.exportConfig.signingKey).export({type:'spki',format:'pem'}).toString()};
     }catch{return null;}
 }
+
+/** Separate opt-in verification; no provider credentials or observations in app. */
+export function parseRuntimeRestoreVerifyConfig(env:NodeJS.ProcessEnv){
+    try{
+        if(env.MRNODE_DATABASE_BACKUP_RESTORE_VERIFY_ENABLED!=='1')return null;
+        const prepare=parseRuntimePrepareConfig(env),upload=parseRuntimeUploadConfig(env),base=parseRuntimeDownloadConfig(env);
+        const read=strictPrisma(env.MRNODE_DATABASE_CONTROL_READ_URL);
+        if(!prepare||!upload||!base||!read)return null;
+        const verifyToken=z.string().regex(/^[A-Za-z0-9_-]{32,128}$/).parse(env.MRNODE_DATABASE_BACKUP_RESTORE_VERIFY_CALLER_TOKEN);
+        if([prepare.planToken,upload.stageToken,base.proofToken].includes(verifyToken))return null;
+        return {...prepare,verifyToken,readUrl:controlUrl(read)};
+    }catch{return null;}
+}

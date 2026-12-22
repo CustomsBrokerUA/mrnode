@@ -8,6 +8,7 @@ const catalog = { catalogRevision: revision };
 const commandSchema = z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('download'), activeDatabaseId: id, ...catalog }).strict(),
     z.object({ kind: z.literal('restore-separate'), receiptId: z.uuid(), ...catalog }).strict(),
+    z.object({ kind: z.literal('verify-restored'), ...catalog }).strict(),
     z.object({ kind: z.literal('switch'), fromId: id, toId: id, toRevision: revision, confirmation: id, ...catalog }).strict(),
     z.object({
         kind: z.literal('make-active-permanent'), activeDatabaseId: id, activeRevision: revision,

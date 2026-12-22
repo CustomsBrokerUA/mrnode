@@ -11,7 +11,7 @@ const reservationSchema=z.object({
     sourceEntryId:entry,targetEntryId:entry,ciphertextSha256:z.string().regex(/^[a-f0-9]{64}$/),
     targetDatabase:z.string().regex(/^mrnode_restore_[a-f0-9]{16}$/),targetRole:z.string().regex(/^mrnode_restore_role_[a-f0-9]{16}$/),
 }).strict();
-function validReservation(value:unknown):RestoreReservation|null{
+export function validReservation(value:unknown):RestoreReservation|null{
     const r=reservationSchema.safeParse(value);
     if(!r.success)return null;
     const v=r.data,suffix=v.restoreId.replace(/-/g,'').toLowerCase().slice(0,16);
@@ -20,7 +20,7 @@ function validReservation(value:unknown):RestoreReservation|null{
 }
 const headers={'Cache-Control':'no-store','Content-Type':'application/json','X-Content-Type-Options':'nosniff'};
 const denied=(status:number)=>new Response(null,{status,headers});
-async function bodyJson(body:ReadableStream<Uint8Array>|null,signal:AbortSignal,max:number){
+export async function bodyJson(body:ReadableStream<Uint8Array>|null,signal:AbortSignal,max:number){
     if(!body||signal.aborted)return null;
     const reader=body.getReader(),chunks:Uint8Array[]=[];let size=0;
     const cancel=()=>{void reader.cancel().catch(()=>{});};

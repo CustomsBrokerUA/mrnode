@@ -16,9 +16,11 @@ import {createBackupProofHandler} from './backup-proof-transport';
 import {stageVerifiedDatabaseBackup} from './import';
 import {createRestoreStageOperator} from './restore-stage-transport';
 import {PostgresRestoreUploadTickets} from './restore-upload-ticket';
-import {PostgresRestoreRequests,type RestoreReservation} from './restore-request';
+import {PostgresRestoreRequests,type RestoreReservation,type RestoredCandidateObservation} from './restore-request';
 import {issueOfflineRestorePlan} from './restore-plan-authority';
 import {createRestorePlanOperatorHandler} from './restore-plan-transport';
+import {createRestoreVerifyOperatorHandler} from './restore-verify-transport';
+import {verifyAndRegisterRestoredCandidate} from './restore-verify-authority';
 import {restoreVerifiedDatabaseBackup} from '../../../scripts/restore-verified-database-backup.mjs';
 import {ALL_RECOVERY_COVERAGE,RECOVERY_COVERAGE_VERSION} from './recovery-coverage';
 import {readRuntimeRestoreStatus} from './runtime-restore-status';
@@ -118,13 +120,18 @@ it.runIf(enabled)('real owner route, HTTPS independent proof, PostgreSQL lease, 
                 });
             },
         });
+        const verifyToken='synthetic-only-verify-caller-token-0123456789';
+        let verifyObserver:((target:{resource:string;database:string;role:string},r:RestoreReservation,signal:AbortSignal)=>Promise<RestoredCandidateObservation|null>)|null=null;
+        const verifyHandler=createRestoreVerifyOperatorHandler({installationId:installation,callerToken:verifyToken,
+            verify:(reservation,signal)=>verifyAndRegisterRestoredCandidate({registry:requestStore,reservation,signal,
+                observe:async(target,r,cancel)=>verifyObserver?verifyObserver(target,r,cancel):null})});
         server=createServer({key:await readFile(join(root,'fixture.key')),cert:await readFile(ca)},async(req,res)=>{
             try{
                 const headers=new Headers();
                 for(const [key,value] of Object.entries(req.headers))if(typeof value==='string')headers.set(key,value);
                 const webRequest=new Request('https://127.0.0.1:38545'+req.url,{method:req.method,headers,
                     body:Readable.toWeb(req) as unknown as ReadableStream<Uint8Array>,duplex:'half'} as RequestInit&{duplex:'half'});
-                const response=req.url==='/internal/mrnode/restore-plan'?await planHandler(webRequest):req.url?.startsWith('/internal/mrnode/restore-')?
+                const response=req.url==='/internal/mrnode/restore-verify'?await verifyHandler(webRequest):req.url==='/internal/mrnode/restore-plan'?await planHandler(webRequest):req.url?.startsWith('/internal/mrnode/restore-')?
                     await stageOperator!.handle(webRequest):await proofHandler(webRequest);
                 res.writeHead(response.status,Object.fromEntries(response.headers));
                 res.end(Buffer.from(await response.arrayBuffer()));
@@ -148,6 +155,7 @@ it.runIf(enabled)('real owner route, HTTPS independent proof, PostgreSQL lease, 
             MRNODE_DATABASE_BACKUP_STAGE_ORIGIN:'https://127.0.0.1:38545',MRNODE_DATABASE_BACKUP_STAGE_CALLER_TOKEN:stageToken,
             MRNODE_DATABASE_BACKUP_RESTORE_PREPARE_ENABLED:'1',MRNODE_DATABASE_CONTROL_RESTORE_REQUEST_URL:make('qa_restore_request_app','control'),
             MRNODE_DATABASE_BACKUP_RESTORE_OPERATOR_ORIGIN:'https://127.0.0.1:38545',MRNODE_DATABASE_BACKUP_RESTORE_CALLER_TOKEN:planToken,
+            MRNODE_DATABASE_BACKUP_RESTORE_VERIFY_ENABLED:'1',MRNODE_DATABASE_BACKUP_RESTORE_VERIFY_CALLER_TOKEN:verifyToken,
         };
         for(const [k,v] of Object.entries(settings))vi.stubEnv(k,v);
         const {POST}=await import('@/app/api/admin/backups/download/route');
@@ -224,6 +232,8 @@ it.runIf(enabled)('real owner route, HTTPS independent proof, PostgreSQL lease, 
         const restoredResult=await restoreVerifiedDatabaseBackup({planPath,operatorPem,archivePem,backupPath,identityPath:ageIdentity,caPath:ca,
             ageExecutable:'/usr/bin/age',pgRestoreExecutable:'/usr/bin/pg_restore'});
         expect(restoredResult.restoreId).toBe(reservation.restoreId);
+        verifyObserver=async(target,r,signal)=>{
+            if(signal.aborted||r.restoreId!==reservation.restoreId||target.resource!=='local-physical-restored'||target.database!==r.targetDatabase||target.role!==r.targetRole)return null;
         await targetOperator.$executeRawUnsafe(`ALTER ROLE "${reservation.targetRole}" NOLOGIN`);
         const restoredDb=restored as PrismaClient|null;
         expect(restoredDb).not.toBeNull();
@@ -264,18 +274,26 @@ it.runIf(enabled)('real owner route, HTTPS independent proof, PostgreSQL lease, 
             VALUES(${installation}::uuid,1,true,${RECOVERY_COVERAGE_VERSION},${ALL_RECOVERY_COVERAGE},${JSON.stringify(sourceAccess)}::jsonb)`;
         const noLogin=await targetOperator.$queryRaw<Array<{closed:boolean}>>`SELECT NOT rolcanlogin AS closed FROM pg_roles WHERE rolname=${reservation.targetRole}`;
         expect(noLogin[0].closed).toBe(true);
-        const registered=await requestStore.registerVerifiedCandidate({reservation,label:'Відновлена тестова копія',observation:{
+            return {
             restoreId:reservation.restoreId,targetResource:'local-physical-restored',targetDatabase:reservation.targetDatabase,
             ciphertextSha256:reservation.ciphertextSha256,checkedAtMs:Date.now(),separatePhysical:true,integrityVerified:true,
             schemaCompatible:true,restoreRoleClosed:true,runtimeLoginClosed:true,backgroundSyncDisabled:true,authorizationEpoch:1,
             candidateSnapshot:restoredAccess,
-        }});
+            };
+        };
+        const {POST:verify}=await import('@/app/api/admin/backups/restore/verify/route');
+        const verified=await verify(new Request('https://app.fixture.invalid/api/admin/backups/restore/verify',{
+            method:'POST',headers:{Origin:'https://app.fixture.invalid','Content-Type':'application/json'},
+            body:JSON.stringify({catalogRevision:2,password}),
+        }));
+        expect(verified.status).toBe(200);expect(await verified.json()).toEqual({status:'registered'});
         expect(await readRuntimeRestoreStatus()).toBe('idle');
+        const registered=(await registry.read())?.catalog;
         expect(registered?.activeDatabaseId).toBe('source');
         expect(registered?.entries.find(e=>e.id===reservation.targetEntryId)).toMatchObject({state:'restored',managed:true,revision:3});
         expect((await registry.read())?.catalog.activeDatabaseId).toBe('source');
         const attempts=await control.$queryRaw<Array<{attempts:number}>>`SELECT attempts FROM mrnode_control.reauth_window WHERE installation_id=${installation}::uuid`;
-        expect(attempts[0]?.attempts).toBe(6);
+        expect(attempts[0]?.attempts).toBe(7);
     }finally{
         vi.unstubAllEnvs();
         await stageOperator?.close();

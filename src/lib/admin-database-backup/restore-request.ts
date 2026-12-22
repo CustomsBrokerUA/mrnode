@@ -96,6 +96,49 @@ export class PostgresRestoreRequests{
         });}catch{return false;}
     }
 
+    /** Exact durable candidate. The cabinet never submits provider IDs, URLs
+     * or its own assertions of correctness. Only the issuing owner/session
+     * and current catalog can request independent verification. */
+    async pendingVerification(input:{owner:CatalogOwner;catalogRevision:number}):Promise<RestoreReservation|null>{
+        if(!validOwner(input.owner)||!rev.safeParse(input.catalogRevision).success)return null;
+        try{return await this.control.$transaction(async tx=>{
+            const row=await lockBackupRegistryView(tx,this.installationId);
+            if(!row||row.operation||row.revision!==input.catalogRevision||row.catalog.revision!==row.revision)return null;
+            const records=await tx.$queryRaw<Array<{restore_id:string;receipt_id:string;source_entry_id:string;target_entry_id:string;ciphertext_sha256:string;target_database:string}>>`
+                SELECT restore_id::text,receipt_id::text,source_entry_id,target_entry_id,ciphertext_sha256,target_database
+                FROM mrnode_control.restore_request WHERE installation_id=${this.installationId}::uuid
+                AND catalog_revision=${row.revision} AND owner_id=${input.owner.id} AND session_version=${input.owner.sessionVersion}
+                AND completed_at IS NULL AND plan_issued_at IS NOT NULL
+            `;
+            if(records.length!==1)return null;
+            const x=records[0],generated=names(x.restore_id);
+            if(!uuid.safeParse(x.restore_id).success||!uuid.safeParse(x.receipt_id).success||x.source_entry_id!==row.catalog.activeDatabaseId||
+                generated.targetEntryId!==x.target_entry_id||generated.targetDatabase!==x.target_database||!/^[a-f0-9]{64}$/.test(x.ciphertext_sha256))return null;
+            return {restoreId:x.restore_id,receiptId:x.receipt_id,installationId:this.installationId,catalogRevision:row.revision,
+                sourceEntryId:x.source_entry_id,ciphertextSha256:x.ciphertext_sha256,...generated};
+        });}catch{return null;}
+    }
+
+    /** Operator observes the pending target against independently provisioned
+     * identity, not against a destination provided by the browser. */
+    async pendingTarget(r:RestoreReservation):Promise<{resource:string;database:string;role:string}|null>{
+        if(r.installationId!==this.installationId||!uuid.safeParse(r.restoreId).success||!uuid.safeParse(r.receiptId).success)return null;
+        try{return await this.control.$transaction(async tx=>{
+            const row=await lockBackupRegistryView(tx,this.installationId);
+            const generated=names(r.restoreId);
+            if(!row||row.operation||row.revision!==r.catalogRevision||row.catalog.activeDatabaseId!==r.sourceEntryId||
+                generated.targetEntryId!==r.targetEntryId||generated.targetDatabase!==r.targetDatabase||generated.targetRole!==r.targetRole)return null;
+            const [record]=await tx.$queryRaw<Array<{target_resource:string;target_database:string}>>`
+                SELECT target_resource,target_database FROM mrnode_control.restore_request
+                WHERE restore_id=${r.restoreId}::uuid AND receipt_id=${r.receiptId}::uuid AND installation_id=${this.installationId}::uuid
+                AND catalog_revision=${r.catalogRevision} AND source_entry_id=${r.sourceEntryId} AND target_entry_id=${r.targetEntryId}
+                AND ciphertext_sha256=${r.ciphertextSha256} AND completed_at IS NULL AND plan_issued_at IS NOT NULL
+            `;
+            return record&&resource.test(record.target_resource)&&record.target_database===r.targetDatabase?
+                {resource:record.target_resource,database:record.target_database,role:r.targetRole}:null;
+        });}catch{return null;}
+    }
+
     /** Independent verification only. Register a *non-active* candidate after
      * exact target, restore receipt, closed roles, integrity/schema and full
      * independently recorded authorization equality are re-observed. This

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import {generateKeyPairSync,randomUUID} from 'node:crypto';
 import {expect,it} from 'vitest';
-import {parseRuntimePrepareConfig,parseRuntimeUploadConfig,parseRuntimeDownloadConfig} from './runtime-download-config';
+import {parseRuntimeRestoreVerifyConfig,parseRuntimePrepareConfig,parseRuntimeUploadConfig,parseRuntimeDownloadConfig} from './runtime-download-config';
 
 function fixture():NodeJS.ProcessEnv{
     const signer=generateKeyPairSync('ed25519'),operator=generateKeyPairSync('ed25519');
@@ -61,6 +61,10 @@ it('requires separate prepare role, token and HTTPS origin; default off',()=>{
     expect(parseRuntimePrepareConfig(env)).toBeNull();
     const enabled={...env,MRNODE_DATABASE_BACKUP_RESTORE_PREPARE_ENABLED:'1'};
     expect(parseRuntimePrepareConfig(enabled)?.requestUrl).toContain('restore_request');
+    expect(parseRuntimeRestoreVerifyConfig(enabled)).toBeNull();
+    const verify={...enabled,MRNODE_DATABASE_BACKUP_RESTORE_VERIFY_ENABLED:'1',MRNODE_DATABASE_BACKUP_RESTORE_VERIFY_CALLER_TOKEN:'fictional-verify-token-0123456789abcdef'};
+    expect(parseRuntimeRestoreVerifyConfig(verify)?.verifyToken).toBe(verify.MRNODE_DATABASE_BACKUP_RESTORE_VERIFY_CALLER_TOKEN);
+    expect(parseRuntimeRestoreVerifyConfig({...verify,MRNODE_DATABASE_BACKUP_RESTORE_VERIFY_CALLER_TOKEN:enabled.MRNODE_DATABASE_BACKUP_RESTORE_CALLER_TOKEN})).toBeNull();
     for(const patch of [{MRNODE_DATABASE_CONTROL_RESTORE_REQUEST_URL:env.MRNODE_DATABASE_CONTROL_UPLOAD_URL},
         {MRNODE_DATABASE_BACKUP_RESTORE_CALLER_TOKEN:env.MRNODE_DATABASE_BACKUP_STAGE_CALLER_TOKEN},
         {MRNODE_DATABASE_BACKUP_RESTORE_OPERATOR_ORIGIN:'http://operator.fixture.invalid'},
