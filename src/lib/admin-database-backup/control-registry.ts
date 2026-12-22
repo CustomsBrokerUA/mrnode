@@ -72,6 +72,17 @@ function decode(row: RawRow | undefined): RegistryView | null {
     return { revision: row.revision, catalog: catalog.data, operation: { id: row.operation_id, state: state.data } };
 }
 
+/** Exclusive read for a backup, sharing the switch/promotion registry row.
+ * NOWAIT rejects competing operations instead of accumulating export requests.
+ * Only an independent control database client may be used. */
+export async function lockBackupRegistryView(tx: Prisma.TransactionClient, installationId: string) {
+    const rows = await tx.$queryRaw<RawRow[]>`
+        SELECT revision, catalog, operation_id, operation
+        FROM mrnode_control.registry WHERE installation_id = ${installationId}::uuid FOR UPDATE NOWAIT
+    `;
+    return decode(rows[0]);
+}
+
 /** Server-only storage. Supply a separately configured control Prisma client.
  * Deliberately no DDL, application-db fallback, network deploy, or web endpoint.
  * Only the future trusted orchestrator may supply gate attestations or observations.

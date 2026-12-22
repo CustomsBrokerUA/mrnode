@@ -15,7 +15,7 @@ import type { BackupPanelAdapter, BackupPanelResult } from '@/app/dashboard/admi
 import { decideDatabaseDeletion, type DatabaseCatalog } from './catalog-policy';
 import { PostgresControlRegistry } from './control-registry';
 import { createBackupDownloadController } from './download-controller';
-import { prepareBoundBackup } from './target-binding';
+import { createPostgresBackupLeaseAcquirer } from './postgres-backup-lease';
 import { stageVerifiedDatabaseBackup, type VerifiedEncryptedBackup } from './import';
 import { withBackupReauthentication } from './protected-command';
 import { executeRegisteredPermanentPromotion } from './permanent-promotion-command';
@@ -108,27 +108,26 @@ it.skipIf(!enabled)('connects backup UI actions to real isolated PostgreSQL and 
         const origin = 'https://backup-admin.fixture.invalid';
         const sourceName = 'mrnode_admin_flow_a';
         const destination = { host: '127.0.0.1', port: 55432, database: sourceName };
-        const fixtureLease = new AbortController();
         const handleDownload = createBackupDownloadController({
             enabled: true,
             trustedOrigin: origin,
             currentOwner: gate.currentOwner,
             reauthenticate: (input, dispatch) => withBackupReauthentication(input, gate, dispatch),
-            async acquireVerifiedTarget(command) {
-                // Opt-in CI harness models the provider proof and lease. The real
-                // PostgreSQL inventory and actual dump are used, but no app route.
-                const inventory = await registry.read();
-                if (!inventory || command.activeDatabaseId !== 'original') return null;
-                const bound = prepareBoundBackup({
-                    inventory,
-                    expected: { entryId: 'original', entryRevision: 0, providerResource: 'ci/admin-flow-source', destination },
-                    observed: { binding: 'exclusive-direct', providerResource: 'ci/admin-flow-source', destination },
-                }, {
-                    databaseUrl: prefix.replace('audit@', 'audit:synthetic@') + sourceName + '?sslmode=verify-full',
-                    databaseCaFile: ca, ageRecipient: recipient, signingKey: privateKey,
-                });
-                return bound && { ...bound, inventory, lost: fixtureLease.signal, release: async () => 'verified' as const };
-            },
+            acquireVerifiedTarget: createPostgresBackupLeaseAcquirer({
+                control, installationId: installation,
+                // Only the provider attestation is modeled here. The lease and
+                // encrypted export run against the actual disposable PostgreSQL.
+                async resolveTrustedBinding() {
+                    return {
+                        expected: { entryId: 'original', entryRevision: 0, providerResource: 'ci/admin-flow-source', destination },
+                        observed: { binding: 'exclusive-direct', providerResource: 'ci/admin-flow-source', destination },
+                        config: {
+                            databaseUrl: prefix.replace('audit@', 'audit:synthetic@') + sourceName + '?sslmode=verify-full',
+                            databaseCaFile: ca, ageRecipient: recipient, signingKey: privateKey,
+                        },
+                    };
+                },
+            }),
         });
 
         const adapter: BackupPanelAdapter = {

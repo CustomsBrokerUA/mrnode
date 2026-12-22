@@ -4,7 +4,8 @@ import { createElement } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { DatabaseBackupScreen } from '@/app/dashboard/admin/backups/screen';
 import type { BackupPanelAdapter } from '@/app/dashboard/admin/backups/action-panel';
-import { createBackupDownloadController, type DownloadControllerDependencies } from './download-controller';
+import { createBackupDownloadController } from './download-controller';
+import { createBoundPostgresLeaseAcquirer, createPostgresBackupLeaseAcquirer } from './postgres-backup-lease';
 import { withBackupReauthentication } from './protected-command';
 import { expect, it, vi } from 'vitest';
 import { PostgresControlRegistry } from './control-registry';
@@ -44,6 +45,7 @@ it.runIf(fixtureMode)('uses the backup button and owner controller with real Pos
     const source = client('qa_identity', 38532, 'qa_physical');
     const other = client('qa_identity', 38533, 'qa_physical');
     const leaseClient = client('qa_download', 38531, 'qa_control');
+    const competitor = client('qa_download', 38531, 'qa_control');
     const switchClient = client('qa_switch', 38531, 'qa_control');
     const reader = client('qa_reader', 38531, 'qa_control');
     const release = deferred();
@@ -112,51 +114,102 @@ it.runIf(fixtureMode)('uses the backup button and owner controller with real Pos
         const dispose = vi.fn(async () => {});
         const openDownload = vi.fn(() => Readable.from([Buffer.alloc(80, 1)]));
         const proofOwner = { id: 'fixture-owner', email: 'owner@fixture.invalid', sessionVersion: 1 };
-        let targetPid: number | undefined;
-        const acquire: DownloadControllerDependencies['acquireVerifiedTarget'] = async () => {
-            const lost = new AbortController();
+        const bound = vi.fn(async (inventory: import('./control-registry').RegistryView) => {
             const lose = losingLock;
-            let publish!: (lease: Awaited<ReturnType<DownloadControllerDependencies['acquireVerifiedTarget']>>) => void;
-            const ready = new Promise<Awaited<ReturnType<DownloadControllerDependencies['acquireVerifiedTarget']>>>(resolve => { publish = resolve; });
-            const finishRegistry = deferred();
-            const txResult = leaseClient.$transaction(async tx => {
-                const [row] = await tx.$queryRaw<Array<{ pid: number; revision: number; catalog: DatabaseCatalog; pending: boolean }>>`
-                    SELECT pg_backend_pid() AS pid,revision,catalog,operation_id IS NOT NULL AS pending FROM mrnode_control.registry
-                    WHERE installation_id=${install}::uuid FOR UPDATE
-                `;
-                if (!row || row.pending || row.revision !== 4 || row.catalog.activeDatabaseId !== 'source') { publish(null); return; }
-                const actual = await observePhysical(source);
-                const destination = { host: '127.0.0.1', port: actual.port, database: actual.db };
-                const inventory = { revision: row.revision, catalog: row.catalog, operation: null };
-                if (!authorizeBackupTarget({
-                    inventory, expected, observed: { binding: 'exclusive-direct', providerResource: 'fixture/source', destination },
-                }, destination)) { publish(null); return; }
-                targetPid = row.pid;
-                publish({
-                    inventory, observedDatabaseId: 'source', lost: lost.signal,
-                    async generate(signal) {
-                        signal.addEventListener('abort', sawAbort, { once: true });
-                        (lose ? signerReady : entered).resolve();
-                        await (lose ? releaseLostRun : release).promise;
-                        try { await tx.$queryRaw`SELECT 1 AS lock_probe`; }
-                        catch { lost.abort(); }
-                        // Deliberately simulate a late result even as the registry connection dies.
-                        return { contentLength: 80, openDownload, dispose };
-                    },
-                    async release() {
-                        finishRegistry.resolve();
-                        return await observedTx;
-                    },
-                });
-                await finishRegistry.promise;
-            }, { maxWait: 1000, timeout: 8000 });
-            const observedTx = txResult.then(() => 'verified' as const, () => {
-                lost.abort();
-                publish(null);
-                return 'lost' as const;
-            });
-            return ready;
-        };
+            const actual = await observePhysical(source);
+            const destination = { host: '127.0.0.1', port: actual.port, database: actual.db };
+            const observedDatabaseId = authorizeBackupTarget({
+                inventory, expected, observed: { binding: 'exclusive-direct', providerResource: 'fixture/source', destination },
+            }, destination);
+            if (!observedDatabaseId) return null;
+            return {
+                observedDatabaseId,
+                async generate(signal: AbortSignal) {
+                    signal.addEventListener('abort', sawAbort, { once: true });
+                    (lose ? signerReady : entered).resolve();
+                    await (lose ? releaseLostRun : release).promise;
+                    // Deliberately late bytes, even after driver lock loss.
+                    return { contentLength: 80, openDownload, dispose };
+                },
+            };
+        });
+        const acquire = createBoundPostgresLeaseAcquirer({ control: leaseClient, installationId: install, bindTarget: bound });
+        const contenderBind = vi.fn(async () => null);
+        const contend = createBoundPostgresLeaseAcquirer({ control: competitor, installationId: install, bindTarget: contenderBind });
+        const intent = { kind: 'download' as const, activeDatabaseId: 'source', catalogRevision: 4 };
+        const freshSignal = () => new AbortController().signal;
+        expect(await acquire({ ...intent, catalogRevision: 3 }, proofOwner, freshSignal())).toBeNull();
+        expect(bound).not.toHaveBeenCalled();
+        const noProof = createPostgresBackupLeaseAcquirer({ control: competitor, installationId: install,
+            resolveTrustedBinding: async () => null });
+        expect(await noProof(intent, proofOwner, freshSignal())).toBeNull();
+        // Aborted acquisition never starts the provider proof.
+        const cancelledRequest = new AbortController();
+        cancelledRequest.abort();
+        expect(await acquire(intent, proofOwner, cancelledRequest.signal)).toBeNull();
+        expect(bound).not.toHaveBeenCalled();
+        // An unresponsive provider cannot retain the registry lock indefinitely
+        // after its request is cancelled. Late proof never triggers generation.
+        const proofEntered = deferred(), lateProof = deferred();
+        const lateGenerate = vi.fn(async () => ({ contentLength: 80, openDownload, dispose }));
+        const unresponsiveProof = createBoundPostgresLeaseAcquirer({ control: leaseClient, installationId: install,
+            async bindTarget() {
+                proofEntered.resolve();
+                await lateProof.promise;
+                return { observedDatabaseId: 'source', generate: lateGenerate };
+            },
+        });
+        const abortProof = new AbortController();
+        const pendingProof = unresponsiveProof(intent, proofOwner, abortProof.signal);
+        try {
+            await proofEntered.promise;
+            abortProof.abort();
+            expect(await pendingProof).toBeNull();
+            await vi.waitFor(async () => {
+                await contend(intent, proofOwner, freshSignal());
+                expect(contenderBind).toHaveBeenCalled();
+            }, { timeout: 3000, interval: 50 });
+        } finally { abortProof.abort(); lateProof.resolve(); }
+        expect(lateGenerate).not.toHaveBeenCalled();
+        contenderBind.mockClear();
+        // No holder may leak a lock when its request is cancelled before export.
+        const abortDuringLease = new AbortController();
+        const held = await acquire(intent, proofOwner, abortDuringLease.signal);
+        expect(held).not.toBeNull();
+        abortDuringLease.abort();
+        expect(await held!.release()).toBe('lost');
+        expect(held!.lost.aborted).toBe(true);
+        await vi.waitFor(async () => {
+            // No proof callback while locked; once released the contender gets to it.
+            await contend(intent, proofOwner, freshSignal());
+            expect(contenderBind).toHaveBeenCalled();
+        }, { timeout: 3000, interval: 50 });
+        contenderBind.mockClear();
+        // A caller may not accidentally release a lease as verified while
+        // generation is running. The late test result is disposed by the caller.
+        const earlyReady = deferred(), earlyFinish = deferred();
+        const earlyAbort = vi.fn();
+        const early = createBoundPostgresLeaseAcquirer({ control: leaseClient, installationId: install,
+            async bindTarget() { return { observedDatabaseId: 'source', async generate(signal) {
+                signal.addEventListener('abort', earlyAbort, { once: true });
+                earlyReady.resolve();
+                await earlyFinish.promise;
+                return { contentLength: 80, openDownload: () => Readable.from([]), dispose: async () => {} };
+            } }; },
+        });
+        const earlyLease = await early(intent, proofOwner, freshSignal());
+        expect(earlyLease).not.toBeNull();
+        const inFlight = earlyLease!.generate(freshSignal());
+        try {
+            await earlyReady.promise;
+            expect(await earlyLease!.release()).toBe('lost');
+            expect(earlyAbort).toHaveBeenCalledOnce();
+        } finally { earlyFinish.resolve(); await (await inFlight).dispose(); }
+        await vi.waitFor(async () => {
+            await contend(intent, proofOwner, freshSignal());
+            expect(contenderBind).toHaveBeenCalled();
+        }, { timeout: 3000, interval: 50 });
+        contenderBind.mockClear();
         const handler = createBackupDownloadController({
             enabled: true, trustedOrigin: 'https://fixture.invalid',
             currentOwner: async () => proofOwner,
@@ -192,12 +245,22 @@ it.runIf(fixtureMode)('uses the backup button and owner controller with real Pos
         confirm();
         try {
             await signerReady.promise;
-            expect(targetPid).toBeDefined();
+            expect(await contend(intent, proofOwner, freshSignal())).toBeNull();
+            expect(contenderBind).not.toHaveBeenCalled();
+            const sessions = await admin.$queryRaw<Array<{ pid: number }>>`
+                SELECT pid FROM pg_stat_activity WHERE datname='qa_control'
+                AND usename='qa_download' AND state='idle in transaction' AND pid <> pg_backend_pid()
+            `;
+            expect(sessions).toHaveLength(1);
+            const targetPid = sessions[0].pid;
             const [terminated] = await admin.$queryRaw<Array<{ stopped: boolean }>>`
                 SELECT pg_terminate_backend(pid) AS stopped FROM pg_stat_activity
                 WHERE pid=${targetPid}::int AND datname='qa_control' AND usename='qa_download'
             `;
             expect(terminated?.stopped).toBe(true);
+            // Wait for the production-shaped monitor to signal loss *before*
+            // the deliberately blocked exporter returns anything.
+            await vi.waitFor(() => expect(sawAbort).toHaveBeenCalledOnce(), { timeout: 3000, interval: 25 });
         } finally {
             await act(async () => {
                 releaseLostRun.resolve();
@@ -263,6 +326,6 @@ it.runIf(fixtureMode)('uses the backup button and owner controller with real Pos
         anchor.mockRestore();
         URL.createObjectURL = createUrl;
         URL.revokeObjectURL = revokeUrl;
-        await Promise.allSettled([admin, source, other, leaseClient, switchClient, reader].map(c => c.$disconnect()));
+        await Promise.allSettled([admin, source, other, leaseClient, competitor, switchClient, reader].map(c => c.$disconnect()));
     }
 }, 15000);
