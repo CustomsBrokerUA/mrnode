@@ -327,7 +327,7 @@ jobs:
   recovery-handoff-fixture:
     name: Isolated recovery handoff
     runs-on: ubuntu-24.04
-    timeout-minutes: 7
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -344,3 +344,12 @@ jobs:
         run: |
           bash test-support/backup-private/synthetic-handoff.test.sh
           node --experimental-strip-types test-support/backup-private/drain-worker-process.mjs
+      - name: Install locked application test dependencies
+        run: |
+          npm ci
+          npx --no-install prisma generate
+      - name: Rehearse owner download button with real PostgreSQL lease
+        env:
+          MRNODE_SYNTHETIC_HANDOFF: '1'
+          MRNODE_TEST_POSTGRES_BIN: /usr/lib/postgresql/16/bin
+        run: bash test-support/backup-private/download-lease-local.sh

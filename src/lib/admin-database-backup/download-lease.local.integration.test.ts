@@ -1,5 +1,9 @@
 import { PrismaClient } from '@prisma/client';
 import { Readable } from 'node:stream';
+import { createElement } from 'react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { DatabaseBackupScreen } from '@/app/dashboard/admin/backups/screen';
+import type { BackupPanelAdapter } from '@/app/dashboard/admin/backups/action-panel';
 import { createBackupDownloadController, type DownloadControllerDependencies } from './download-controller';
 import { withBackupReauthentication } from './protected-command';
 import { expect, it, vi } from 'vitest';
@@ -35,7 +39,7 @@ async function observePhysical(client: PrismaClient) {
     return id;
 }
 
-it.runIf(fixtureMode)('uses real PostgreSQL sessions to exclude switching from a download lease', async () => {
+it.runIf(fixtureMode)('uses the backup button and owner controller with real PostgreSQL exclusion and lock loss', async () => {
     const admin = client('qaprovision', 38531, 'qa_control');
     const source = client('qa_identity', 38532, 'qa_physical');
     const other = client('qa_identity', 38533, 'qa_physical');
@@ -44,6 +48,11 @@ it.runIf(fixtureMode)('uses real PostgreSQL sessions to exclude switching from a
     const reader = client('qa_reader', 38531, 'qa_control');
     const release = deferred();
     const entered = deferred();
+    const releaseLostRun = deferred();
+    const anchor = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const createUrl = URL.createObjectURL, revokeUrl = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => 'blob:synthetic-lease');
+    URL.revokeObjectURL = vi.fn();
     const registry = new PostgresControlRegistry(switchClient, install);
     const syntheticIdentity = await observePhysical(source);
     const counterfeit = await observePhysical(other);
@@ -97,30 +106,38 @@ it.runIf(fixtureMode)('uses real PostgreSQL sessions to exclude switching from a
 
         // Kill only the exact connection holding this disposable fixture lock.
         // No production monitor or PostgreSQL privileges are configured here.
-        const lost = new AbortController();
-        const releaseLostRun = deferred();
+        let losingLock = true;
         const signerReady = deferred();
         const sawAbort = vi.fn();
         const dispose = vi.fn(async () => {});
-        const openDownload = vi.fn(() => Readable.from([]));
+        const openDownload = vi.fn(() => Readable.from([Buffer.alloc(80, 1)]));
         const proofOwner = { id: 'fixture-owner', email: 'owner@fixture.invalid', sessionVersion: 1 };
         let targetPid: number | undefined;
         const acquire: DownloadControllerDependencies['acquireVerifiedTarget'] = async () => {
+            const lost = new AbortController();
+            const lose = losingLock;
             let publish!: (lease: Awaited<ReturnType<DownloadControllerDependencies['acquireVerifiedTarget']>>) => void;
             const ready = new Promise<Awaited<ReturnType<DownloadControllerDependencies['acquireVerifiedTarget']>>>(resolve => { publish = resolve; });
             const finishRegistry = deferred();
             const txResult = leaseClient.$transaction(async tx => {
-                const [row] = await tx.$queryRaw<Array<{ pid: number }>>`
-                    SELECT pg_backend_pid() AS pid FROM mrnode_control.registry
+                const [row] = await tx.$queryRaw<Array<{ pid: number; revision: number; catalog: DatabaseCatalog; pending: boolean }>>`
+                    SELECT pg_backend_pid() AS pid,revision,catalog,operation_id IS NOT NULL AS pending FROM mrnode_control.registry
                     WHERE installation_id=${install}::uuid FOR UPDATE
                 `;
+                if (!row || row.pending || row.revision !== 4 || row.catalog.activeDatabaseId !== 'source') { publish(null); return; }
+                const actual = await observePhysical(source);
+                const destination = { host: '127.0.0.1', port: actual.port, database: actual.db };
+                const inventory = { revision: row.revision, catalog: row.catalog, operation: null };
+                if (!authorizeBackupTarget({
+                    inventory, expected, observed: { binding: 'exclusive-direct', providerResource: 'fixture/source', destination },
+                }, destination)) { publish(null); return; }
                 targetPid = row.pid;
                 publish({
-                    inventory: { revision: 4, catalog, operation: null }, observedDatabaseId: 'source', lost: lost.signal,
+                    inventory, observedDatabaseId: 'source', lost: lost.signal,
                     async generate(signal) {
                         signal.addEventListener('abort', sawAbort, { once: true });
-                        signerReady.resolve();
-                        await releaseLostRun.promise;
+                        (lose ? signerReady : entered).resolve();
+                        await (lose ? releaseLostRun : release).promise;
                         try { await tx.$queryRaw`SELECT 1 AS lock_probe`; }
                         catch { lost.abort(); }
                         // Deliberately simulate a late result even as the registry connection dies.
@@ -146,14 +163,33 @@ it.runIf(fixtureMode)('uses real PostgreSQL sessions to exclude switching from a
             reauthenticate: (input, dispatch) => withBackupReauthentication(input, {
                 currentOwner: async () => proofOwner, claimAttempt: async () => true,
                 credentialFor: async () => ({ passwordHash: 'fixture', sessionVersion: 1 }),
-                comparePassword: async () => true,
+                comparePassword: async (value) => value === 'fixture',
             }, dispatch),
             acquireVerifiedTarget: acquire,
         });
-        const pendingLoss = handler(new Request('https://fixture.invalid/fixture-only', {
-            method: 'POST', headers: { Origin: 'https://fixture.invalid', 'Content-Type': 'application/json' },
-            body: JSON.stringify({ password: 'fixture', command: { kind: 'download', activeDatabaseId: 'source', catalogRevision: 4 } }),
-        }));
+        const outcomes: Array<{ status: number; attachment: boolean }> = [];
+        const adapter: BackupPanelAdapter = {
+            async stage() { return { status: 'denied' }; },
+            async submit(input) {
+                if (input.command.kind !== 'download') return { status: 'denied' };
+                const response = await handler(new Request('https://fixture.invalid/fixture-only', {
+                    method: 'POST', headers: { Origin: 'https://fixture.invalid', 'Content-Type': 'application/json' },
+                    body: JSON.stringify(input),
+                }));
+                outcomes.push({ status: response.status, attachment: response.headers.has('Content-Disposition') });
+                if (response.status !== 200) return { status: 'denied' };
+                const bytes = new Uint8Array(await response.arrayBuffer());
+                expect(bytes).toEqual(Uint8Array.from(Buffer.alloc(80, 1)));
+                return { status: 'accepted', download: new Blob([bytes]) };
+            },
+        };
+        render(createElement(DatabaseBackupScreen, { inventory: { revision: 4, catalog, operation: null }, fixtureAdapter: adapter }));
+        const confirm = () => {
+            fireEvent.change(screen.getByLabelText('Пароль MRNode'), { target: { value: 'fixture' } });
+            fireEvent.submit(screen.getByRole('form', { name: 'Підтвердження дії з базою' }));
+        };
+        fireEvent.click(screen.getByRole('button', { name: 'Зберегти зашифровану копію' }));
+        confirm();
         try {
             await signerReady.promise;
             expect(targetPid).toBeDefined();
@@ -162,15 +198,22 @@ it.runIf(fixtureMode)('uses real PostgreSQL sessions to exclude switching from a
                 WHERE pid=${targetPid}::int AND datname='qa_control' AND usename='qa_download'
             `;
             expect(terminated?.stopped).toBe(true);
-        } finally { releaseLostRun.resolve(); }
-        const denied = await pendingLoss;
-        expect(denied.status).toBe(503);
-        expect(denied.headers.has('Content-Disposition')).toBe(false);
+        } finally {
+            await act(async () => {
+                releaseLostRun.resolve();
+                await vi.waitFor(() => expect(outcomes).toHaveLength(1));
+            });
+        }
+        await screen.findByText('Дію не підтверджено. Перевір стан підключення перед повтором.');
+        expect(outcomes).toEqual([{ status: 503, attachment: false }]);
+        expect(anchor).not.toHaveBeenCalled();
         expect(sawAbort).toHaveBeenCalledOnce();
         expect(dispose).toHaveBeenCalledOnce();
         expect(openDownload).not.toHaveBeenCalled();
 
-        const download = withLease(source, async () => { entered.resolve(); await release.promise; });
+        // Retry via the same form, with real lock held until generation completes.
+        losingLock = false;
+        confirm();
         await entered.promise;
         let switchDone = false;
         const checkedAtMs = Date.now() - 1;
@@ -192,16 +235,34 @@ it.runIf(fixtureMode)('uses real PostgreSQL sessions to exclude switching from a
             expect(switchDone).toBe(false);
             expect((await new PostgresControlRegistry(reader, install).read())?.operation).toBeNull();
         } finally {
-            release.resolve();
-            await Promise.allSettled([download, switching]);
+            await act(async () => {
+                release.resolve();
+                await switching;
+                await vi.waitFor(() => expect(anchor).toHaveBeenCalledOnce());
+            });
         }
-        expect(await download).toBe(true);
+        await screen.findByText('Завантаження копії запущено.');
+        expect(outcomes).toEqual([{ status: 503, attachment: false }, { status: 200, attachment: true }]);
+        expect(anchor).toHaveBeenCalledOnce();
+        expect(openDownload).toHaveBeenCalledOnce();
         expect((await switching).decision).toBe('ready');
         const afterSwitchAdmission = vi.fn(async () => {});
         expect(await withLease(source, afterSwitchAdmission)).toBe(false);
         expect(afterSwitchAdmission).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole('button', { name: 'Зберегти зашифровану копію' }));
+        await act(async () => {
+            confirm();
+            await vi.waitFor(() => expect(outcomes).toHaveLength(3));
+        });
+        await screen.findByText('Дію не підтверджено. Перевір стан підключення перед повтором.');
+        expect(outcomes[2]).toEqual({ status: 503, attachment: false });
+        expect(anchor).toHaveBeenCalledOnce();
     } finally {
         release.resolve();
+        releaseLostRun.resolve();
+        anchor.mockRestore();
+        URL.createObjectURL = createUrl;
+        URL.revokeObjectURL = revokeUrl;
         await Promise.allSettled([admin, source, other, leaseClient, switchClient, reader].map(c => c.$disconnect()));
     }
 }, 15000);
