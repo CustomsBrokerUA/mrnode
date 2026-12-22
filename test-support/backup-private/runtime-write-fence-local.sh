@@ -20,4 +20,4 @@ printf 'fixture-local-only\n' >"$root/pw"
 rm "$root/pw"
 "$pg/pg_ctl" -D "$root/pg" -o "-h 127.0.0.1 -p $port -c unix_socket_directories= -c max_prepared_transactions=0" -l "$root/server.log" -w start
 started=1
-env -i PATH="$PATH" HOME="$root" MRNODE_LOCAL_RUNTIME_FENCE_FIXTURE=1 timeout 40 node_modules/.bin/vitest run src/lib/admin-database-backup/runtime-write-fence.local.integration.test.ts
+env -i PATH="$PATH" HOME="$root" MRNODE_LOCAL_RUNTIME_FENCE_FIXTURE=1 timeout 40 node_modules/.bin/vitest run --no-file-parallelism src/lib/admin-database-backup/postgres-runtime-fence.local.integration.test.ts src/lib/admin-database-backup/runtime-write-fence.local.integration.test.ts
