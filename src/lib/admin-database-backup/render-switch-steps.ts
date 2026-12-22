@@ -5,7 +5,7 @@ import type { createPostgresRuntimeFence } from './postgres-runtime-fence';
 
 type Claim = Parameters<Parameters<typeof executeSwitchStep>[0]['perform']>[0];
 type Fence = ReturnType<typeof createPostgresRuntimeFence>;
-type Client = ReturnType<typeof createRenderSwitchClient>;
+type Client = Pick<ReturnType<typeof createRenderSwitchClient>,'activate'|'verifyProviderDeployment'>;
 
 /** Trusted composition for the closed-writes portion of the switch. It is
  * intentionally not a public route or the complete operator. The independent
@@ -19,9 +19,13 @@ export function createRenderSwitchSteps(input:{
     /** Prove the exact live deployment is actually wired to the expected
      * database with its write role still closed. Not a public health response. */
     attestRuntimeBinding(deploymentId:string,databaseId:string):Promise<boolean>;
+    /** Hosted adapter must configure both functions, reserve a fresh token
+     * hash and capture prior instances before deployment. */
+    prepareBootstrap?(claim:Claim):Promise<{previous:string;next:string}|null>;
+    bindBootstrap?(claim:Claim,deploymentId:string):Promise<boolean>;
 }){
     const {originalId,targetId}=input;
-    if(!originalId || !targetId || originalId===targetId)throw new Error('Invalid switch scope');
+    if(!originalId || !targetId || originalId===targetId || !!input.prepareBootstrap!==!!input.bindBootstrap)throw new Error('Invalid switch scope');
     async function closed(){return await input.original.isClosed()===true &&
         await input.target.isClosed()===true && await input.observeWorkerCount()===0;}
     function receipt(claim:Claim,outcome:SwitchStepReceipt['outcome'],observedDatabaseId:string,deploymentId:string|null):SwitchStepReceipt{
@@ -50,7 +54,10 @@ export function createRenderSwitchSteps(input:{
                 if(!await closed())return null;
                 if(phase==='activate-target'||phase==='rollback'){
                     const reverse=phase==='rollback';
-                    const result=await input.provider.activate({sourceId:reverse?targetId:originalId,targetId:reverse?originalId:targetId});
+                    const bootstrap=input.prepareBootstrap?await input.prepareBootstrap(claim):undefined;
+                    if(input.prepareBootstrap&&!bootstrap)return null;
+                    const result=await input.provider.activate({sourceId:reverse?targetId:originalId,targetId:reverse?originalId:targetId,...(bootstrap?{bootstrap}:{})});
+                    if(input.bindBootstrap&&!await input.bindBootstrap(claim,result.deploymentId))return null;
                     return await closed()?receipt(claim,'deployed',reverse?originalId:targetId,result.deploymentId):null;
                 }
                 if(phase==='verify-target'||phase==='verify-original'){

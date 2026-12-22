@@ -26,7 +26,7 @@ const maxGateAgeMs = 15 * 60_000;
 const validId = (value: unknown): value is string =>
     typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value);
 
-function binding(nonce: string, databaseUrl: string): string {
+export function runtimeBindingForNonce(nonce: string, databaseUrl: string): string {
     return createHash('sha256').update(JSON.stringify([domain, nonce, databaseUrl])).digest('hex');
 }
 
@@ -36,7 +36,7 @@ function binding(nonce: string, databaseUrl: string): string {
 export function matchesExpectedRuntimeUrl(challenge: RecoveryLaunchChallenge, expectedUrl: string): boolean {
     return typeof expectedUrl === 'string' && !!expectedUrl &&
         /^[a-f0-9]{64}$/.test(challenge.nonce) &&
-        binding(challenge.nonce, expectedUrl) === challenge.databaseBinding;
+        runtimeBindingForNonce(challenge.nonce, expectedUrl) === challenge.databaseBinding;
 }
 
 /** Canonical domain-separated bytes for a short-lived Ed25519 release permit.
@@ -75,7 +75,7 @@ export function createRecoveryLaunchGate<T>(input: {
     const nonce = randomBytes(32).toString('hex');
     const challenge: RecoveryLaunchChallenge = Object.freeze({
         installationId, operationId, revision, deploymentId, databaseId, nonce,
-        databaseBinding: binding(nonce, env.DATABASE_URL!),
+        databaseBinding: runtimeBindingForNonce(nonce, env.DATABASE_URL!),
     });
     const startedAt = Date.now();
     let consumed = false;

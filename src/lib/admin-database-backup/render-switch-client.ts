@@ -84,6 +84,7 @@ export function createRenderSwitchClient(input: {
     }
     const base = '/services/' + config.id;
     const envPath = base + '/env-vars/DATABASE_URL';
+    const bootstrapPath=base+'/env-vars/MRNODE_RECOVERY_BOOTSTRAP_TOKEN';
     const call = input.fetchImpl ?? fetch;
     async function request(method: 'GET'|'PUT'|'POST', path: string, body?: Json, expected = 200): Promise<unknown> {
         try {
@@ -149,12 +150,26 @@ export function createRenderSwitchClient(input: {
         /** Call exactly once for a durable activation claim. Unknown PUT/POST
          * effect is deliberately not retried by this method. A new claim must
          * not be manufactured from a failed response. */
-        async activate(input: {sourceId:string;targetId:string}):Promise<{deploymentId:string}> {
+        async activate(input: {sourceId:string;targetId:string;bootstrap?:{previous:string;next:string}}):Promise<{deploymentId:string}> {
             const {sourceId,targetId}=input;
             await assertFences(sourceId,targetId);
             await assertService();
             await assertNoCompetingDeploy();
             await assertEnvironment(sourceId);
+            if(input.bootstrap){
+                // Optional only on explicitly provisioned recovery runtime.
+                // Update just this one additional exact variable. Never
+                // substitute whole service env or send token to browser.
+                const {previous,next}=input.bootstrap;
+                requireValue(/^[a-f0-9]{64}$/.test(previous)&&/^[a-f0-9]{64}$/.test(next)&&previous!==next);
+                const old=object(await request('GET',bootstrapPath));
+                requireValue(old.key==='MRNODE_RECOVERY_BOOTSTRAP_TOKEN'&&old.value===previous);
+                await assertFences(sourceId,targetId);
+                await request('PUT',bootstrapPath,{value:next});
+                const current=object(await request('GET',bootstrapPath));
+                requireValue(current.key==='MRNODE_RECOVERY_BOOTSTRAP_TOKEN'&&current.value===next);
+                await assertService();await assertNoCompetingDeploy();await assertEnvironment(sourceId);
+            }
             await assertFences(sourceId,targetId);
             await request('PUT',envPath,{value:binding(targetId).databaseUrl});
             await assertEnvironment(targetId);
@@ -166,6 +181,30 @@ export function createRenderSwitchClient(input: {
             const d=exactDeploy(await request('POST',base+'/deploys',body,201),artifact);
             requireValue(d.status==='live' || pending.has(d.status));
             return {deploymentId:d.id};
+        },
+        /** Only the trusted operator, only this exact service-local variable.
+         * Caller verifies its digest against previously registered state. */
+        async readBootstrapToken(){
+            await assertService();
+            const r=object(await request('GET',bootstrapPath));
+            requireValue(r.key==='MRNODE_RECOVERY_BOOTSTRAP_TOKEN'&&typeof r.value==='string'&&/^[a-f0-9]{64}$/.test(r.value));
+            return r.value;
+        },
+        /** Exact documented Render instance data; no deploy attribution from
+         * this endpoint alone. A fresh bootstrap token and prior-instance
+         * exclusion are separately required. */
+        async listServiceInstances(){
+            await assertService();
+            const rows=await request('GET',base+'/instances');
+            requireValue(Array.isArray(rows)&&rows.length<=20);
+            const parsed=rows.map(value=>{
+                const r=object(value),created=typeof r.createdAt==='string'?Date.parse(r.createdAt):NaN;
+                requireValue(typeof r.id==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(r.id)&&Number.isFinite(created)&&
+                    typeof r.status==='string'&&['PENDING','RUNNING','SUCCEEDED','FAILED','UNKNOWN'].includes(r.status)&&typeof r.ready==='boolean');
+                return {id:r.id,createdAtMs:created,ready:r.status==='RUNNING'&&r.ready};
+            });
+            requireValue(new Set(parsed.map(r=>r.id)).size===parsed.length);
+            return parsed;
         },
         /** Provider status is NOT proof that the application has opened the
          * correct database. Independently attest runtime identity, stop workers,

@@ -38,6 +38,7 @@ sed '/^[[:space:]]*$/d' ops/database-control/003_permanent_promotion_audit.sql |
 sed '/^[[:space:]]*$/d' ops/database-control/004_recovery_authority.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/011_switch_preflight.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/015_switch_access_artifact.sql | run control qa_control
+sed '/^[[:space:]]*$/d' ops/database-control/016_runtime_bootstrap.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/013_database_deletion.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/014_owner_recovery_challenges.sql | run control qa_control
 run control qa_control <<'SQL'
@@ -63,7 +64,8 @@ GRANT INSERT ON mrnode_control.switch_audit,mrnode_control.permanent_promotion_a
 GRANT SELECT ON mrnode_control.recovery_observation TO qa_switch;
 GRANT SELECT,INSERT ON mrnode_control.switch_step_claim TO qa_switch;
 GRANT UPDATE(completed_at,deployment_id) ON mrnode_control.switch_step_claim TO qa_switch;
-GRANT SELECT,INSERT ON mrnode_control.runtime_launch_claim,mrnode_control.runtime_traffic_claim TO qa_switch;
+GRANT SELECT,INSERT ON mrnode_control.runtime_launch_claim,mrnode_control.runtime_traffic_claim,mrnode_control.runtime_bootstrap TO qa_switch;
+GRANT UPDATE(deployment_id,instance_id,nonce,bound_at) ON mrnode_control.runtime_bootstrap TO qa_switch;
 GRANT USAGE ON SCHEMA mrnode_control TO qa_upload;
 GRANT SELECT ON mrnode_control.registry TO qa_upload;
 GRANT UPDATE(revision) ON mrnode_control.registry TO qa_upload;
@@ -82,4 +84,4 @@ for spec in control:38531 source:38532 other:38533; do
     "$pg/pg_ctl" -D "$root/$inst" -o "-h 127.0.0.1 -p $port -c unix_socket_directories=" -l "$root/$inst-server.log" -w start
     started="$inst $started"
 done
-env -i PATH="$PATH" HOME="$root" MRNODE_LOCAL_DOWNLOAD_LEASE_FIXTURE=1 timeout 35 node_modules/.bin/vitest run src/lib/admin-database-backup/download-lease.local.integration.test.ts src/lib/admin-database-backup/switch-operator.local.integration.test.ts src/lib/admin-database-backup/restore-upload-ticket.local.integration.test.ts src/lib/admin-database-backup/switch-admission.local.integration.test.ts src/lib/admin-database-backup/database-delete.local.integration.test.ts src/lib/admin-database-backup/offline-owner-recovery.local.integration.test.ts
+env -i PATH="$PATH" HOME="$root" MRNODE_LOCAL_DOWNLOAD_LEASE_FIXTURE=1 timeout 35 node_modules/.bin/vitest run src/lib/admin-database-backup/download-lease.local.integration.test.ts src/lib/admin-database-backup/switch-operator.local.integration.test.ts src/lib/admin-database-backup/restore-upload-ticket.local.integration.test.ts src/lib/admin-database-backup/switch-admission.local.integration.test.ts src/lib/admin-database-backup/database-delete.local.integration.test.ts src/lib/admin-database-backup/offline-owner-recovery.local.integration.test.ts src/lib/admin-database-backup/runtime-bootstrap.local.integration.test.ts

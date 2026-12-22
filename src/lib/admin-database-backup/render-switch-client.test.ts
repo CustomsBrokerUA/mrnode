@@ -9,8 +9,9 @@ const target={databaseId:'new',databaseUrl:'postgresql://new_role:fakeB@new.inva
 const service={id,ownerId,environmentId,type:'web_service',suspended:'not_suspended',autoDeploy:'no',autoDeployTrigger:'off',repo};
 const artifact={kind:'git' as const,repository:repo,commitId};
 const deployed={id:'dep-result1',status:'created',commit:{id:commitId}};
-function fixture(config: {service?:Record<string,unknown>; startUrl?:string; lose?:'PUT'|'POST'; competitor?:boolean; fence?:()=>boolean; deploy?:Record<string,unknown>; deployList?:unknown[]}={}) {
+function fixture(config: {service?:Record<string,unknown>; startUrl?:string; lose?:'PUT'|'POST'; competitor?:boolean; fence?:()=>boolean; deploy?:Record<string,unknown>; deployList?:unknown[];instances?:unknown[];bootstrap?:string}={}) {
     let db=config.startUrl??source.databaseUrl;
+    let bootstrap=config.bootstrap??'a'.repeat(64);
     let live=false;
     const requests:Array<{method:string;path:string;body:unknown;redirect:unknown}>=[];
     const fetchImpl=vi.fn(async (url:URL|RequestInfo,init?:RequestInit)=>{
@@ -20,6 +21,12 @@ function fixture(config: {service?:Record<string,unknown>; startUrl?:string; los
         if(u.origin!=='https://api.render.com') throw Error('unexpected origin');
         const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status});
         if(path==='/v1/services/'+id) return json({...service,...config.service});
+        if(path.endsWith('/env-vars/MRNODE_RECOVERY_BOOTSTRAP_TOKEN')){
+            if(method==='GET')return json({key:'MRNODE_RECOVERY_BOOTSTRAP_TOKEN',value:bootstrap});
+            bootstrap=JSON.parse(init!.body as string).value;
+            return json({key:'MRNODE_RECOVERY_BOOTSTRAP_TOKEN',value:bootstrap});
+        }
+        if(path.endsWith('/instances'))return json(config.instances??[{id:'instance-old',createdAt:'2026-12-22T12:00:00Z',ready:true,status:'RUNNING'}]);
         if(path.endsWith('/env-vars/DATABASE_URL')) {
             if(method==='GET')return json({key:'DATABASE_URL',value:db});
             db=JSON.parse(init!.body as string).value;
@@ -54,6 +61,16 @@ describe('isolated Render switch client',()=>{
         ]);
         expect(await f.verify()).toBe('live');
         expect(f.fence.mock.calls.length).toBeGreaterThanOrEqual(5);
+    });
+    it('sets only a separate exact bootstrap secret with previous-value guard, then pinned deploy',async()=>{
+        const f=fixture();expect(await f.client.listServiceInstances()).toEqual([{id:'instance-old',createdAtMs:Date.parse('2026-12-22T12:00:00Z'),ready:true}]);
+        expect(await f.client.activate({sourceId:'old',targetId:'new',bootstrap:{previous:'a'.repeat(64),next:'b'.repeat(64)}})).toEqual({deploymentId:deployed.id});
+        expect(f.requests.filter(r=>r.method==='PUT').map(r=>r.path)).toEqual(['/v1/services/'+id+'/env-vars/MRNODE_RECOVERY_BOOTSTRAP_TOKEN','/v1/services/'+id+'/env-vars/DATABASE_URL']);
+        const stale=fixture({bootstrap:'c'.repeat(64)});
+        await expect(stale.client.activate({sourceId:'old',targetId:'new',bootstrap:{previous:'a'.repeat(64),next:'b'.repeat(64)}})).rejects.toThrow();
+        expect(stale.requests.every(r=>r.method==='GET')).toBe(true);
+        const malformed=fixture({instances:[{id:'instance',createdAt:'unknown',ready:true,status:'RUNNING'}]});
+        await expect(malformed.client.listServiceInstances()).rejects.toThrow();
     });
     it.each([{ownerId:'tea-foreign'},{environmentId:'evm-foreign'},{id:'srv-foreign'},{autoDeployTrigger:'commit'},{autoDeploy:'yes'},{repo:'https://github.com/other/private'},{suspended:'suspended'},{type:'background_worker'}])('refuses changed scope or unsafe service %j',async(bad)=>{
         const f=fixture({service:bad});await expect(f.activate()).rejects.toThrow('Render switch needs reconciliation');
