@@ -42,6 +42,9 @@ export class PostgresEmergencyReapproval {
                     AND decision_id=${d.accountApprovalId}::uuid AND account_id=${d.accountId} AND company_id IS NULL AND verified_at IS NOT NULL`;
                 if(!prior)return null;
             }
+            const [release]=await tx.$queryRaw<Array<{reserved:boolean}>>`SELECT EXISTS(SELECT 1 FROM mrnode_control.emergency_release
+                WHERE installation_id=${d.installationId}::uuid AND restore_id=${d.restoreId}::uuid AND claim_id=${d.claimId}::uuid) AS reserved`;
+            if(release?.reserved!==false)return null;
             const digest=reapprovalDigest(d);
             const changed=await tx.$executeRaw`INSERT INTO mrnode_control.emergency_reapproval(decision_id,installation_id,restore_id,claim_id,decision_digest,decision,verification_key_fingerprint,verification_receipt_digest,approval_kind,account_id,company_id)
                 VALUES(${d.decisionId}::uuid,${d.installationId}::uuid,${d.restoreId}::uuid,${d.claimId}::uuid,${digest},${JSON.stringify(d)}::jsonb,${independent.fingerprint},${independent.receiptDigest},${d.kind},${d.accountId},${d.kind==='company-access'?d.companyId:null})

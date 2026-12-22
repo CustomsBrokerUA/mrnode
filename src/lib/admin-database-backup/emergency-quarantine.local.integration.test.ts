@@ -20,6 +20,7 @@ import {emergencyReapprovalBytes,reapprovalDigest,reapprovalCommitment,reapprova
 import {applyEmergencyReapproval} from './emergency-reapproval-target';
 import {createEmergencyReapprovalWorkflow} from './emergency-reapproval-workflow';
 import {inspectEmergencyLaunchReadiness} from './emergency-launch-readiness';
+import {PostgresEmergencyReleaseAdmission,createEmergencyReleaseAdmissionWorkflow,emergencyReleaseBytes,emergencyReleaseDigest,emergencyProviderReleaseBytes,type EmergencyReleaseManifest,type EmergencyProviderReleaseEvidence} from './emergency-release-admission';
 import {GOOGLE_ADMIN_EMAIL} from '../google-auth-policy';
 import {requestOfflineQuarantine} from '../../../scripts/mrnode-offline-owner.mjs';
 const enabled=process.env.MRNODE_LOCAL_DOWNLOAD_LEASE_FIXTURE==='1';
@@ -27,7 +28,7 @@ const exe=promisify(execFile);
 const url=(port:number,role:string,db:string)=>`postgresql://${role}:fixture-local-only@127.0.0.1:${port}/${db}?sslmode=disable&connection_limit=1&connect_timeout=2`;
 const client=(port:number,role:string,db:string)=>new PrismaClient({datasources:{db:{url:url(port,role,db)}}});
 it.runIf(enabled)('signed emergency quarantine of separate restored data denies even a reopened old runtime role, preserves declarations and does not register or activate',async()=>{
-    const control=client(38531,'qaprovision','qa_control'),controlOp=client(38531,'qa_emergency_operator','qa_control'),offline=client(38531,'qa_offline_owner','qa_control'),ordinary=client(38531,'qa_restore_request','qa_control'),reapprovalOp=client(38531,'qa_emergency_reapproval','qa_control');
+    const control=client(38531,'qaprovision','qa_control'),controlOp=client(38531,'qa_emergency_operator','qa_control'),offline=client(38531,'qa_offline_owner','qa_control'),ordinary=client(38531,'qa_restore_request','qa_control'),reapprovalOp=client(38531,'qa_emergency_reapproval','qa_control'),releaseOp=client(38531,'qa_emergency_release','qa_control');
     const other=client(38533,'qaprovision','postgres'),source=client(38532,'qaprovision','qa_physical');
     const restoreId=randomUUID(),suffix=restoreId.replace(/-/g,'').slice(0,16),targetDatabase='mrnode_restore_'+suffix,restoreRole='mrnode_restore_role_'+suffix,runtimeRole='qa_runtime_'+suffix;
     const target=client(38533,'qaprovision',targetDatabase),installationId=randomUUID(),receiptId=randomUUID(),keys=generateKeyPairSync('ed25519'),ownerId='fixture-owner',fingerprint=ownerRecoveryKeyFingerprint(keys.publicKey);
@@ -206,6 +207,35 @@ it.runIf(enabled)('signed emergency quarantine of separate restored data denies 
         expect(await readiness()).toBeNull();
         await target.company.update({where:{id:c.id},data:{customsToken:null}});
         expect(await readiness()).toMatchObject({approvalDigest:ready?.approvalDigest,runtimeStillClosed:true});
+        // Emergency activation is different from ordinary healthy-source
+        // switching. Reserve only after a signed source fence, new backup proof,
+        // prepared secret version and exact verified reapproval set. Provider
+        // observations here are deliberately fixture-signed, not real hosting.
+        const provider=generateKeyPairSync('ed25519'),release=new PostgresEmergencyReleaseAdmission(releaseOp,installationId,provider.publicKey);
+        const manifest:EmergencyReleaseManifest={installationId,releaseId:randomUUID(),restoreId,claimId:qr.claim_id,receiptId,catalogRevision:0,keyGeneration:1,
+            approvalDigest:ready!.approvalDigest,quarantineDigest:qr.digest,sourceEntryId:'source',targetEntryId:reservation.targetEntryId,sourceResource:physical.sourceResource,targetResource:physical.targetResource,
+            sourceFenceDigest:'1'.repeat(64),newBackupDigest:'2'.repeat(64),oldAuthSecretFingerprint:'3'.repeat(64),newAuthSecretFingerprint:'4'.repeat(64),
+            requestedAt:Date.now()-10,expiresAt:Date.now()+110000};
+        const releaseSign=(m:EmergencyReleaseManifest)=>sign(null,emergencyReleaseBytes(m),keys.privateKey).toString('base64');
+        const providerSign=(m:EmergencyReleaseManifest,extra:Partial<EmergencyProviderReleaseEvidence>={})=>{
+            const evidence:EmergencyProviderReleaseEvidence={releaseDigest:emergencyReleaseDigest(m),sourceResource:m.sourceResource,targetResource:m.targetResource,sourceFenceDigest:m.sourceFenceDigest,
+                sourceFenceKind:'provider-roles-and-traffic-fenced',oldSourceWritesImpossible:true,newBackupDigest:m.newBackupDigest,separateBackupRestorable:true,
+                oldAuthSecretFingerprint:m.oldAuthSecretFingerprint,newAuthSecretFingerprint:m.newAuthSecretFingerprint,freshSecretPrepared:true,targetNetworkClosed:true,workersStopped:true,checkedAtMs:Date.now(),...extra};
+            return {evidence,signature:sign(null,emergencyProviderReleaseBytes(evidence),provider.privateKey).toString('base64')};
+        };
+        const admit=createEmergencyReleaseAdmissionWorkflow({registry:release,readIndependentApprovals:()=>reapproval.verifiedSnapshot(restoreId,qr.claim_id),inspectReadiness:readiness});
+        const admitWith=(m:EmergencyReleaseManifest,attestation=providerSign(m),ownerSignature=releaseSign(m))=>admit({manifest:m,ownerSignature,providerEvidence:attestation,signal:signaled});
+        expect(await admitWith({...manifest,newAuthSecretFingerprint:manifest.oldAuthSecretFingerprint})).toBeNull();
+        expect(await admitWith({...manifest,approvalDigest:'5'.repeat(64)})).toBeNull();
+        expect(await admitWith(manifest,providerSign(manifest,{sourceResource:'wrong-source'}))).toBeNull();
+        expect(await admitWith(manifest,providerSign(manifest),'invalid-signature')).toBeNull();
+        const tampered=providerSign(manifest);Object.assign(tampered.evidence,{oldSourceWritesImpossible:false});
+        expect(await admitWith(manifest,tampered)).toBeNull();
+        expect(await admitWith(manifest)).toMatchObject({releaseId:manifest.releaseId,state:'reserved',requiresHostedLaunch:true,activeConnectionChanged:false});
+        expect(await admitWith(manifest)).toBeNull();
+        const later={...grant,...fresh('late-unrelated-company'),companyId:unrelated.id};
+        expect(await reapproval.claim(later,signed(later),attest(later))).toBeNull(); // frozen exact access set
+        expect((await new PostgresControlRegistry(offline,installationId).read())?.catalog).toEqual(catalog);
         // Ordinary candidate registration is still forbidden.
         expect(await normal.pendingTarget(reservation)).toBeNull();
         // Test only: deliberately LOGIN-enable the exact synthetic runtime role.
@@ -213,5 +243,5 @@ it.runIf(enabled)('signed emergency quarantine of separate restored data denies 
         await other.$executeRawUnsafe(`ALTER ROLE "${runtimeRole}" LOGIN`);
         reopened=client(38533,runtimeRole,targetDatabase);await expect(reopened.$queryRaw`SELECT 1`).rejects.toThrow();
         await other.$executeRawUnsafe(`ALTER ROLE "${runtimeRole}" NOLOGIN`);
-    }finally{if(keyRoot)await rm(keyRoot,{recursive:true,force:true});await Promise.allSettled([control,controlOp,offline,ordinary,reapprovalOp,other,source,target,...(reopened?[reopened]:[])].map(x=>x.$disconnect()));}
+    }finally{if(keyRoot)await rm(keyRoot,{recursive:true,force:true});await Promise.allSettled([control,controlOp,offline,ordinary,reapprovalOp,releaseOp,other,source,target,...(reopened?[reopened]:[])].map(x=>x.$disconnect()));}
 },30000);

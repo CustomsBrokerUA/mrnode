@@ -6,6 +6,7 @@ import {readFile,writeFile,lstat} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {createReadStream} from 'node:fs';
 import {Readable} from 'node:stream';
+import {canonicalEmergencyRelease,canonicalEmergencyProviderRelease} from '../src/lib/admin-database-backup/emergency-release-canonical.mjs';
 import {canonicalEmergencyReapproval,canonicalEmergencyEvidence} from '../src/lib/admin-database-backup/emergency-reapproval-canonical.mjs';
 import {verifyOfflineRestorePlan} from '../src/lib/admin-database-backup/offline-restore-plan.mjs';
 import {createOwnerPrivateFolder,readOwnerPrivateFile,writeOwnerPrivateFile,assertOwnerPrivateDestination} from './owner-private-storage.mjs';
@@ -145,6 +146,31 @@ export async function signEmergencyReapprovalFile({privatePath,decisionPath,inst
         await writeOwnerPrivateFile(outputPath,JSON.stringify({evidence,signature:sign(null,canonicalEmergencyEvidence(evidence),key).toString('base64')}));
     }else await writeOwnerPrivateFile(outputPath,JSON.stringify({decision:d,signature:sign(null,bytes,key).toString('base64')}));
 }
+/** Exact owner-reviewed emergency launch reservation. The provider attestor
+ * must first positively verify source has been destroyed or fenced, separate
+ * restorable new backup, target remains closed, workers stopped, and new
+ * secret actually generated. No action is performed by signing these files. */
+/** @param {{privatePath:string,manifestPath:string,installationId:string,receiptId:string,approvalDigest:string,sourceResource:string,targetResource:string,outputPath:string,providerFenceKind?:string|null}} args */
+export async function signEmergencyReleaseFile({privatePath,manifestPath,installationId,receiptId,approvalDigest,sourceResource,targetResource,outputPath,providerFenceKind=null}){
+    valid(new Set([privatePath,manifestPath,outputPath]).size===3&&uuid.test(installationId)&&uuid.test(receiptId)&&hex.test(approvalDigest));
+    const stat=await lstat(manifestPath);valid(stat.isFile()&&!stat.isSymbolicLink()&&stat.size<=8192);
+    const x=JSON.parse(await readFile(manifestPath,'utf8')),now=Date.now(),resource=/^[a-zA-Z0-9_/-]{1,128}$/;
+    valid(Object.keys(x).sort().join(',')==='approvalDigest,catalogRevision,claimId,expiresAt,installationId,keyGeneration,newAuthSecretFingerprint,newBackupDigest,oldAuthSecretFingerprint,quarantineDigest,receiptId,releaseId,requestedAt,restoreId,sourceEntryId,sourceFenceDigest,sourceResource,targetEntryId,targetResource'&&
+        x.installationId===installationId&&x.receiptId===receiptId&&x.approvalDigest===approvalDigest&&x.sourceResource===sourceResource&&x.targetResource===targetResource&&
+        [x.releaseId,x.restoreId,x.claimId].every(v=>typeof v==='string'&&uuid.test(v))&&[x.sourceEntryId,x.targetEntryId,x.sourceResource,x.targetResource].every(v=>typeof v==='string'&&resource.test(v))&&
+        [x.quarantineDigest,x.sourceFenceDigest,x.newBackupDigest,x.oldAuthSecretFingerprint,x.newAuthSecretFingerprint].every(v=>typeof v==='string'&&hex.test(v))&&
+        x.sourceEntryId!==x.targetEntryId&&x.sourceResource!==x.targetResource&&x.oldAuthSecretFingerprint!==x.newAuthSecretFingerprint&&
+        Number.isSafeInteger(x.catalogRevision)&&x.catalogRevision>=0&&x.catalogRevision<=2147483647&&Number.isSafeInteger(x.keyGeneration)&&x.keyGeneration>0&&x.keyGeneration<=2147483647&&
+        Number.isSafeInteger(x.requestedAt)&&x.requestedAt>0&&x.requestedAt<=now&&Number.isSafeInteger(x.expiresAt)&&x.expiresAt>now&&x.expiresAt-x.requestedAt<=120000);
+    const bytes=canonicalEmergencyRelease(x),key=await keyAt(privatePath);
+    if(providerFenceKind!==null){
+        valid(['provider-confirmed-deletion','provider-roles-and-traffic-fenced'].includes(providerFenceKind));
+        const evidence={releaseDigest:createHash('sha256').update(bytes).digest('hex'),sourceResource:x.sourceResource,targetResource:x.targetResource,sourceFenceDigest:x.sourceFenceDigest,
+            sourceFenceKind:providerFenceKind,oldSourceWritesImpossible:true,newBackupDigest:x.newBackupDigest,separateBackupRestorable:true,
+            oldAuthSecretFingerprint:x.oldAuthSecretFingerprint,newAuthSecretFingerprint:x.newAuthSecretFingerprint,freshSecretPrepared:true,targetNetworkClosed:true,workersStopped:true,checkedAtMs:Date.now()};
+        await writeOwnerPrivateFile(outputPath,JSON.stringify({evidence,signature:sign(null,canonicalEmergencyProviderRelease(evidence),key).toString('base64')}));
+    }else await writeOwnerPrivateFile(outputPath,JSON.stringify({manifest:x,signature:sign(null,bytes,key).toString('base64')}));
+}
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
     try{
         const [command,...args]=process.argv.slice(2);
@@ -161,6 +187,10 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
         else if(['sign-reapproval','attest-reapproval'].includes(command)&&(args.length===8||args.length===10)){
             await signEmergencyReapprovalFile({privatePath:args[0],decisionPath:args[1],installationId:args[2],receiptId:args[3],accountId:args[4],
                 kind:args[5],evidenceDigest:args[6],outputPath:args[7],companyId:args[8]??null,role:args[9]??null,attest:command==='attest-reapproval'});
+        }
+        else if((command==='sign-emergency-release'&&args.length===8)||(command==='attest-emergency-release'&&args.length===9)){
+            await signEmergencyReleaseFile({privatePath:args[0],manifestPath:args[1],installationId:args[2],receiptId:args[3],approvalDigest:args[4],
+                sourceResource:args[5],targetResource:args[6],outputPath:args[7],providerFenceKind:args[8]??null});
         }
         else if(command==='request-plan'&&args.length===7)await requestOfflineRecoveryPlan({privatePath:args[0],archivePath:args[1],operatorOrigin:args[2],installationId:args[3],planPath:args[4],operatorPublicPath:args[5],archivePublicPath:args[6]});
         else throw new Error('Invalid command');

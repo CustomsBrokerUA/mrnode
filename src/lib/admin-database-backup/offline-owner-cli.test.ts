@@ -4,9 +4,10 @@ import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createPublicKey,randomUUID,randomBytes,verify} from 'node:crypto';
-import {generateOfflineOwnerIdentity,signOfflineOwnerIssue,signOfflineOwnerChallenge,signEmergencyReapprovalFile} from '../../../scripts/mrnode-offline-owner.mjs';
+import {generateOfflineOwnerIdentity,signOfflineOwnerIssue,signOfflineOwnerChallenge,signEmergencyReapprovalFile,signEmergencyReleaseFile} from '../../../scripts/mrnode-offline-owner.mjs';
 import {ownerRecoveryIssueBytes,ownerRecoveryBytes} from './offline-owner-recovery';
 import {emergencyReapprovalBytes,reapprovalEvidenceBytes,verifyIndependentReapprovalEvidence,reapprovalCommitment} from './emergency-reapproval-policy';
+import {emergencyReleaseBytes,emergencyProviderReleaseBytes} from './emergency-release-admission';
 it('creates owner key locally, only signs exact selected purpose and refuses overwrite',async()=>{
     const root=await mkdtemp(join(tmpdir(),'offline-owner-fixture-'));
     try{
@@ -64,5 +65,30 @@ it('signs reapproval and separate verifier evidence only for the exact reviewed 
         expect(verifyIndependentReapprovalEvidence(d,evidence,ownerKey)).toBeNull();
         expect(verifyIndependentReapprovalEvidence({...d,role:'OWNER'},evidence,verifierKey)).toBeNull();
         expect(reapprovalCommitment(decisionId,'email','synthetic@example.invalid')).not.toContain('synthetic');
+    }finally{await rm(root,{recursive:true,force:true});}
+});
+
+it('signs emergency release only for exact reviewed resources, distinct fresh secret and approved set',async()=>{
+    const root=await mkdtemp(join(tmpdir(),'offline-release-cli-'));
+    try{
+        const priv=join(root,'owner.pem'),pub=join(root,'owner.pub'),provider=join(root,'provider.pem'),providerPub=join(root,'provider.pub'),
+            plan=join(root,'manifest.json'),out=join(root,'owner-signed.json'),attestation=join(root,'provider-evidence.json');
+        await generateOfflineOwnerIdentity(priv,pub);await generateOfflineOwnerIdentity(provider,providerPub);
+        const now=Date.now(),m={installationId:randomUUID(),releaseId:randomUUID(),restoreId:randomUUID(),receiptId:randomUUID(),claimId:randomUUID(),
+            catalogRevision:2,keyGeneration:1,quarantineDigest:'a'.repeat(64),approvalDigest:'b'.repeat(64),sourceEntryId:'old',targetEntryId:'restored',
+            sourceResource:'synthetic-old',targetResource:'synthetic-restored',sourceFenceDigest:'c'.repeat(64),newBackupDigest:'d'.repeat(64),
+            oldAuthSecretFingerprint:'e'.repeat(64),newAuthSecretFingerprint:'f'.repeat(64),requestedAt:now-100,expiresAt:now+110000};
+        await writeFile(plan,JSON.stringify(m));
+        const args={privatePath:priv,manifestPath:plan,installationId:m.installationId,receiptId:m.receiptId,approvalDigest:m.approvalDigest,sourceResource:m.sourceResource,targetResource:m.targetResource,outputPath:out};
+        await expect(signEmergencyReleaseFile({...args,targetResource:'wrong-target'})).rejects.toThrow();
+        await expect(signEmergencyReleaseFile({...args,approvalDigest:'0'.repeat(64)})).rejects.toThrow();
+        await signEmergencyReleaseFile(args);
+        const signed=JSON.parse(await readFile(out,'utf8')),ownerKey=createPublicKey(await readFile(pub));
+        expect(verify(null,emergencyReleaseBytes(signed.manifest),ownerKey,Buffer.from(signed.signature,'base64'))).toBe(true);
+        await signEmergencyReleaseFile({...args,privatePath:provider,outputPath:attestation,providerFenceKind:'provider-roles-and-traffic-fenced'});
+        const evidence=JSON.parse(await readFile(attestation,'utf8')),providerKey=createPublicKey(await readFile(providerPub));
+        expect(verify(null,emergencyProviderReleaseBytes(evidence.evidence),providerKey,Buffer.from(evidence.signature,'base64'))).toBe(true);
+        await writeFile(plan,JSON.stringify({...m,newAuthSecretFingerprint:m.oldAuthSecretFingerprint}));
+        await expect(signEmergencyReleaseFile({...args,outputPath:join(root,'bad.json')})).rejects.toThrow();
     }finally{await rm(root,{recursive:true,force:true});}
 });
