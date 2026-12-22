@@ -95,6 +95,12 @@ it.runIf(enabled)('signed emergency quarantine of separate restored data denies 
         expect((await http('authorize',proof)).status).toBe(503); // consumed but existing claim prevents another effect
         expect((await http('authorize',proof)).status).toBe(403);expect(effect).toHaveBeenCalledOnce();expect(await registry.claim(challenge)).toBeNull();
         const owner=await target.user.findUniqueOrThrow({where:{id:u.id}});expect(owner).toMatchObject({passwordHash:null,sessionVersion:13,role:'BROKER',companyId:null,activeCompanyId:null});
+        expect(owner.recoveryLockedAt).toBeInstanceOf(Date);
+        expect(await target.user.count({where:{recoveryLockedAt:{not:null}}})).toBe(2);
+        expect(await target.company.count({where:{recoveryLockedAt:{not:null}}})).toBe(1);
+        await expect(target.user.update({where:{id:u.id},data:{passwordHash:'ordinary-reset'}})).rejects.toThrow();
+        await expect(target.company.update({where:{id:c.id},data:{isActive:true}})).rejects.toThrow();
+        await expect(target.userCompany.updateMany({where:{userId:u.id},data:{isActive:true}})).rejects.toThrow();
         expect(await target.userCompany.count({where:{isActive:true}})).toBe(0);expect(await target.company.count({where:{isActive:true}})).toBe(0);
         expect((await target.company.findUniqueOrThrow({where:{id:c.id}})).customsToken).toBeNull();
         expect(await target.googleIdentity.count()).toBe(0);expect(await target.passwordReset.count()).toBe(0);expect(await target.registrationChallenge.count()).toBe(0);

@@ -43,6 +43,20 @@ describe.runIf(enabled)("Google auth with isolated PostgreSQL", () => {
         expect(await service.applyGoogleIdentity({ mode: "login", stateHash }, { ...profile, email: peer }, profile.sub, undefined, pilot)).toEqual({ ok: true });
         expect(await db.user.count({ where: { email: { in: [pilot, peer] } } })).toBe(1);
     });
+    it("keeps a quarantined historical account locked even if an old Google binding is present", async () => {
+        const user = await db.user.create({data: {email: pilot, recoveryLockedAt: new Date(),
+            googleIdentity: {create: {subject: profile.sub, canRecoverByEmail: true}}}});
+        const login = {mode: "login" as const, stateHash};
+        expect(await service.applyGoogleIdentity(login, profile, profile.sub, undefined, pilot,
+            undefined, {publicLogin:true,publicRegistration:true})).toEqual({ok:false,code:"failed"});
+        expect(await service.googleAuthAdapter({}).getUserByAccount?.({provider:"google",providerAccountId:profile.sub})).toBeNull();
+        expect(await service.googleAuthAdapter({}).getUserByEmail?.(pilot)).toBeNull();
+        const recovery = await import("../password-recovery");
+        const mail = vi.fn(async () => {});
+        expect(await recovery.issueRecoveryLink(db,{googleRegistration:true,origin:"https://app.example.test"},pilot,mail)).toBe(false);
+        expect(mail).not.toHaveBeenCalled();
+        expect((await db.user.findUniqueOrThrow({where:{id:user.id}})).recoveryLockedAt).toBeInstanceOf(Date);
+    });
     it("does not auto-link an existing email irrespective of capitalization", async () => {
         await db.user.create({ data: { email: pilot.toUpperCase(), passwordHash: hash } });
         const result = await service.applyGoogleIdentity({ mode: "register", stateHash }, profile, profile.sub, undefined, pilot);

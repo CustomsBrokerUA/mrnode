@@ -15,6 +15,7 @@ model User {
   email          String   @unique
   passwordHash   String?
   sessionVersion Int      @default(0)
+  recoveryLockedAt DateTime? // Explicit emergency identity reapproval, never ordinary reset
   fullName       String?
   role           String   @default("BROKER") // ADMIN, BROKER, MANAGER
   activeCompanyId String? // ID активної компанії (для швидкого доступу)
@@ -88,6 +89,7 @@ model Company {
   customsToken String? // Encrypted token
   syncSettings Json?    // JSON with sync settings (налаштування синхронізації для цієї компанії)
   isActive     Boolean  @default(true)
+  recoveryLockedAt DateTime? // Emergency company authority must be re-established
   deletedAt    DateTime? // М'яке видалення - дата видалення (null = не видалена)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt

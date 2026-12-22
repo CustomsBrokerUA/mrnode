@@ -52,8 +52,8 @@ async function blocked(tx:Tx,p:EmergencyTargetProof){
             has_schema_privilege(${p.restoreRole},'mrnode_recovery_quarantine','USAGE') AS restore_schema`;
     if(!priv||priv.runtime_db||priv.restore_db||priv.runtime_schema||priv.restore_schema)return false;
     const [users,companies,memberships,google,resets,registration,invites,syncJobs,restoreJobs,unpaused,locks,gates]=await Promise.all([
-        tx.user.count({where:{OR:[{passwordHash:{not:null}},{role:{not:'BROKER'}},{companyId:{not:null}},{activeCompanyId:{not:null}}]}}),
-        tx.company.count({where:{OR:[{isActive:true},{customsToken:{not:null}}]}}),tx.userCompany.count({where:{isActive:true}}),tx.googleIdentity.count(),tx.passwordReset.count(),
+        tx.user.count({where:{OR:[{recoveryLockedAt:null},{passwordHash:{not:null}},{role:{not:'BROKER'}},{companyId:{not:null}},{activeCompanyId:{not:null}}]}}),
+        tx.company.count({where:{OR:[{recoveryLockedAt:null},{isActive:true},{customsToken:{not:null}}]}}),tx.userCompany.count({where:{isActive:true}}),tx.googleIdentity.count(),tx.passwordReset.count(),
         tx.registrationChallenge.count(),tx.companyInvitation.count({where:{OR:[{status:'PENDING'},{emailCodeHash:{not:null}},{registrationVerifiedUserId:{not:null}}]}}),
         tx.syncJob.count({where:{status:'processing'}}),tx.declarationRestoreJob.count({where:{status:{in:['queued','running']}}}),
         tx.backgroundSyncState.count({where:{OR:[{pausedAt:null},{nextRunAt:{not:null}},{nextListAt:{not:null}}]}}),
@@ -91,13 +91,13 @@ export async function quarantineEmergencyTarget(input:{db:Pick<PrismaClient,'$tr
                 requires_reapproval boolean NOT NULL CHECK(requires_reapproval),requires_auth_secret_rotation boolean NOT NULL CHECK(requires_auth_secret_rotation)
             )`;
             await tx.$executeRawUnsafe(`REVOKE ALL ON TABLE mrnode_recovery_quarantine.marker FROM PUBLIC, "${p.runtimeRole}", "${p.restoreRole}"`);
-            await tx.user.updateMany({data:{passwordHash:null,role:'BROKER',companyId:null,activeCompanyId:null,sessionVersion:{increment:1}}});
             await tx.userCompany.updateMany({data:{isActive:false}});
+            await tx.user.updateMany({data:{recoveryLockedAt:instant,passwordHash:null,role:'BROKER',companyId:null,activeCompanyId:null,sessionVersion:{increment:1}}});
             // Keep declarations, company/account IDs and historical membership roles.
             // The old token is an access credential, not a declaration. Remove it
             // from the candidate without reading/decrypting it; the unchanged
             // encrypted archive preserves the original. Require a new token.
-            await tx.company.updateMany({data:{isActive:false,customsToken:null}});
+            await tx.company.updateMany({data:{recoveryLockedAt:instant,isActive:false,customsToken:null}});
             await tx.googleIdentity.deleteMany({});await tx.passwordReset.deleteMany({});await tx.registrationChallenge.deleteMany({});
             await tx.companyInvitation.updateMany({where:{status:'PENDING'},data:{status:'EXPIRED',expiresAt:instant}});
             await tx.companyInvitation.updateMany({data:{emailCodeHash:null,emailCodeExpiresAt:null,registrationVerifiedUserId:null}});
