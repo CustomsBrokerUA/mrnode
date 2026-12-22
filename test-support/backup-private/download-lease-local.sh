@@ -38,12 +38,19 @@ sed '/^[[:space:]]*$/d' ops/database-control/003_permanent_promotion_audit.sql |
 sed '/^[[:space:]]*$/d' ops/database-control/004_recovery_authority.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/011_switch_preflight.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/013_database_deletion.sql | run control qa_control
+sed '/^[[:space:]]*$/d' ops/database-control/014_owner_recovery_challenges.sql | run control qa_control
 run control qa_control <<'SQL'
 CREATE ROLE qa_download LOGIN PASSWORD 'fixture-local-only';
 CREATE ROLE qa_reader LOGIN PASSWORD 'fixture-local-only';
 CREATE ROLE qa_switch LOGIN PASSWORD 'fixture-local-only';
 CREATE ROLE qa_upload LOGIN PASSWORD 'fixture-local-only';
 CREATE ROLE qa_restore_request LOGIN PASSWORD 'fixture-local-only';
+CREATE ROLE qa_offline_owner LOGIN PASSWORD 'fixture-local-only';
+GRANT USAGE ON SCHEMA mrnode_control TO qa_offline_owner;
+GRANT SELECT ON mrnode_control.registry,mrnode_control.owner_recovery_identity,mrnode_control.owner_recovery_challenge TO qa_offline_owner;
+GRANT UPDATE(revision) ON mrnode_control.registry TO qa_offline_owner;
+GRANT INSERT ON mrnode_control.owner_recovery_challenge TO qa_offline_owner;
+GRANT UPDATE(consumed_at) ON mrnode_control.owner_recovery_challenge TO qa_offline_owner;
 GRANT USAGE ON SCHEMA mrnode_control TO qa_download,qa_reader,qa_switch;
 GRANT SELECT ON mrnode_control.registry TO qa_download,qa_reader,qa_switch;
 GRANT SELECT ON mrnode_control.restore_request,mrnode_control.recovery_authority,mrnode_control.switch_preflight,mrnode_control.database_deletion_observation TO qa_switch;
@@ -74,4 +81,4 @@ for spec in control:38531 source:38532 other:38533; do
     "$pg/pg_ctl" -D "$root/$inst" -o "-h 127.0.0.1 -p $port -c unix_socket_directories=" -l "$root/$inst-server.log" -w start
     started="$inst $started"
 done
-env -i PATH="$PATH" HOME="$root" MRNODE_LOCAL_DOWNLOAD_LEASE_FIXTURE=1 timeout 35 node_modules/.bin/vitest run src/lib/admin-database-backup/download-lease.local.integration.test.ts src/lib/admin-database-backup/switch-operator.local.integration.test.ts src/lib/admin-database-backup/restore-upload-ticket.local.integration.test.ts src/lib/admin-database-backup/switch-admission.local.integration.test.ts src/lib/admin-database-backup/database-delete.local.integration.test.ts
+env -i PATH="$PATH" HOME="$root" MRNODE_LOCAL_DOWNLOAD_LEASE_FIXTURE=1 timeout 35 node_modules/.bin/vitest run src/lib/admin-database-backup/download-lease.local.integration.test.ts src/lib/admin-database-backup/switch-operator.local.integration.test.ts src/lib/admin-database-backup/restore-upload-ticket.local.integration.test.ts src/lib/admin-database-backup/switch-admission.local.integration.test.ts src/lib/admin-database-backup/database-delete.local.integration.test.ts src/lib/admin-database-backup/offline-owner-recovery.local.integration.test.ts

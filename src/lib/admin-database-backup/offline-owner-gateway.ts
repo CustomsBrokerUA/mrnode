@@ -1,0 +1,49 @@
+import 'server-only';
+import {z} from 'zod';
+import {bodyJson} from './restore-plan-transport';
+import type {PostgresOfflineOwnerRecovery,OwnerRecoveryChallenge} from './offline-owner-recovery';
+import type {PostgresControlRegistry} from './control-registry';
+const headers={'Cache-Control':'no-store','Content-Type':'application/json','X-Content-Type-Options':'nosniff'};
+const deny=(status:number)=>new Response(null,{status,headers});
+const requestSchema=z.object({request:z.unknown(),signature:z.string().max(128)}).strict();
+const proofSchema=z.object({challenge:z.unknown(),signature:z.string().max(128)}).strict();
+/** Independent HTTPS service only. No app session, no source DB client and no
+ * private key. Inspection returns a minimal status, never DB URLs, client
+ * data, credential hashes or operator secrets. Prepare-isolated requires a
+ * separately configured handler that cannot open traffic or switch/delete. */
+export function createOfflineOwnerGateway(input:{
+    auth:Pick<PostgresOfflineOwnerRecovery,'issue'|'consume'>;
+    registry:Pick<PostgresControlRegistry,'read'>;
+    prepareIsolated?: (challenge:OwnerRecoveryChallenge,signal:AbortSignal)=>Promise<boolean>;
+}){
+    return async(request:Request)=>{
+        try{
+            const url=new URL(request.url);
+            if(url.protocol!=='https:'||url.search||request.method!=='POST'||request.headers.get('content-type')!=='application/json')return deny(404);
+            const signal=AbortSignal.any([request.signal,AbortSignal.timeout(10000)]);
+            if(url.pathname==='/internal/mrnode/offline-owner/challenge'){
+                const parsed=requestSchema.safeParse(await bodyJson(request.body,signal,2048));
+                if(!parsed.success||signal.aborted)return deny(400);
+                const challenge=await input.auth.issue(parsed.data.request,parsed.data.signature);
+                return challenge&&!signal.aborted?Response.json(challenge,{headers}):deny(403);
+            }
+            if(url.pathname!=='/internal/mrnode/offline-owner/authorize')return deny(404);
+            const parsed=proofSchema.safeParse(await bodyJson(request.body,signal,2048));
+            if(!parsed.success||signal.aborted)return deny(400);
+            const challenge=await input.auth.consume(parsed.data.challenge,parsed.data.signature);
+            if(!challenge||signal.aborted)return deny(403);
+            if(challenge.purpose==='inspect'){
+                const view=await input.registry.read();
+                if(!view||view.revision!==challenge.catalogRevision||signal.aborted)return deny(503);
+                return Response.json({status:'confirmed',revision:view.revision,
+                    databases:view.catalog.entries.map(e=>({id:e.id,state:e.state,managed:e.managed,retentionHold:e.retentionHold})),
+                    activeDatabaseId:view.catalog.activeDatabaseId,operation:view.operation?.state.phase??null},{headers});
+            }
+            if(challenge.purpose==='prepare-isolated'&&input.prepareIsolated){
+                return await input.prepareIsolated(challenge,signal)&&!signal.aborted?Response.json({status:'isolated-preparation-authorized'},{headers}):deny(503);
+            }
+            // Not provisioned: no side effect, no reusable session/token.
+            return deny(503);
+        }catch{return deny(503);}
+    };
+}
