@@ -55,20 +55,30 @@ export class PostgresEmergencyReapproval {
     /** Read-only complete approval ledger, while the candidate is still not
      * in the normal catalog. Any pending decision or owner key change blocks
      * readiness. The target independently checks each commitment and marker. */
-    async verifiedSnapshot(restoreId:string,claimId:string):Promise<EmergencyReapprovalSnapshot|null>{
+    async verifiedSnapshot(restoreId:string,claimId:string,operationId?:string):Promise<EmergencyReapprovalSnapshot|null>{
         try{return await this.control.$transaction(async tx=>{
             const v=await lockBackupRegistryView(tx,this.installationId);
-            if(!v||v.operation||v.revision!==v.catalog.revision)return null;
+            if(!v)return null;
+            let revision=v.revision;
+            if(operationId!==undefined){
+                if(!v.operation||v.operation.id!==operationId||v.operation.state.emergencyReleaseId!==operationId||
+                    !['verify-target','open-target'].includes(v.operation.state.phase))return null;
+                const [release]=await tx.$queryRaw<Array<{catalog_revision:number;approval_digest:string}>>`SELECT catalog_revision,approval_digest FROM mrnode_control.emergency_release
+                    WHERE release_id=${operationId}::uuid AND installation_id=${this.installationId}::uuid AND restore_id=${restoreId}::uuid AND claim_id=${claimId}::uuid AND started_at IS NOT NULL AND completed_at IS NULL`;
+                if(!release)return null;
+                revision=release.catalog_revision;
+            }else if(v.operation||v.revision!==v.catalog.revision)return null;
             const [owner]=await tx.$queryRaw<Owner[]>`SELECT owner_id,key_fingerprint,public_key,generation,active FROM mrnode_control.owner_recovery_identity WHERE installation_id=${this.installationId}::uuid`;
             if(!owner?.active||ownerRecoveryKeyFingerprint(createPublicKey(owner.public_key))!==owner.key_fingerprint)return null;
             const verifierFingerprint=ownerRecoveryKeyFingerprint(typeof this.evidencePublicKey==='string'?createPublicKey(this.evidencePublicKey):this.evidencePublicKey);
             if(verifierFingerprint===owner.key_fingerprint)return null;
             const [r]=await tx.$queryRaw<Array<Restored&{receipt_id:string}>>`SELECT receipt_id::text,source_entry_id,target_entry_id,target_resource,target_database,ciphertext_sha256,emergency_challenge_id::text,emergency_evidence
                 FROM mrnode_control.restore_request WHERE installation_id=${this.installationId}::uuid AND restore_id=${restoreId}::uuid AND emergency_claim_id=${claimId}::uuid
-                AND catalog_revision=${v.revision} AND owner_id=${'offline:'+owner.key_fingerprint} AND session_version=${owner.generation}
-                AND emergency_verified_at IS NOT NULL AND completed_at IS NULL`;
-            if(!r||!r.emergency_evidence.identityDigest||r.source_entry_id!==v.catalog.activeDatabaseId||v.catalog.entries.some(e=>e.id===r.target_entry_id))return null;
-            const q=emergencyClaimScope({installationId:this.installationId,claimId,challengeId:r.emergency_challenge_id,restoreId,receiptId:r.receipt_id,catalogRevision:v.revision,
+                AND catalog_revision=${revision} AND owner_id=${'offline:'+owner.key_fingerprint} AND session_version=${owner.generation}
+                AND emergency_verified_at IS NOT NULL AND completed_at IS NULL AND emergency_promoted_at IS NULL`;
+            if(!r||!r.emergency_evidence.identityDigest||r.source_entry_id!==v.catalog.activeDatabaseId||
+                (operationId?v.operation?.state.targetId!==r.target_entry_id||!v.catalog.entries.some(e=>e.id===r.target_entry_id&&e.state==='restored'):v.catalog.entries.some(e=>e.id===r.target_entry_id)))return null;
+            const q=emergencyClaimScope({installationId:this.installationId,claimId,challengeId:r.emergency_challenge_id,restoreId,receiptId:r.receipt_id,catalogRevision:revision,
                 sourceEntryId:r.source_entry_id,targetEntryId:r.target_entry_id,targetResource:r.target_resource,targetDatabase:r.target_database,restoreRole:'mrnode_restore_role_'+restoreId.replace(/-/g,'').slice(0,16),
                 ciphertextSha256:r.ciphertext_sha256,keyGeneration:owner.generation,ownerFingerprint:owner.key_fingerprint});
             if(!q)return null;
@@ -87,7 +97,12 @@ export class PostgresEmergencyReapproval {
             // historical administrator. Each grant has a prior account approval.
             if(approvals.filter(x=>x.decision.kind==='owner-account'&&x.decision.accountId===owner.owner_id).length!==1)return null;
             for(const {decision:d} of approvals)if(d.kind==='company-access'&&!approvals.some(a=>a.decision.kind!=='company-access'&&a.decision.accountId===d.accountId&&a.decision.decisionId===d.accountApprovalId))return null;
-            return {quarantine:q,registeredOwnerId:owner.owner_id,quarantineDigest:r.emergency_evidence.identityDigest,approvals,approvalDigest:emergencyApprovalDigest(approvals)};
+            const approvalDigest=emergencyApprovalDigest(approvals);
+            if(operationId){
+                const [release]=await tx.$queryRaw<Array<{approval_digest:string}>>`SELECT approval_digest FROM mrnode_control.emergency_release WHERE release_id=${operationId}::uuid`;
+                if(release?.approval_digest!==approvalDigest)return null;
+            }
+            return {quarantine:q,registeredOwnerId:owner.owner_id,quarantineDigest:r.emergency_evidence.identityDigest,approvals,approvalDigest};
         });}catch{return null;}
     }
     async markVerified(c:EmergencyReapprovalClaim,proof:{decisionId:string;decisionDigest:string;targetEvidenceDigest:string;checkedAtMs:number}){

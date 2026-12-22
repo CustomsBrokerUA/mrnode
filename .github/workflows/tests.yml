@@ -356,6 +356,7 @@ jobs:
           npx --no-install prisma generate
       - name: Rehearse owner download button with real PostgreSQL lease
         env:
+          MRNODE_REQUIRE_PG_ARCHIVE_TEST: '1'
           MRNODE_SYNTHETIC_HANDOFF: '1'
           MRNODE_TEST_POSTGRES_BIN: /usr/lib/postgresql/16/bin
         run: bash test-support/backup-private/download-lease-local.sh

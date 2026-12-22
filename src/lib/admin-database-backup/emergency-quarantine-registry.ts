@@ -73,7 +73,7 @@ export class PostgresEmergencyQuarantine {
             const row=await lockBackupRegistryView(tx,this.installationId);if(!row)return null;
             const entries=await tx.$queryRaw<Array<{restore_id:string;receipt_id:string;emergency_verified_at:Date|null;emergency_evidence:unknown}>>`
                 SELECT restore_id::text,receipt_id::text,emergency_verified_at,emergency_evidence FROM mrnode_control.restore_request
-                WHERE installation_id=${this.installationId}::uuid AND emergency_claim_id IS NOT NULL AND completed_at IS NULL`;
+                WHERE installation_id=${this.installationId}::uuid AND emergency_claim_id IS NOT NULL AND completed_at IS NULL AND emergency_promoted_at IS NULL`;
             if(entries.length!==1)return null;
             const e=entries[0],proof=evidenceSchema.safeParse(e.emergency_evidence);
             return {restoreId:e.restore_id,receiptId:e.receipt_id,state:e.emergency_verified_at&&proof.success?'awaiting-reapproval' as const:'reconciliation-required' as const,

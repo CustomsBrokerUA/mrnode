@@ -4,8 +4,8 @@ import {bodyJson} from './restore-plan-transport';
 import type {createRuntimeOpenCoordinator,WaitingRuntime} from './runtime-open-coordinator';
 const id=z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),uuid=z.string().uuid(),hex=z.string().regex(/^[a-f0-9]{64}$/);
 const schema=z.object({bootstrap:z.object({installationId:uuid,operationId:uuid.nullable(),serviceId:z.string().regex(/^srv-[a-z0-9]+$/),
-    instanceId:id,artifact:z.string().regex(/^[a-f0-9]{40}$|^sha256:[a-f0-9]{64}$/),token:hex,nonce:hex,databaseBinding:hex}).strict(),
-    challenge:z.object({installationId:uuid,operationId:uuid,revision:z.number().int().min(0).max(2147483647),deploymentId:z.string().regex(/^dep-[a-z0-9]+$/),databaseId:id,nonce:hex,databaseBinding:hex}).strict()}).strict();
+    instanceId:id,artifact:z.string().regex(/^[a-f0-9]{40}$|^sha256:[a-f0-9]{64}$/),token:hex,nonce:hex,databaseBinding:hex,authSecretFingerprint:hex.optional()}).strict(),
+    challenge:z.object({installationId:uuid,operationId:uuid,revision:z.number().int().min(0).max(2147483647),deploymentId:z.string().regex(/^dep-[a-z0-9]+$/),databaseId:id,nonce:hex,databaseBinding:hex,authSecretFingerprint:hex.optional()}).strict()}).strict();
 const paths={ready:'/internal/mrnode/runtime-open-ready',launch:'/internal/mrnode/runtime-launch',traffic:'/internal/mrnode/runtime-traffic',confirm:'/internal/mrnode/runtime-confirm'} as const;
 const headers={'Cache-Control':'no-store','Content-Type':'application/json','X-Content-Type-Options':'nosniff'};
 const deny=(status:number)=>new Response(null,{status,headers});

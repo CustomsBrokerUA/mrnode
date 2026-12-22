@@ -28,7 +28,7 @@ export function createRuntimeOpenCoordinator(input:{
     async function identity(request:WaitingRuntime){
         const bound=await input.bootstrap.readBound(request.bootstrap),c=request.challenge;
         if(!bound||bound.operationId!==c.operationId||bound.revision!==c.revision||bound.deploymentId!==c.deploymentId||
-            bound.databaseId!==c.databaseId||request.bootstrap.installationId!==c.installationId)return null;
+            bound.databaseId!==c.databaseId||bound.authSecretFingerprint!==c.authSecretFingerprint||request.bootstrap.installationId!==c.installationId)return null;
         return bound;
     }
     async function existing(request:WaitingRuntime):Promise<{bound:Bound;claim:OpenClaim;url:string}|null>{

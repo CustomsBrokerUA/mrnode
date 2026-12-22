@@ -60,7 +60,7 @@ export function createGuardedRuntimeSupervisor(input:{
             const boot=await poll(()=>bootstrap(request,signal),signal);
             if(!boot||!verifyRuntimeBootstrap({result:boot,request,operatorPublicKey:key}))return false;
             const launch=createRecoveryNextLaunchGate({scope:{installationId:boot.installationId,operationId:boot.operationId,revision:boot.launchRevision,
-                deploymentId:boot.deploymentId,databaseId:boot.databaseId},appDirectory:input.appDirectory,localPort:input.localPort,
+                deploymentId:boot.deploymentId,databaseId:boot.databaseId,...(boot.authSecretFingerprint?{authSecretFingerprint:boot.authSecretFingerprint}:{})},appDirectory:input.appDirectory,localPort:input.localPort,
                 runtimeEnv:input.runtimeEnv,operatorPublicKey:input.operatorPublicKey});
             gate=createRecoveryTrafficGate({challenge:launch.challenge,publicHost:input.publicHost,healthHost:input.healthHost,publicProtocol:input.publicProtocol,localPort:input.localPort,
                 operatorPublicKey:input.operatorPublicKey,verifyPrivateReadiness:input.verifyPrivateReadiness});

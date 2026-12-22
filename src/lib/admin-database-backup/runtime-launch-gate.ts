@@ -10,6 +10,7 @@ export type RecoveryLaunchScope = {
     revision: number;
     deploymentId: string;
     databaseId: string;
+    authSecretFingerprint?:string; // Emergency only, bound to exact captured process config
 };
 export type RecoveryLaunchChallenge = Readonly<RecoveryLaunchScope & {
     nonce: string;
@@ -21,6 +22,7 @@ export type RecoveryLaunchPermit = {
 };
 
 const domain = 'MRNODE_RECOVERY_LAUNCH_V1';
+export const recoveryAuthSecretFingerprint=(secret:string)=>createHash('sha256').update(secret,'utf8').digest('hex');
 const maxPermitAgeMs = 30_000;
 const maxGateAgeMs = 15 * 60_000;
 const validId = (value: unknown): value is string =>
@@ -45,7 +47,7 @@ export function matchesExpectedRuntimeUrl(challenge: RecoveryLaunchChallenge, ex
  * all old processes stopped and the authorized opening step. This helper
  * neither asserts those conditions nor signs a permit. */
 export function recoveryLaunchPermitBytes(challenge: RecoveryLaunchChallenge, expiresAt: number): Buffer {
-    return Buffer.from(JSON.stringify([domain, challenge.installationId,
+    return Buffer.from(JSON.stringify([challenge.authSecretFingerprint?'MRNODE_EMERGENCY_RECOVERY_LAUNCH_V1':domain, challenge.installationId,
         challenge.operationId, challenge.revision, challenge.deploymentId,
         challenge.databaseId, challenge.nonce, challenge.databaseBinding, expiresAt]), 'utf8');
 }
@@ -62,10 +64,11 @@ export function createRecoveryLaunchGate<T>(input: {
     operatorPublicKey: string;
     launch(env: Readonly<NodeJS.ProcessEnv>): T;
 }) {
-    const { installationId, operationId, revision, deploymentId, databaseId } = input.scope;
+    const { installationId, operationId, revision, deploymentId, databaseId, authSecretFingerprint } = input.scope;
     if (![installationId, operationId, deploymentId, databaseId].every(validId) ||
         !Number.isSafeInteger(revision) || revision < 0 ||
-        !input.runtimeEnv.DATABASE_URL) throw new Error('Recovery launch configuration invalid');
+        !input.runtimeEnv.DATABASE_URL || (authSecretFingerprint!==undefined&&(!/^[a-f0-9]{64}$/.test(authSecretFingerprint)||
+        !/^[A-Za-z0-9_-]{43,128}$/.test(input.runtimeEnv.AUTH_SECRET??'')||recoveryAuthSecretFingerprint(input.runtimeEnv.AUTH_SECRET!)!==authSecretFingerprint))) throw new Error('Recovery launch configuration invalid');
     const key = createPublicKey(input.operatorPublicKey);
     if (key.asymmetricKeyType !== 'ed25519') throw new Error('Recovery launch configuration invalid');
     // Capture all environment values once; later changes cannot alter which
@@ -75,7 +78,7 @@ export function createRecoveryLaunchGate<T>(input: {
     const nonce = randomBytes(32).toString('hex');
     const challenge: RecoveryLaunchChallenge = Object.freeze({
         installationId, operationId, revision, deploymentId, databaseId, nonce,
-        databaseBinding: runtimeBindingForNonce(nonce, env.DATABASE_URL!),
+        databaseBinding: runtimeBindingForNonce(nonce, env.DATABASE_URL!),...(authSecretFingerprint?{authSecretFingerprint}:{}),
     });
     const startedAt = Date.now();
     let consumed = false;

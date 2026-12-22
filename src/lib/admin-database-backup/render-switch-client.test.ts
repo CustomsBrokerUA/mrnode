@@ -1,4 +1,5 @@
 import { describe,expect,it,vi } from 'vitest';
+import {createHash} from 'node:crypto';
 vi.mock('server-only',()=>({}));
 import { createRenderSwitchClient } from './render-switch-client';
 const id='srv-test123', ownerId='tea-qa123', environmentId='evm-qa123';
@@ -13,6 +14,7 @@ function fixture(config: {service?:Record<string,unknown>; startUrl?:string; los
     let db=config.startUrl??source.databaseUrl;
     let bootstrap=config.bootstrap??'a'.repeat(64);
     let live=false;
+    let authSecret='A'.repeat(43);
     const requests:Array<{method:string;path:string;body:unknown;redirect:unknown}>=[];
     const fetchImpl=vi.fn(async (url:URL|RequestInfo,init?:RequestInit)=>{
         const u=new URL(String(url)); const method=init?.method??'GET';
@@ -21,6 +23,10 @@ function fixture(config: {service?:Record<string,unknown>; startUrl?:string; los
         if(u.origin!=='https://api.render.com') throw Error('unexpected origin');
         const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status});
         if(path==='/v1/services/'+id) return json({...service,...config.service});
+        if(path.endsWith('/env-vars/AUTH_SECRET')){
+            if(method==='GET')return json({key:'AUTH_SECRET',value:authSecret});
+            authSecret=JSON.parse(init!.body as string).value;return json({key:'AUTH_SECRET',value:authSecret});
+        }
         if(path.endsWith('/env-vars/MRNODE_RECOVERY_BOOTSTRAP_TOKEN')){
             if(method==='GET')return json({key:'MRNODE_RECOVERY_BOOTSTRAP_TOKEN',value:bootstrap});
             bootstrap=JSON.parse(init!.body as string).value;
@@ -65,6 +71,16 @@ describe('isolated Render switch client',()=>{
     it.each([['free',true],['starter',false],[undefined,false],['FREE',false]] as const)('asserts exact provider Free plan %s',async(plan,expected)=>{
         const f=fixture({service:{serviceDetails:{plan}}});expect(await f.client.isFreeService()).toBe(expected);
         expect(f.requests.every(r=>r.method==='GET')).toBe(true);
+    });
+    it('rotates exact Auth.js secret only for explicitly supplied emergency deployment and rejects stale previous proof',async()=>{
+        const f=fixture(),fp=(s:string)=>createHash('sha256').update(s).digest('hex'),previous='A'.repeat(43),next='B'.repeat(43);
+        expect(await f.client.activate({sourceId:'old',targetId:'new',bootstrap:{previous:'a'.repeat(64),next:'b'.repeat(64)},
+            authRotation:{previousFingerprint:fp(previous),nextSecret:next,nextFingerprint:fp(next)}})).toEqual({deploymentId:deployed.id});
+        expect(f.requests.filter(r=>r.method==='PUT').map(r=>r.path)).toEqual(['/v1/services/'+id+'/env-vars/AUTH_SECRET','/v1/services/'+id+'/env-vars/MRNODE_RECOVERY_BOOTSTRAP_TOKEN','/v1/services/'+id+'/env-vars/DATABASE_URL']);
+        expect(await f.client.verifyProviderDeployment({sourceId:'old',targetId:'new',deploymentId:deployed.id,authSecretFingerprint:fp(next)})).toBe('live');
+        await expect(f.client.verifyProviderDeployment({sourceId:'old',targetId:'new',deploymentId:deployed.id,authSecretFingerprint:fp(previous)})).rejects.toThrow();
+        const stale=fixture();await expect(stale.client.activate({sourceId:'old',targetId:'new',authRotation:{previousFingerprint:'0'.repeat(64),nextSecret:next,nextFingerprint:fp(next)}})).rejects.toThrow();
+        expect(stale.requests.every(r=>r.method==='GET')).toBe(true);
     });
     it('sets only a separate exact bootstrap secret with previous-value guard, then pinned deploy',async()=>{
         const f=fixture();expect(await f.client.listServiceInstances()).toEqual([{id:'instance-old',createdAtMs:Date.parse('2026-12-22T12:00:00Z'),ready:true}]);

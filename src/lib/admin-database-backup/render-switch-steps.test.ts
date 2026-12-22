@@ -60,3 +60,24 @@ describe('Render closed-writes step adapter',()=>{
         expect(await f.steps.perform(claim('open-original'))).toBeNull();
     });
 });
+
+it('emergency adapter never calls lost source database, requires exact rotation and positive provider fence, refuses rollback',async()=>{
+    const original={isClosed:vi.fn(async()=>{throw Error('old source is gone');}),close:vi.fn(async()=>{throw Error('old source is gone');})},
+        target={isClosed:vi.fn(async()=>true),close:vi.fn(async()=>{})},
+        provider={activate:vi.fn(async()=>({deploymentId:'dep-one'})),verifyProviderDeployment:vi.fn(async()=> 'live' as const)};
+    const sourceFenced=vi.fn(async()=>true),rotation={previousFingerprint:'a'.repeat(64),nextSecret:'B'.repeat(43),nextFingerprint:'b'.repeat(64)};
+    const steps=createRenderSwitchSteps({originalId:'old',targetId:'new',original,target,provider,attestRuntimeBinding:async()=>true,observeWorkerCount:async()=>0,
+        prepareBootstrap:async()=>({previous:'a'.repeat(64),next:'c'.repeat(64)}),bindBootstrap:async()=>true,
+        emergency:{sourceFenced,prepareAuthRotation:async()=>rotation,expectedAuthFingerprint:async()=>rotation.nextFingerprint}});
+    const emergency=(phase:SwitchState['phase'])=>{const c=claim(phase);return {...c,state:{...c.state,emergencyReleaseId:'fixture-release'}};};
+    sourceFenced.mockResolvedValue(false);
+    expect(await steps.perform(emergency('freeze'))).toBeNull();expect(await steps.perform(emergency('activate-target'))).toBeNull();
+    sourceFenced.mockResolvedValue(true);
+    expect(await steps.perform(emergency('freeze'))).toMatchObject({outcome:'frozen'});
+    expect(await steps.perform(emergency('activate-target'))).toMatchObject({outcome:'deployed'});
+    expect(provider.activate).toHaveBeenCalledWith(expect.objectContaining({authRotation:rotation}));
+    expect(await steps.perform(emergency('verify-target'))).toMatchObject({outcome:'verified'});
+    expect(provider.verifyProviderDeployment).toHaveBeenCalledWith(expect.objectContaining({authSecretFingerprint:rotation.nextFingerprint}));
+    expect(await steps.perform(emergency('rollback'))).toBeNull();
+    expect(original.close).not.toHaveBeenCalled();expect(original.isClosed).not.toHaveBeenCalled();
+});

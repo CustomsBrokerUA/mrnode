@@ -1,4 +1,5 @@
 import 'server-only';
+import {createHash} from 'node:crypto';
 
 /** Independent server operator only. API scope belongs to one separately
  * provisioned workspace/service. No token, URL, or provider selector comes
@@ -85,6 +86,8 @@ export function createRenderSwitchClient(input: {
     const base = '/services/' + config.id;
     const envPath = base + '/env-vars/DATABASE_URL';
     const bootstrapPath=base+'/env-vars/MRNODE_RECOVERY_BOOTSTRAP_TOKEN';
+    const authPath=base+'/env-vars/AUTH_SECRET';
+    const authFingerprint=(secret:string)=>createHash('sha256').update(secret,'utf8').digest('hex');
     const call = input.fetchImpl ?? fetch;
     async function request(method: 'GET'|'PUT'|'POST', path: string, body?: Json, expected = 200): Promise<unknown> {
         try {
@@ -128,6 +131,11 @@ export function createRenderSwitchClient(input: {
         const result=object(await request('GET',envPath));
         requireValue(result.key==='DATABASE_URL' && result.value===binding(expectedId).databaseUrl);
     }
+    async function assertAuthFingerprint(expected:string){
+        requireValue(/^[a-f0-9]{64}$/.test(expected));
+        const value=object(await request('GET',authPath));
+        requireValue(value.key==='AUTH_SECRET'&&typeof value.value==='string'&&authFingerprint(value.value)===expected);
+    }
     async function assertFences(sourceId: string,targetId: string) {
         requireValue(sourceId!==targetId && binding(sourceId) && binding(targetId) &&
             await input.bothWritesFenced(sourceId,targetId)===true);
@@ -158,12 +166,28 @@ export function createRenderSwitchClient(input: {
         /** Call exactly once for a durable activation claim. Unknown PUT/POST
          * effect is deliberately not retried by this method. A new claim must
          * not be manufactured from a failed response. */
-        async activate(input: {sourceId:string;targetId:string;bootstrap?:{previous:string;next:string}}):Promise<{deploymentId:string}> {
+        async activate(input: {sourceId:string;targetId:string;bootstrap?:{previous:string;next:string};authRotation?:{previousFingerprint:string;nextSecret:string;nextFingerprint:string}}):Promise<{deploymentId:string}> {
             const {sourceId,targetId}=input;
             await assertFences(sourceId,targetId);
             await assertService();
             await assertNoCompetingDeploy();
             await assertEnvironment(sourceId);
+            if(input.authRotation){
+                const {previousFingerprint,nextSecret,nextFingerprint}=input.authRotation;
+                requireValue(/^[a-f0-9]{64}$/.test(previousFingerprint)&&/^[a-f0-9]{64}$/.test(nextFingerprint)&&previousFingerprint!==nextFingerprint&&
+                    /^[A-Za-z0-9_-]{43,128}$/.test(nextSecret)&&authFingerprint(nextSecret)===nextFingerprint);
+                // Exact previous version guard before any provider mutation.
+                await assertAuthFingerprint(previousFingerprint);
+                if(input.bootstrap){
+                    requireValue(/^[a-f0-9]{64}$/.test(input.bootstrap.previous)&&/^[a-f0-9]{64}$/.test(input.bootstrap.next)&&input.bootstrap.previous!==input.bootstrap.next);
+                    const oldBootstrap=object(await request('GET',bootstrapPath));
+                    requireValue(oldBootstrap.key==='MRNODE_RECOVERY_BOOTSTRAP_TOKEN'&&oldBootstrap.value===input.bootstrap.previous);
+                }
+                await assertFences(sourceId,targetId);
+                await request('PUT',authPath,{value:nextSecret});
+                await assertAuthFingerprint(nextFingerprint);
+                await assertService();await assertNoCompetingDeploy();await assertEnvironment(sourceId);
+            }
             if(input.bootstrap){
                 // Optional only on explicitly provisioned recovery runtime.
                 // Update just this one additional exact variable. Never
@@ -181,6 +205,7 @@ export function createRenderSwitchClient(input: {
             await assertFences(sourceId,targetId);
             await request('PUT',envPath,{value:binding(targetId).databaseUrl});
             await assertEnvironment(targetId);
+            if(input.authRotation)await assertAuthFingerprint(input.authRotation.nextFingerprint);
             await assertService();
             await assertNoCompetingDeploy();
             await assertFences(sourceId,targetId);
@@ -217,12 +242,13 @@ export function createRenderSwitchClient(input: {
         /** Provider status is NOT proof that the application has opened the
          * correct database. Independently attest runtime identity, stop workers,
          * hold guards, and recheck before opening writes. */
-        async verifyProviderDeployment(input:{sourceId:string;targetId:string;deploymentId:string}):Promise<'pending'|'live'|'failed'> {
+        async verifyProviderDeployment(input:{sourceId:string;targetId:string;deploymentId:string;authSecretFingerprint?:string}):Promise<'pending'|'live'|'failed'> {
             const {sourceId,targetId,deploymentId}=input;
             requireValue(/^dep-[a-z0-9]+$/.test(deploymentId));
             await assertFences(sourceId,targetId);
             await assertService();
             await assertEnvironment(targetId);
+            if(input.authSecretFingerprint!==undefined)await assertAuthFingerprint(input.authSecretFingerprint);
             const d=exactDeploy(await request('GET',base+'/deploys/'+deploymentId),artifact);
             requireValue(d.id===deploymentId);
             if (pending.has(d.status)) return 'pending';

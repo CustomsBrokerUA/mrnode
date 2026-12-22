@@ -1,8 +1,11 @@
 // @vitest-environment node
 import {randomUUID,randomBytes,generateKeyPairSync,sign,createHash} from 'node:crypto';
 import bcrypt from 'bcryptjs';
-import {execFile} from 'node:child_process';
+import {execFile,spawn,type ChildProcess} from 'node:child_process';
+import {once} from 'node:events';
+import {createServer as createNetServer} from 'node:net';
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {promisify} from 'node:util';
@@ -22,19 +25,70 @@ import {createEmergencyReapprovalWorkflow} from './emergency-reapproval-workflow
 import {inspectEmergencyLaunchReadiness} from './emergency-launch-readiness';
 import {PostgresEmergencyReleaseAdmission,createEmergencyReleaseAdmissionWorkflow,emergencyReleaseBytes,emergencyReleaseDigest,emergencyProviderReleaseBytes,type EmergencyReleaseManifest,type EmergencyProviderReleaseEvidence} from './emergency-release-admission';
 import {GOOGLE_ADMIN_EMAIL} from '../google-auth-policy';
+import {PostgresEmergencyOpenEvidence,emergencyOpenEvidenceBytes,type EmergencyOpenProviderEvidence} from './emergency-release-open-evidence';
+import {executeSwitchStep} from './switch-operator';
+import {createRecoveryLaunchGate} from './runtime-launch-gate';
+import {createRecoveryTrafficGate} from './runtime-traffic-gate';
+import {issueRuntimeLaunchPermit} from './runtime-release-authority';
+import {issueRuntimeTrafficPermit} from './runtime-traffic-authority';
+import {advanceSwitch} from './switch-state';
+import {PostgresRuntimeBootstrap,createRenderBootstrapRequest,issueRuntimeBootstrap,verifyRuntimeBootstrap} from './runtime-bootstrap';
+import {runtimeBindingForNonce} from './runtime-launch-gate';
 import {requestOfflineQuarantine} from '../../../scripts/mrnode-offline-owner.mjs';
 const enabled=process.env.MRNODE_LOCAL_DOWNLOAD_LEASE_FIXTURE==='1';
 const exe=promisify(execFile);
 const url=(port:number,role:string,db:string)=>`postgresql://${role}:fixture-local-only@127.0.0.1:${port}/${db}?sslmode=disable&connection_limit=1&connect_timeout=2`;
 const client=(port:number,role:string,db:string)=>new PrismaClient({datasources:{db:{url:url(port,role,db)}}});
-it.runIf(enabled)('signed emergency quarantine of separate restored data denies even a reopened old runtime role, preserves declarations and does not register or activate',async()=>{
-    const control=client(38531,'qaprovision','qa_control'),controlOp=client(38531,'qa_emergency_operator','qa_control'),offline=client(38531,'qa_offline_owner','qa_control'),ordinary=client(38531,'qa_restore_request','qa_control'),reapprovalOp=client(38531,'qa_emergency_reapproval','qa_control'),releaseOp=client(38531,'qa_emergency_release','qa_control');
+/** Disposable fixture archive: real pg_dump -> age -> decrypt -> pg_restore
+ * into fourth physical PG cluster when client binaries are available. CI
+ * requires this, local embedded server-only binary runs may skip explicitly.
+ * Plain dump and decrypted archive are in process memory, never filesystem. */
+async function realFixtureArchive(input:{role:string;database:string;backupDb:string;folder:string}):Promise<string|null>{
+    const pgDump=process.env.MRNODE_TEST_PG_DUMP??'',pgRestore=process.env.MRNODE_TEST_PG_RESTORE??'',age='/usr/bin/age',keygen='/usr/bin/age-keygen';
+    if(![pgDump,pgRestore,age,keygen].every(p=>p&&existsSync(p))){
+        if(process.env.MRNODE_REQUIRE_PG_ARCHIVE_TEST==='1')throw new Error('Required synthetic archive tools missing');
+        return null;
+    }
+    const binary=(file:string,args:string[],stdin:Buffer|undefined,env:NodeJS.ProcessEnv)=>new Promise<Buffer>((resolve,reject)=>{
+        const proc=spawn(file,args,{env,stdio:['pipe','pipe','ignore'],shell:false}),chunks:Buffer[]=[];let size=0;
+        const timer=setTimeout(()=>{proc.kill('SIGTERM');reject(Error('Synthetic archive step timeout'));},15000);
+        proc.stdout.on('data',(b:Buffer)=>{size+=b.length;if(size>32*1024*1024){proc.kill('SIGTERM');reject(Error('Synthetic archive too large'));}else chunks.push(b);});
+        proc.on('error',()=>{clearTimeout(timer);reject(Error('Synthetic archive tool unavailable'));});
+        proc.on('close',code=>{clearTimeout(timer);if(code===0)resolve(Buffer.concat(chunks));else reject(Error('Synthetic archive step failed: '+file));});
+        proc.stdin.on('error',()=>{});proc.stdin.end(stdin);
+    });
+    const basic={NODE_ENV:'test' as const,PATH:process.env.PATH,HOME:input.folder},pgEnv=(port:number,role:string,database:string)=>({...basic,
+        PGHOST:'127.0.0.1',PGPORT:String(port),PGUSER:role,PGDATABASE:database,PGPASSWORD:'fixture-local-only',PGSSLMODE:'disable'});
+    const key=join(input.folder,randomUUID()+'.agekey');
+    await binary(keygen,['-o',key],undefined,basic);
+    const recipient=(await binary(keygen,['-y',key],undefined,basic)).toString('utf8').trim();
+    const dump=await binary(pgDump,['--format=custom','--no-owner','--no-privileges','--no-password','--lock-wait-timeout=5s','--exclude-schema=mrnode_recovery_quarantine'],undefined,pgEnv(38533,input.role,input.database));
+    const encrypted=await binary(age,['--encrypt','--recipient',recipient],dump,basic);dump.fill(0);
+    const decoded=await binary(age,['--decrypt','--identity',key],encrypted,basic);
+    const admin=client(38535,'qaprovision','postgres');
+    try{await admin.$executeRawUnsafe(`CREATE DATABASE "${input.backupDb}"`);}finally{await admin.$disconnect();}
+    try{await binary(pgRestore,['--single-transaction','--exit-on-error','--no-owner','--no-privileges','--no-password','--dbname',input.backupDb],decoded,pgEnv(38535,'qaprovision',input.backupDb));}finally{decoded.fill(0);}
+    const copy=client(38535,'qaprovision',input.backupDb);
+    try{
+        expect(await copy.declaration.count()).toBe(1);expect(await copy.declarationComment.count()).toBe(1);
+        expect(await copy.userCompany.count({where:{isActive:true}})).toBe(1);expect(await copy.user.count({where:{recoveryLockedAt:{not:null}}})).toBe(1);
+        expect(await copy.company.count({where:{customsToken:{not:null}}})).toBe(0);
+        const [schema]=await copy.$queryRaw<Array<{operator_schema:boolean}>>`SELECT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname='mrnode_recovery_quarantine') AS operator_schema`;
+        expect(schema.operator_schema).toBe(false);
+        const [remote]=await copy.$queryRaw<Array<{id:string}>>`SELECT system_identifier::text AS id FROM pg_control_system()`;
+        const origin=client(38533,'qaprovision',input.database);
+        try{const [source]=await origin.$queryRaw<Array<{id:string}>>`SELECT system_identifier::text AS id FROM pg_control_system()`;expect(remote.id).not.toBe(source.id);}finally{await origin.$disconnect();}
+        return createHash('sha256').update(encrypted).digest('hex');
+    }finally{await copy.$disconnect();}
+}
+it.runIf(enabled)('quarantines, selectively reapproves, reserves and switches an isolated emergency copy through one-shot runtime and ingress permits',async()=>{
+    const control=client(38531,'qaprovision','qa_control'),controlOp=client(38531,'qa_emergency_operator','qa_control'),offline=client(38531,'qa_offline_owner','qa_control'),ordinary=client(38531,'qa_restore_request','qa_control'),reapprovalOp=client(38531,'qa_emergency_reapproval','qa_control'),releaseOp=client(38531,'qa_emergency_release','qa_control'),switchOp=client(38531,'qa_switch','qa_control');
     const other=client(38533,'qaprovision','postgres'),source=client(38532,'qaprovision','qa_physical');
     const restoreId=randomUUID(),suffix=restoreId.replace(/-/g,'').slice(0,16),targetDatabase='mrnode_restore_'+suffix,restoreRole='mrnode_restore_role_'+suffix,runtimeRole='qa_runtime_'+suffix;
     const target=client(38533,'qaprovision',targetDatabase),installationId=randomUUID(),receiptId=randomUUID(),keys=generateKeyPairSync('ed25519'),ownerId='fixture-owner',fingerprint=ownerRecoveryKeyFingerprint(keys.publicKey);
     const catalog={revision:0,activeDatabaseId:'source',entries:[{id:'source',label:'Fictional source',state:'active',revision:0,managed:true,retentionHold:false}]};
     const reservation:RestoreReservation={installationId,restoreId,receiptId,catalogRevision:0,sourceEntryId:'source',targetEntryId:'restore-'+restoreId,ciphertextSha256:'a'.repeat(64),targetDatabase,targetRole:restoreRole};
-    let reopened:PrismaClient|undefined,keyRoot:string|undefined;
+    let reopened:PrismaClient|undefined,activeRuntime:PrismaClient|undefined,keyRoot:string|undefined,child:ChildProcess|undefined,trafficGate:ReturnType<typeof createRecoveryTrafficGate>|undefined;
     try{
         await source.$executeRaw`CREATE TABLE IF NOT EXISTS qa_quarantine_source_probe(id text PRIMARY KEY)`;
         await source.$executeRaw`INSERT INTO qa_quarantine_source_probe(id) VALUES(${restoreId})`;
@@ -48,6 +102,7 @@ it.runIf(enabled)('signed emergency quarantine of separate restored data denies 
         await target.$executeRawUnsafe(`GRANT CONNECT ON DATABASE "${targetDatabase}" TO "${runtimeRole}"`);
         await target.$executeRawUnsafe(`GRANT USAGE ON SCHEMA public TO "${runtimeRole}"`);
         await target.$executeRawUnsafe(`GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO "${runtimeRole}"`);
+        await target.$executeRawUnsafe(`GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO "${runtimeRole}"`);
         const [targetPhysical]=await target.$queryRaw<Array<{id:string}>>`SELECT system_identifier::text AS id FROM pg_control_system()`;
         expect(targetPhysical.id).not.toBe(oldPhysical.id);
         const u=await target.user.create({data:{id:'old-owner',email:'old-owner@example.invalid',role:'ADMIN',passwordHash:'fictional-password-hash',sessionVersion:12}});
@@ -212,9 +267,11 @@ it.runIf(enabled)('signed emergency quarantine of separate restored data denies 
         // prepared secret version and exact verified reapproval set. Provider
         // observations here are deliberately fixture-signed, not real hosting.
         const provider=generateKeyPairSync('ed25519'),release=new PostgresEmergencyReleaseAdmission(releaseOp,installationId,provider.publicKey);
+        const verifiedBackupDigest=await realFixtureArchive({role:'qaprovision',database:targetDatabase,backupDb:'qa_backup_'+suffix,folder:keyRoot!});
+        const oldAuthSecret=randomBytes(32).toString('base64url'),newAuthSecret=randomBytes(32).toString('base64url'),authFingerprint=(secret:string)=>createHash('sha256').update(secret).digest('hex');
         const manifest:EmergencyReleaseManifest={installationId,releaseId:randomUUID(),restoreId,claimId:qr.claim_id,receiptId,catalogRevision:0,keyGeneration:1,
             approvalDigest:ready!.approvalDigest,quarantineDigest:qr.digest,sourceEntryId:'source',targetEntryId:reservation.targetEntryId,sourceResource:physical.sourceResource,targetResource:physical.targetResource,
-            sourceFenceDigest:'1'.repeat(64),newBackupDigest:'2'.repeat(64),oldAuthSecretFingerprint:'3'.repeat(64),newAuthSecretFingerprint:'4'.repeat(64),
+            sourceFenceDigest:'1'.repeat(64),newBackupDigest:verifiedBackupDigest??'2'.repeat(64),oldAuthSecretFingerprint:authFingerprint(oldAuthSecret),newAuthSecretFingerprint:authFingerprint(newAuthSecret),
             requestedAt:Date.now()-10,expiresAt:Date.now()+110000};
         const releaseSign=(m:EmergencyReleaseManifest)=>sign(null,emergencyReleaseBytes(m),keys.privateKey).toString('base64');
         const providerSign=(m:EmergencyReleaseManifest,extra:Partial<EmergencyProviderReleaseEvidence>={})=>{
@@ -243,5 +300,140 @@ it.runIf(enabled)('signed emergency quarantine of separate restored data denies 
         await other.$executeRawUnsafe(`ALTER ROLE "${runtimeRole}" LOGIN`);
         reopened=client(38533,runtimeRole,targetDatabase);await expect(reopened.$queryRaw`SELECT 1`).rejects.toThrow();
         await other.$executeRawUnsafe(`ALTER ROLE "${runtimeRole}" NOLOGIN`);
-    }finally{if(keyRoot)await rm(keyRoot,{recursive:true,force:true});await Promise.allSettled([control,controlOp,offline,ordinary,reapprovalOp,releaseOp,other,source,target,...(reopened?[reopened]:[])].map(x=>x.$disconnect()));}
-},30000);
+        await reopened.$disconnect();reopened=undefined;
+        // Full local emergency switching through the existing durable switch
+        // worker, launch permit and separate ingress permit. Deployment and
+        // provider observations are synthetic; PostgreSQL role/opening and
+        // loopback ingress are real. No working service touched.
+        const oldRuntimeRole='qa_lost_runtime_'+suffix;
+        await source.$executeRawUnsafe(`CREATE ROLE "${oldRuntimeRole}" NOLOGIN`);
+        const sourceFenced=async()=>{
+            const [r]=await source.$queryRaw<Array<{closed:boolean;sessions:number}>>`SELECT NOT rolcanlogin AS closed,
+                (SELECT count(*)::int FROM pg_stat_activity WHERE usename=${oldRuntimeRole}) AS sessions FROM pg_roles WHERE rolname=${oldRuntimeRole}`;
+            return !!r?.closed&&r.sessions===0;
+        };
+        expect(await sourceFenced()).toBe(true);
+        const switcher=new PostgresControlRegistry(switchOp,installationId),started=await switcher.startEmergencySwitch(manifest.releaseId);
+        expect(started).toMatchObject({operationId:manifest.releaseId,state:{phase:'freeze',emergencyReleaseId:manifest.releaseId,expectedWorkerCount:0}});
+        expect(await switcher.startEmergencySwitch(manifest.releaseId)).toBeNull();
+        expect((await switcher.read())?.catalog.activeDatabaseId).toBe('source');
+        expect(await switcher.recordObservation(manifest.releaseId,{revision:started!.state.revision,type:'writes-frozen',observedDatabaseId:'source',workerCount:0})).toBeNull();
+        const [authorityAfter]=await control.$queryRaw<Array<{complete:boolean}>>`SELECT complete FROM mrnode_control.recovery_authority WHERE installation_id=${installationId}::uuid`;
+        expect(authorityAfter.complete).toBe(false);
+        const deployId='dep-synthetice123',serviceId='srv-emergencyfixture',artifact='1'.repeat(40),bootToken=randomBytes(32).toString('hex');
+        const bootstrapRegistry=new PostgresRuntimeBootstrap(switchOp,installationId),runtimeUrl=url(38533,runtimeRole,targetDatabase);
+        const bootEnv={NODE_ENV:'test' as const,RENDER:'true',RENDER_SERVICE_ID:serviceId,RENDER_INSTANCE_ID:'srv-emergencyfixture-newone',RENDER_GIT_COMMIT:artifact,MRNODE_RECOVERY_BOOTSTRAP_TOKEN:bootToken,DATABASE_URL:runtimeUrl,AUTH_SECRET:newAuthSecret};
+        const correctRequest=createRenderBootstrapRequest(bootEnv,installationId,manifest.releaseId)!;
+        let boot:Awaited<ReturnType<typeof issueRuntimeBootstrap>>=null;
+        for(const phase of ['freeze','activate-target','verify-target'] as const){
+            const state=(await switcher.read())?.operation?.state;expect(state?.phase).toBe(phase);
+            expect(advanceSwitch(state!,{revision:state!.revision,type:'failure'})?.phase).toBe('needs-recovery');
+            const result=await executeSwitchStep({registry:switcher,operationId:manifest.releaseId,revision:state!.revision,rollbackAuthorized:false,
+                verifyBeforeOpen:async()=>null,perform:async claim=>{
+                    if(phase==='activate-target'){
+                        expect(await bootstrapRegistry.reserve({claimId:claim.claimId,operationId:claim.operationId,targetId:reservation.targetEntryId,token:bootToken,serviceId,artifact,priorInstances:['srv-emergencyfixture-oldone']})).toBe(true);
+                        expect(await bootstrapRegistry.bindDeployment(claim.claimId,claim.operationId,deployId)).toBe(true);
+                    }
+                    if(phase==='verify-target'){
+                        const bootPrivate=provider.privateKey.export({type:'pkcs8',format:'pem'}).toString();
+                        const bootstrap=(request:typeof correctRequest)=>issueRuntimeBootstrap({registry:bootstrapRegistry,request,operatorPrivateKey:bootPrivate,
+                            expectedDatabaseBinding:async(_id,nonce)=>runtimeBindingForNonce(nonce,runtimeUrl),observe:async pending=>({deploymentId:deployId,serviceId,artifact,
+                                live:true,noCompetingDeployment:true,oldWritesClosed:await sourceFenced(),targetWritesClosed:true,workerCount:0,
+                                instances:[{id:request.instanceId,ready:true,createdAtMs:pending.created_at.getTime()+1}]})});
+                        const wrongRequest=createRenderBootstrapRequest({...bootEnv,AUTH_SECRET:oldAuthSecret},installationId,manifest.releaseId)!;
+                        expect(await bootstrap(wrongRequest)).toBeNull();
+                        boot=await bootstrap(correctRequest);expect(boot).toMatchObject({authSecretFingerprint:manifest.newAuthSecretFingerprint,deploymentId:deployId});
+                        expect(verifyRuntimeBootstrap({result:boot!,request:correctRequest,operatorPublicKey:provider.publicKey})).toBe(true);
+                        expect(await bootstrap(correctRequest)).toBeNull();
+                    }
+                    return {operationId:claim.operationId,claimId:claim.claimId,revision:claim.state.revision,phase:claim.state.phase,
+                        outcome:phase==='freeze'?'frozen':phase==='activate-target'?'deployed':'verified',observedDatabaseId:phase==='freeze'?'source':reservation.targetEntryId,
+                        deploymentId:phase==='freeze'?null:deployId,originalWritesClosed:await sourceFenced(),targetWritesClosed:true,workerCount:0};
+                }});
+            expect(result.status).toBe('advanced');
+        }
+        const openState=(await switcher.read())!.operation!.state;expect(openState.phase).toBe('open-target');
+        expect(await bootstrapRegistry.readBound(correctRequest)).toMatchObject({authSecretFingerprint:manifest.newAuthSecretFingerprint,revision:openState.revision});
+        expect(await switcher.verifyTargetAuthorizationAtOpen(manifest.releaseId,openState.revision)).toBe(false);
+        expect(await switcher.claimSwitchStep(manifest.releaseId,openState.revision)).toBeNull();
+        const observedDuringSwitch=()=>inspectEmergencyLaunchReadiness({db:target,readIndependentApprovals:()=>reapproval.verifiedSnapshot(restoreId,qr.claim_id,manifest.releaseId),
+            proveTarget:async()=>physical,signal:signaled});
+        const openReady=await observedDuringSwitch();expect(openReady).toMatchObject({approvalDigest:manifest.approvalDigest,runtimeStillClosed:true});
+        const publisher=new PostgresEmergencyOpenEvidence(releaseOp,installationId,provider.publicKey);
+        const openEvidence:EmergencyOpenProviderEvidence={installationId,releaseId:manifest.releaseId,restoreId,claimId:qr.claim_id,operationRevision:openState.revision,
+            deploymentId:deployId,sourceResource:manifest.sourceResource,targetResource:manifest.targetResource,sourceFenceDigest:manifest.sourceFenceDigest,approvalDigest:manifest.approvalDigest,
+            newAuthSecretFingerprint:authFingerprint(newAuthSecret),oldSourceWritesImpossible:true,targetPrivate:true,accessRechecked:true,actualSecretApplied:true,workersStopped:true,checkedAtMs:Date.now()};
+        const openSig=(e:EmergencyOpenProviderEvidence)=>sign(null,emergencyOpenEvidenceBytes(e),provider.privateKey).toString('base64');
+        const wrongSecret={...openEvidence,newAuthSecretFingerprint:manifest.oldAuthSecretFingerprint};
+        expect(await publisher.publish({evidence:wrongSecret,signature:openSig(wrongSecret),readiness:openReady!})).toBe(false);
+        expect(await publisher.publish({evidence:openEvidence,signature:openSig(openEvidence),readiness:openReady!})).toBe(true);
+        expect(await switcher.verifyTargetAuthorizationAtOpen(manifest.releaseId,openState.revision)).toBe(true);
+        const claimed=await switcher.claimSwitchStep(manifest.releaseId,openState.revision);expect(claimed).not.toBeNull();
+        expect(await switcher.claimSwitchStep(manifest.releaseId,openState.revision)).toBeNull();
+        const openClaim={...claimed!,operationId:manifest.releaseId};
+        // Merely claiming OPEN cannot mark it completed.
+        expect(await switcher.completeClaimedSwitchStep(manifest.releaseId,openClaim.claimId,{revision:openState.revision,type:'writes-enabled',observedDatabaseId:reservation.targetEntryId,workerCount:0},deployId)).toBeNull();
+        const freePort=async()=>{const probe=createNetServer();probe.listen(0,'127.0.0.1');await once(probe,'listening');const a=probe.address();if(!a||typeof a==='string')throw new Error('fixture port');const port=a.port;await new Promise<void>(resolve=>probe.close(()=>resolve()));return port;};
+        const localPort=await freePort(),publicPort=await freePort(),publicHost='127.0.0.1:'+publicPort,runtimePem=provider.publicKey.export({type:'spki',format:'pem'}).toString(),
+            runtimePrivate=provider.privateKey.export({type:'pkcs8',format:'pem'}).toString();
+        expect(()=>createRecoveryLaunchGate({scope:{installationId,operationId:manifest.releaseId,revision:openState.revision,deploymentId:deployId,databaseId:reservation.targetEntryId,authSecretFingerprint:manifest.newAuthSecretFingerprint},runtimeEnv:{NODE_ENV:'test',DATABASE_URL:runtimeUrl,AUTH_SECRET:oldAuthSecret},operatorPublicKey:runtimePem,launch:()=>true})).toThrow();
+        const gate=createRecoveryLaunchGate({scope:{installationId,operationId:manifest.releaseId,revision:openState.revision,deploymentId:deployId,databaseId:reservation.targetEntryId,authSecretFingerprint:manifest.newAuthSecretFingerprint},
+            runtimeEnv:{NODE_ENV:'test',PATH:process.env.PATH,DATABASE_URL:runtimeUrl,AUTH_SECRET:newAuthSecret},operatorPublicKey:runtimePem,
+            launch(env){expect(authFingerprint(env.AUTH_SECRET!)).toBe(manifest.newAuthSecretFingerprint);expect(env.MRNODE_RECOVERY_DISABLE_SCHEDULED_WORKERS).toBe('1');
+                return spawn(process.execPath,['-e',`require('node:http').createServer((_,r)=>r.end('synthetic emergency runtime')).listen(${localPort},'127.0.0.1')`],{stdio:'ignore',env:{NODE_ENV:'test',PATH:process.env.PATH}});}});
+        const exactTargetRole=async()=>{
+            const [r]=await target.$queryRaw<Array<{login:boolean;connect:boolean}>>`SELECT rolcanlogin AS login,has_database_privilege(${runtimeRole},current_database(),'CONNECT') AS connect FROM pg_roles WHERE rolname=${runtimeRole}`;
+            return r;
+        };
+        const privateReadiness=async()=>{
+            try{
+                if(!activeRuntime)return false;
+                const active=await activeRuntime.userCompany.findMany({where:{isActive:true},select:{userId:true,companyId:true,role:true}});
+                const [md]=await activeRuntime.declaration.findMany({select:{mrn:true}});
+                return active.length===1&&active[0].userId===u.id&&active[0].companyId===c.id&&active[0].role==='OWNER'&&md?.mrn==='SYNTHETIC-001'&&
+                    (await activeRuntime.user.count({where:{recoveryLockedAt:{not:null}}}))===1&&(await activeRuntime.company.count({where:{customsToken:{not:null}}}))===0;
+            }catch{return false;}
+        };
+        trafficGate=createRecoveryTrafficGate({challenge:gate.challenge,publicHost,publicProtocol:'http',localPort,operatorPublicKey:runtimePem,verifyPrivateReadiness:privateReadiness});
+        trafficGate.server.listen(publicPort,'127.0.0.1');await once(trafficGate.server,'listening');
+        expect((await fetch('http://'+publicHost+'/')).status).toBe(503);
+        const launch=await issueRuntimeLaunchPermit({registry:switcher,claim:openClaim,installationId,challenge:gate.challenge,expectedRuntimeUrl:runtimeUrl,operatorPrivateKey:runtimePrivate,
+            observe:async()=>{const b=await exactTargetRole();return {deploymentId:deployId,databaseId:reservation.targetEntryId,exclusiveDirectBinding:true,
+                accessVerified:await switcher.verifyTargetAuthorizationAtOpen(manifest.releaseId,openState.revision),oldRuntimeClosed:await sourceFenced(),targetRuntimeClosed:!b.login&&!b.connect,workerCount:0};},
+            openExactRuntimeRole:async()=>{ // privileged disposable local fixture only, real provider-specific role operator still required
+                expect(await sourceFenced()).toBe(true);
+                expect(await switcher.verifyTargetAuthorizationAtOpen(manifest.releaseId,openState.revision)).toBe(true);
+                await other.$executeRawUnsafe(`GRANT CONNECT ON DATABASE "${targetDatabase}" TO "${runtimeRole}"`);
+                await other.$executeRawUnsafe(`ALTER ROLE "${runtimeRole}" LOGIN`);
+            }});
+        expect(launch).not.toBeNull();
+        child=gate.release(launch!)!;expect(child).toBeTruthy();expect(gate.release(launch!)).toBeNull();
+        expect(trafficGate.attachChild(child)).toBe(true);
+        activeRuntime=client(38533,runtimeRole,targetDatabase);
+        expect(await privateReadiness()).toBe(true);
+        for(let n=0;n<50;n++){try{if((await fetch('http://127.0.0.1:'+localPort+'/')).ok)break;}catch{}await new Promise(resolve=>setTimeout(resolve,20));}
+        expect((await fetch('http://'+publicHost+'/')).status).toBe(503);
+        expect(await trafficGate.admit(launch!)).toBe(false);
+        const trafficPermit=await issueRuntimeTrafficPermit({registry:switcher,claim:openClaim,installationId,challenge:gate.challenge,expectedRuntimeUrl:runtimeUrl,operatorPrivateKey:runtimePrivate,
+            observe:async()=>{const b=await exactTargetRole();return {deploymentId:deployId,databaseId:reservation.targetEntryId,exclusiveDirectBinding:true,
+                accessVerified:await switcher.verifyTargetAuthorizationAtOpen(manifest.releaseId,openState.revision),oldRuntimeClosed:await sourceFenced(),targetRuntimeOpen:b.login&&b.connect,
+                privateRuntimeReady:await privateReadiness(),workerCount:0};}});
+        expect(trafficPermit).not.toBeNull();expect(await trafficGate.admit(trafficPermit!)).toBe(true);
+        expect(await trafficGate.admit(trafficPermit!)).toBe(false);
+        const live=await fetch('http://'+publicHost+'/');expect(live.status).toBe(200);expect(await live.text()).toBe('synthetic emergency runtime');
+        expect((await switcher.read())?.catalog.activeDatabaseId).toBe('source');
+        expect(await switcher.completeClaimedSwitchStep(manifest.releaseId,openClaim.claimId,{revision:openState.revision,type:'writes-enabled',observedDatabaseId:reservation.targetEntryId,workerCount:0},deployId)).toMatchObject({phase:'done',activeId:reservation.targetEntryId});
+        const final=await switcher.read();expect(final?.operation).toBeNull();expect(final?.catalog.activeDatabaseId).toBe(reservation.targetEntryId);
+        expect(final?.catalog.entries.find(e=>e.id==='source')).toMatchObject({state:'retired',retentionHold:true});
+        expect(await sourceFenced()).toBe(true);expect(await privateReadiness()).toBe(true);
+        const [promoted]=await control.$queryRaw<Array<{done:boolean}>>`SELECT emergency_promoted_at IS NOT NULL AS done FROM mrnode_control.restore_request WHERE restore_id=${restoreId}::uuid`;
+        expect(promoted.done).toBe(true);
+        const postLaunchBackup=await realFixtureArchive({role:runtimeRole,database:targetDatabase,backupDb:'qa_later_backup_'+suffix,folder:keyRoot!});
+        if(verifiedBackupDigest)expect(postLaunchBackup).toMatch(/^[a-f0-9]{64}$/);
+        await activeRuntime.$disconnect();activeRuntime=undefined;
+        await other.$executeRawUnsafe(`ALTER ROLE "${runtimeRole}" NOLOGIN`);
+        trafficGate.stop();await new Promise<void>(resolve=>trafficGate!.server.close(()=>resolve()));
+        if(child.exitCode===null){const ended=once(child,'exit');child.kill('SIGTERM');await ended;}child=undefined;
+
+    }finally{if(trafficGate){trafficGate.stop();trafficGate.server.close();}if(child&&child.exitCode===null)child.kill('SIGTERM');if(activeRuntime)await activeRuntime.$disconnect();if(keyRoot)await rm(keyRoot,{recursive:true,force:true});await Promise.allSettled([control,controlOp,offline,ordinary,reapprovalOp,releaseOp,switchOp,other,source,target,...(reopened?[reopened]:[])].map(x=>x.$disconnect()));}
+},45000);

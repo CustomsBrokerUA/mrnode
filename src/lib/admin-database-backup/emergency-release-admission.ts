@@ -96,8 +96,8 @@ export class PostgresEmergencyReleaseAdmission{
                 }
                 if(!s.approvals.some(a=>a.decision.kind==='owner-account'&&a.decision.accountId===owner.owner_id)||m.expiresAt<=Date.now())return null;
                 const digest=emergencyReleaseDigest(m);
-                const changed=await tx.$executeRaw`INSERT INTO mrnode_control.emergency_release(release_id,installation_id,restore_id,claim_id,catalog_revision,approval_digest,release_digest,provider_receipt_digest,manifest)
-                    VALUES(${m.releaseId}::uuid,${m.installationId}::uuid,${m.restoreId}::uuid,${m.claimId}::uuid,${m.catalogRevision},${m.approvalDigest},${digest},${providerReceipt},${JSON.stringify(m)}::jsonb)
+                const changed=await tx.$executeRaw`INSERT INTO mrnode_control.emergency_release(release_id,installation_id,restore_id,claim_id,catalog_revision,approval_digest,release_digest,provider_receipt_digest,provider_key_fingerprint,manifest)
+                    VALUES(${m.releaseId}::uuid,${m.installationId}::uuid,${m.restoreId}::uuid,${m.claimId}::uuid,${m.catalogRevision},${m.approvalDigest},${digest},${providerReceipt},${ownerRecoveryKeyFingerprint(provider)},${JSON.stringify(m)}::jsonb)
                     ON CONFLICT DO NOTHING`;
                 return changed===1?{releaseId:m.releaseId,releaseDigest:digest,state:'reserved' as const,requiresHostedLaunch:true as const,activeConnectionChanged:false as const}:null;
             });

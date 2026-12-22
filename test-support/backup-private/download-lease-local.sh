@@ -7,7 +7,7 @@ umask 077
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$repo"
 pg=${MRNODE_TEST_POSTGRES_BIN:-/usr/lib/postgresql/16/bin}
-for port in 38531 38532 38533; do
+for port in 38531 38532 38533 38535; do
     if timeout 1 bash -c "echo >/dev/tcp/127.0.0.1/$port" 2>/dev/null; then
         printf 'Synthetic test port %s already occupied; nothing started.\n' "$port" >&2
         exit 2
@@ -18,7 +18,7 @@ started=''
 cleanup(){ for inst in $started; do "$pg/pg_ctl" -D "$root/$inst" -m fast stop >/dev/null 2>&1 || true; done; rm -rf -- "$root"; }
 trap cleanup EXIT
 printf 'fixture-local-only\n' >"$root/pw"
-for inst in control source other; do
+for inst in control source other backup; do
   "$pg/initdb" -D "$root/$inst" -U qaprovision --pwfile="$root/pw" --auth-local=trust --auth-host=scram-sha-256 --no-locale >"$root/$inst-init.log"
 done
 rm "$root/pw"
@@ -80,6 +80,14 @@ GRANT UPDATE (revision) ON mrnode_control.registry TO qa_download;
 GRANT UPDATE (revision,catalog,operation_id,operation) ON mrnode_control.registry TO qa_switch;
 GRANT INSERT ON mrnode_control.switch_audit,mrnode_control.permanent_promotion_audit TO qa_switch;
 GRANT SELECT ON mrnode_control.recovery_observation TO qa_switch;
+GRANT SELECT ON mrnode_control.emergency_release,mrnode_control.emergency_release_open_observation,mrnode_control.emergency_reapproval,mrnode_control.owner_recovery_identity TO qa_switch;
+GRANT UPDATE(started_at,completed_at) ON mrnode_control.emergency_release TO qa_switch;
+GRANT UPDATE(emergency_promoted_at) ON mrnode_control.restore_request TO qa_switch;
+GRANT UPDATE(complete,coverage_mask,coverage_version) ON mrnode_control.recovery_authority TO qa_switch;
+GRANT SELECT ON mrnode_control.emergency_release_open_observation,mrnode_control.switch_step_claim TO qa_emergency_release;
+GRANT INSERT ON mrnode_control.emergency_release_open_observation TO qa_emergency_release;
+GRANT UPDATE(provider_receipt_digest,checked_at) ON mrnode_control.emergency_release_open_observation TO qa_emergency_release;
+
 GRANT SELECT,INSERT ON mrnode_control.switch_step_claim TO qa_switch;
 GRANT UPDATE(completed_at,deployment_id) ON mrnode_control.switch_step_claim TO qa_switch;
 GRANT SELECT,INSERT ON mrnode_control.runtime_launch_claim,mrnode_control.runtime_traffic_claim,mrnode_control.runtime_bootstrap TO qa_switch;
@@ -97,9 +105,9 @@ GRANT SELECT,INSERT ON mrnode_control.restore_request TO qa_restore_request;
 GRANT UPDATE(provision_started_at,target_resource,target_database,plan_expires_at,plan_issued_at,completed_at,candidate_revision,verification_epoch,verified_at,candidate_snapshot) ON mrnode_control.restore_request TO qa_restore_request;
 INSERT INTO mrnode_control.registry(installation_id,revision,catalog) VALUES ('1ff4eff6-e926-46c8-a967-5f6901de50b9',4,'{"revision":4,"activeDatabaseId":"source","entries":[{"id":"source","label":"Synthetic source","revision":4,"state":"active","managed":true,"retentionHold":false},{"id":"restored","label":"Synthetic target","revision":4,"state":"restored","managed":true,"retentionHold":false}]}');
 SQL
-for spec in control:38531 source:38532 other:38533; do
+for spec in control:38531 source:38532 other:38533 backup:38535; do
     inst=${spec%:*}; port=${spec#*:}
     "$pg/pg_ctl" -D "$root/$inst" -o "-h 127.0.0.1 -p $port -c unix_socket_directories=" -l "$root/$inst-server.log" -w start
     started="$inst $started"
 done
-env -i PATH="$PATH" HOME="$root" MRNODE_LOCAL_DOWNLOAD_LEASE_FIXTURE=1 timeout 35 node_modules/.bin/vitest run src/lib/admin-database-backup/download-lease.local.integration.test.ts src/lib/admin-database-backup/switch-operator.local.integration.test.ts src/lib/admin-database-backup/restore-upload-ticket.local.integration.test.ts src/lib/admin-database-backup/switch-admission.local.integration.test.ts src/lib/admin-database-backup/database-delete.local.integration.test.ts src/lib/admin-database-backup/offline-owner-recovery.local.integration.test.ts src/lib/admin-database-backup/runtime-bootstrap.local.integration.test.ts src/lib/admin-database-backup/emergency-quarantine.local.integration.test.ts
+env -i PATH="$PATH" HOME="$root" MRNODE_LOCAL_DOWNLOAD_LEASE_FIXTURE=1 MRNODE_TEST_PG_DUMP="$pg/pg_dump" MRNODE_TEST_PG_RESTORE="$pg/pg_restore" MRNODE_REQUIRE_PG_ARCHIVE_TEST="${MRNODE_REQUIRE_PG_ARCHIVE_TEST:-0}" timeout 50 node_modules/.bin/vitest run src/lib/admin-database-backup/download-lease.local.integration.test.ts src/lib/admin-database-backup/switch-operator.local.integration.test.ts src/lib/admin-database-backup/restore-upload-ticket.local.integration.test.ts src/lib/admin-database-backup/switch-admission.local.integration.test.ts src/lib/admin-database-backup/database-delete.local.integration.test.ts src/lib/admin-database-backup/offline-owner-recovery.local.integration.test.ts src/lib/admin-database-backup/runtime-bootstrap.local.integration.test.ts src/lib/admin-database-backup/emergency-quarantine.local.integration.test.ts src/lib/admin-database-backup/emergency-role-open.local.integration.test.ts

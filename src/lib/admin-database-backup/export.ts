@@ -120,8 +120,10 @@ export async function createEncryptedDatabaseBackup(
         const encrypted = join(dir, 'encrypted');
         if (signal.aborted) throw new DatabaseBackupError('unavailable');
         // Child env is deliberately explicit. Only pg_dump receives the database credentials.
+        // Exclude solely the operator-private recovery journal, independently retained
+        // in the control registry. All application data, schema and access locks remain.
         dump = spawn('/usr/bin/pg_dump', ['--format=custom', '--no-owner', '--no-privileges',
-            '--no-password', '--lock-wait-timeout=5s'], {
+            '--no-password', '--lock-wait-timeout=5s', '--exclude-schema=mrnode_recovery_quarantine'], {
             shell: false, cwd: dir, env: pgEnv, stdio: ['ignore', 'pipe', 'ignore'],
         });
         const dumpDone = success(dump);

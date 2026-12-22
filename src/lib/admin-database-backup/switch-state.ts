@@ -4,7 +4,7 @@
  * the browser is never allowed to submit these events itself.
  */
 type Phase = 'freeze' | 'activate-target' | 'verify-target' | 'open-target' | 'rollback' | 'verify-original' | 'open-original' | 'done' | 'rolled-back' | 'needs-recovery';
-export type SwitchState = { phase: Phase; originalId: string; targetId: string; revision: number; activeId: string; expectedWorkerCount: 0 | 1 };
+export type SwitchState = { phase: Phase; originalId: string; targetId: string; revision: number; activeId: string; expectedWorkerCount: 0 | 1; emergencyReleaseId?:string };
 export type DeploymentObservation = {
     revision: number;
     type: 'writes-frozen' | 'deployment-started' | 'healthy' | 'writes-enabled' | 'failure';
@@ -14,6 +14,7 @@ export type DeploymentObservation = {
 
 export function advanceSwitch(s: SwitchState, event: DeploymentObservation): SwitchState | null {
     if (event.revision !== s.revision || s.originalId === s.targetId || !Number.isSafeInteger(s.revision)
+        || (s.emergencyReleaseId && (s.expectedWorkerCount!==0||['rollback','verify-original','open-original','rolled-back'].includes(s.phase)))
         || (s.expectedWorkerCount !== 0 && s.expectedWorkerCount !== 1) || s.revision < 0 || s.revision >= Number.MAX_SAFE_INTEGER) return null;
     const move = (phase: Phase, activeId = s.activeId): SwitchState => ({ ...s, phase, activeId, revision: s.revision + 1 });
     if (s.phase === 'freeze' && event.type === 'writes-frozen'
@@ -23,6 +24,7 @@ export function advanceSwitch(s: SwitchState, event: DeploymentObservation): Swi
         && event.observedDatabaseId === s.targetId && event.workerCount === 0) return move('open-target', s.targetId);
     if (s.phase === 'open-target' && event.type === 'writes-enabled'
         && event.observedDatabaseId === s.targetId && event.workerCount === s.expectedWorkerCount) return move('done');
+    if(s.emergencyReleaseId&&event.type==='failure')return move('needs-recovery');
     if ((s.phase === 'activate-target' || s.phase === 'verify-target') && event.type === 'failure') return move('rollback');
     // Once writes might have reached a different DB, automatic rollback can lose those writes.
     if (s.phase === 'open-target' && event.type === 'failure') return move('needs-recovery');

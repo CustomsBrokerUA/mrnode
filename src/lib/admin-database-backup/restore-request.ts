@@ -35,7 +35,7 @@ export class PostgresRestoreRequests{
             const row=await lockBackupRegistryView(tx,this.installationId);
             if(!row||row.operation||row.catalog.revision!==row.revision||row.revision!==catalogRevision||
                 row.catalog.entries.some(entry=>entry.id===generated.targetEntryId||entry.state==='deleting'||entry.state==='restoring'))return null;
-            const [pending]=await tx.$queryRaw<Array<{n:number}>>`SELECT count(*)::int n FROM mrnode_control.restore_request WHERE installation_id=${this.installationId}::uuid AND completed_at IS NULL`;
+            const [pending]=await tx.$queryRaw<Array<{n:number}>>`SELECT count(*)::int n FROM mrnode_control.restore_request WHERE installation_id=${this.installationId}::uuid AND completed_at IS NULL AND emergency_promoted_at IS NULL`;
             if(pending?.n!==0)return null;
             const [ticket]=await tx.$queryRaw<Array<{digest:string}>>`
                 SELECT ciphertext_sha256 AS digest FROM mrnode_control.restore_upload_ticket

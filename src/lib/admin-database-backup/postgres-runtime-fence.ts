@@ -63,11 +63,12 @@ function createRoleGuard(input:RoleInput){
                 return row.canLogin===true && row.sessions===0 && row.prepared===0;
             }catch{return false;}
         },
-        async openAfterAuthorization(authorize:()=>Promise<boolean>):Promise<void>{
+        async openAfterAuthorization(authorize:()=>Promise<boolean>,beforeEnableLogin?:()=>Promise<void>):Promise<void>{
             try{
                 requireValue(closed(await observe()));
                 requireValue(await authorize()===true);
                 requireValue(closed(await observe()));
+                if(beforeEnableLogin){await beforeEnableLogin();requireValue(closed(await observe()));}
                 // Never accept arbitrary roles or SQL. Caller owns the durable
                 // exclusive OPEN claim, has reserved one runtime launch and
                 // guarantees no concurrent provider or role mutation.
@@ -123,6 +124,47 @@ export function createPostgresRuntimeOpening(input:RoleInput & {authorizeOpening
             if(attempted)throw unavailable();
             attempted=true;
             await guard.openAfterAuthorization(input.authorizeOpening);
+        },
+    };
+}
+
+/** Emergency quarantine revokes CONNECT as well as LOGIN. Only the exact
+ * independently authorized, non-superuser DB owner may restore CONNECT for
+ * the dedicated target runtime role after the durable release claim. The
+ * restore role and PUBLIC stay closed. A partial effect cannot auto-retry. */
+export function createEmergencyPostgresRuntimeOpening(input:RoleInput&{
+    databaseName:string;restoreRole:string;authorizeOpening():Promise<boolean>;
+}){
+    const {databaseName,restoreRole,runtimeRole,operatorRole,control}=input;
+    requireValue(/^mrnode_restore_[a-f0-9]{16}$/.test(databaseName)&&restoreRole==='mrnode_restore_role_'+databaseName.slice('mrnode_restore_'.length)&&
+        identifier.test(restoreRole)&&new Set([restoreRole,runtimeRole,operatorRole]).size===3);
+    const guard=createRoleGuard(input);let attempted=false;
+    async function network(expectedRuntimeConnect:boolean){
+        requireValue(await input.attest(input.databaseId)===true);
+        const [r]=await control.$queryRaw<Array<{database:string;actor:string;owner:string;public_connect:boolean;runtime_connect:boolean;restore_connect:boolean;restore_closed:boolean;restore_ordinary:boolean;sessions:number;prepared:number}>>`
+            SELECT current_database() AS database,current_user AS actor,pg_get_userbyid(d.datdba) AS owner,
+                EXISTS(SELECT 1 FROM aclexplode(COALESCE(d.datacl,acldefault('d',d.datdba))) a WHERE a.grantee=0 AND a.privilege_type='CONNECT') AS public_connect,
+                has_database_privilege(${runtimeRole},current_database(),'CONNECT') AS runtime_connect,has_database_privilege(${restoreRole},current_database(),'CONNECT') AS restore_connect,
+                NOT r.rolcanlogin AS restore_closed,NOT(r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication OR r.rolbypassrls) AS restore_ordinary,
+                (SELECT count(*)::int FROM pg_stat_activity WHERE usename=${restoreRole}) AS sessions,
+                (SELECT count(*)::int FROM pg_prepared_xacts WHERE owner=${restoreRole}) AS prepared
+            FROM pg_database d JOIN pg_roles r ON r.rolname=${restoreRole} WHERE d.datname=current_database()`;
+        return !!r&&r.database===databaseName&&r.actor===operatorRole&&r.owner===operatorRole&&!r.public_connect&&r.runtime_connect===expectedRuntimeConnect&&
+            !r.restore_connect&&r.restore_closed&&r.restore_ordinary&&r.sessions===0&&r.prepared===0;
+    }
+    return {
+        async isOpenBeforeLaunch(){try{return await guard.isOpenBeforeLaunch()&&await network(true);}catch{return false;}},
+        async openOnce(){
+            if(attempted)throw unavailable();attempted=true;
+            try{
+                requireValue(await network(false)&&await guard.isClosed());
+                await guard.openAfterAuthorization(async()=>await network(false)&&await input.authorizeOpening()===true,async()=>{
+                    requireValue(await network(false));
+                    await control.$executeRawUnsafe('GRANT CONNECT ON DATABASE "'+databaseName+'" TO "'+runtimeRole+'"');
+                    requireValue(await network(true));
+                });
+                requireValue(await network(true)&&await guard.isOpenBeforeLaunch());
+            }catch{throw unavailable();}
         },
     };
 }

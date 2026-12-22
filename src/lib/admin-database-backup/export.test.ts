@@ -75,6 +75,7 @@ describe('encrypted operator database backup', () => {
         expect(spawnMock.mock.calls.map(call => call[0])).toEqual(['/usr/bin/pg_dump', '/usr/bin/age']);
         const [pg, age] = spawnMock.mock.calls;
         expect(pg?.[1]).toContain('--format=custom');
+        expect(pg?.[1]).toContain('--exclude-schema=mrnode_recovery_quarantine');
         expect(JSON.stringify(pg?.[1])).not.toContain('DEMO_SECRET');
         expect(pg?.[2]).toMatchObject({ shell: false, env: {
             PGPASSWORD: 'DEMO_SECRET/123', PGSSLROOTCERT: 'system', PGSSLMODE: 'verify-full',

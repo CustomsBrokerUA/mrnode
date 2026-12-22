@@ -8,9 +8,9 @@ import type { RecoveryLaunchChallenge, RecoveryLaunchPermit } from './runtime-la
  * public traffic. The independent operator signs only after checking the
  * live runtime and exact opened role, not the maintenance health endpoint. */
 export function recoveryTrafficPermitBytes(challenge:RecoveryLaunchChallenge,expiresAt:number):Buffer {
-    return Buffer.from(JSON.stringify(['MRNODE_RECOVERY_TRAFFIC_V1',challenge.installationId,
+    return Buffer.from(JSON.stringify([challenge.authSecretFingerprint?'MRNODE_EMERGENCY_RECOVERY_TRAFFIC_V1':'MRNODE_RECOVERY_TRAFFIC_V1',challenge.installationId,
         challenge.operationId,challenge.revision,challenge.deploymentId,challenge.databaseId,
-        challenge.nonce,challenge.databaseBinding,expiresAt]),'utf8');
+        challenge.nonce,challenge.databaseBinding,...(challenge.authSecretFingerprint?[challenge.authSecretFingerprint]:[]),expiresAt]),'utf8');
 }
 
 const healthPath='/__mrnode_recovery_health';
