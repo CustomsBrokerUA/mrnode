@@ -5,6 +5,7 @@ import { PostgresControlRegistry } from './control-registry';
 import { executeSwitchStep, type SwitchStepReceipt } from './switch-operator';
 import { createRecoveryLaunchGate } from './runtime-launch-gate';
 import { issueRuntimeLaunchPermit } from './runtime-release-authority';
+import {issueRuntimeTrafficPermit} from './runtime-traffic-authority';
 import { createPostgresRuntimeFence,createPostgresRuntimeOpening } from './postgres-runtime-fence';
 
 const enabled = process.env.MRNODE_LOCAL_DOWNLOAD_LEASE_FIXTURE === '1';
@@ -24,7 +25,7 @@ const receipt = (claim: Claim, change: Partial<SwitchStepReceipt> = {}): SwitchS
 it.runIf(enabled)('claims exact switch steps durably and stops on stale or unknown provider receipts', async () => {
     const admin = client('qaprovision'), one = client('qa_switch'), two = client('qa_switch');
     try {
-        async function fixture() {
+        async function fixture(expectedWorkerCount:0|1=1) {
             const id = randomUUID();
             const catalog = {revision:0,activeDatabaseId:'old',entries:[
                 {id:'old',label:'Fictional old',revision:0,state:'active',managed:true,retentionHold:false},
@@ -34,7 +35,7 @@ it.runIf(enabled)('claims exact switch steps durably and stops on stale or unkno
             const a = new PostgresControlRegistry(one,id), b = new PostgresControlRegistry(two,id);
             const start = await a.startSwitch({
                 intent:{fromId:'old',toId:'new',toRevision:0,catalogRevision:0,confirmation:'new'},
-                authorizedOwner:true,reauthenticated:true,deploymentSupported:true,expectedWorkerCount:1,
+                authorizedOwner:true,reauthenticated:true,deploymentSupported:true,expectedWorkerCount,
                 currentRecovery:{databaseId:'old',databaseRevision:0,checkedAtMs:Date.now(),downloadable:true,testedRestoration:true},
                 targetVerification:{databaseId:'new',databaseRevision:0,checkedAtMs:Date.now(),isolated:true,schemaCompatible:true,backgroundSyncDisabled:true},
             });
@@ -105,7 +106,7 @@ it.runIf(enabled)('claims exact switch steps durably and stops on stale or unkno
         expect(neverOpen).not.toHaveBeenCalled();
         expect(await lostFence.step(4)).toEqual({status:'not-claimed'});
 
-        const launchFixture=await fixture();
+        const launchFixture=await fixture(0);
         await launchFixture.step(1); await launchFixture.step(2); await launchFixture.step(3);
         // Two actual disposable physical PostgreSQL instances, in addition
         // to the independent registry above. No shared runtime connection.
@@ -185,6 +186,21 @@ it.runIf(enabled)('claims exact switch steps durably and stops on stale or unkno
                 expect(await sourceFence.isClosed()).toBe(true);
                 expect(await cp[0].$queryRaw`SELECT * FROM launch_probe`).toEqual([]);
                 expect(await cp[1].$queryRaw`SELECT * FROM launch_probe`).toEqual([{n:7}]);
+                // Positive fixture-only readiness after the independently
+                // opened target writes. Reserve exactly one traffic permit
+                // across two control clients; never repeat on lost response.
+                const selected=index===0?gate:second;
+                const trafficConfig={claim,installationId:launchFixture.id,challenge:selected.challenge,
+                    expectedRuntimeUrl:runtimeEnv.DATABASE_URL!,
+                    operatorPrivateKey:privateKey.export({type:'pkcs8',format:'pem'}).toString(),
+                    observe:async()=>({deploymentId:'fixture-deploy-new',databaseId:'new',exclusiveDirectBinding:true,
+                        accessVerified:true,oldRuntimeClosed:await sourceFence.isClosed(),targetRuntimeOpen:await opening.isOpenBeforeLaunch(),
+                        privateRuntimeReady:true,workerCount:0})};
+                const grants=await Promise.all([
+                    issueRuntimeTrafficPermit({...trafficConfig,registry:launchFixture.a}),
+                    issueRuntimeTrafficPermit({...trafficConfig,registry:launchFixture.b}),
+                ]);
+                expect(grants.filter(Boolean)).toHaveLength(1);
                 await expect(opening.openOnce()).rejects.toThrow();
                 provenInside=true;
                 // No completion receipt: worker/public opening isn't

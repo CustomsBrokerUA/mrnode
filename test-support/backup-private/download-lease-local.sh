@@ -31,6 +31,7 @@ done
 sed '/^[[:space:]]*$/d' ops/database-control/001_registry.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/006_switch_step_claims.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/007_runtime_launch_claims.sql | run control qa_control
+sed '/^[[:space:]]*$/d' ops/database-control/012_runtime_traffic_claims.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/008_restore_upload_tickets.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/009_restore_requests.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/004_recovery_authority.sql | run control qa_control
@@ -49,7 +50,7 @@ GRANT UPDATE (revision,catalog,operation_id,operation) ON mrnode_control.registr
 GRANT INSERT ON mrnode_control.switch_audit TO qa_switch;
 GRANT SELECT,INSERT ON mrnode_control.switch_step_claim TO qa_switch;
 GRANT UPDATE(completed_at,deployment_id) ON mrnode_control.switch_step_claim TO qa_switch;
-GRANT SELECT,INSERT ON mrnode_control.runtime_launch_claim TO qa_switch;
+GRANT SELECT,INSERT ON mrnode_control.runtime_launch_claim,mrnode_control.runtime_traffic_claim TO qa_switch;
 GRANT USAGE ON SCHEMA mrnode_control TO qa_upload;
 GRANT SELECT ON mrnode_control.registry TO qa_upload;
 GRANT UPDATE(revision) ON mrnode_control.registry TO qa_upload;

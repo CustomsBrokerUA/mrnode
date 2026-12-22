@@ -82,7 +82,7 @@ export class PostgresRestoreRequests{
             !resource.test(targetResource)||targetDatabase!==names(r.restoreId).targetDatabase||
             !Number.isFinite(expiresAt.getTime())||expiresAt.getTime()<=Date.now()||expiresAt.getTime()-Date.now()>15*60*1000)return false;
         try{return await this.control.$transaction(async tx=>{
-            const row=await lockBackupRegistryView(tx,this.installationId);
+            const row=await lockBackupRegistryView(tx,this.installationId,true);
             if(!row||row.operation||row.revision!==r.catalogRevision||row.catalog.revision!==r.catalogRevision||
                 row.catalog.activeDatabaseId!==r.sourceEntryId)return false;
             const changed=await tx.$executeRaw`

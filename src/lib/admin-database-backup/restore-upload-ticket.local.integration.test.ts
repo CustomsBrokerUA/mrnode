@@ -51,16 +51,30 @@ it.runIf(enabled)('uses independent DB to issue/claim one owner upload, denies s
         expect(reservations.filter(Boolean)).toHaveLength(1);
         const reservation=reservations.find(Boolean)!;
         const archive=generateKeyPairSync('ed25519'),operator=generateKeyPairSync('ed25519');
-        const provision=vi.fn(async()=>({
+        let releaseLock:()=>void=()=>{};
+        const lockHeld=new Promise<void>(resolve=>{releaseLock=resolve;});
+        let locked!:()=>void;
+        const gotLock=new Promise<void>(resolve=>{locked=resolve;});
+        let locker:Promise<unknown>|undefined;
+        const provision=vi.fn(async()=>{
+            // Simulate a late losing request holding the registry row for a
+            // short bounded period just as the winner tries to publish.
+            locker=admin.$transaction(async tx=>{
+                await tx.$queryRaw`SELECT revision FROM mrnode_control.registry WHERE installation_id=${installation}::uuid FOR UPDATE`;
+                locked();await lockHeld;
+            });
+            await gotLock;
+            setTimeout(releaseLock,100);
+            return {
             resource:'fixture-restored-physical',url:`postgresql://${reservation.targetRole}:fictional-temporary@target.invalid/${reservation.targetDatabase}?sslmode=verify-full`,
             database:reservation.targetDatabase,role:reservation.targetRole,caSha256:'f'.repeat(64),
             sourceResource:'fixture-source-physical',sourceHost:'source.invalid',physicalSeparation:true as const,empty:true as const,
             runtimeLoginClosed:true as const,restoreRoleRestricted:true as const,roleExpiresAtMs:Date.now()+120000,
-        }));
+        };});
         const options={reservation,operatorPrivateKey:operator.privateKey.export({type:'pkcs8',format:'pem'}).toString(),
             trustedArchiveSigner:archive.publicKey,provisionAndVerifyTarget:provision};
         const plans=await Promise.all([issueOfflineRestorePlan({...options,registry:ra}),issueOfflineRestorePlan({...options,registry:rb})]);
-        expect(plans.filter(Boolean)).toHaveLength(1);expect(provision).toHaveBeenCalledOnce();
+        await locker;expect(plans.filter(Boolean)).toHaveLength(1);expect(provision).toHaveBeenCalledOnce();
         expect(verifyOfflineRestorePlan(plans.find(Boolean),operator.publicKey,archive.publicKey).target.database).toBe(reservation.targetDatabase);
         const stored=await admin.$queryRaw<Array<{resource:string;started:boolean;issued:boolean}>>`
             SELECT target_resource AS resource,provision_started_at IS NOT NULL AS started,plan_issued_at IS NOT NULL AS issued

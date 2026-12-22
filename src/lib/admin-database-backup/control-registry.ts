@@ -76,8 +76,14 @@ function decode(row: RawRow | undefined): RegistryView | null {
 /** Exclusive read for a backup, sharing the switch/promotion registry row.
  * NOWAIT rejects competing operations instead of accumulating export requests.
  * Only an independent control database client may be used. */
-export async function lockBackupRegistryView(tx: Prisma.TransactionClient, installationId: string) {
-    const rows = await tx.$queryRaw<RawRow[]>`
+export async function lockBackupRegistryView(tx: Prisma.TransactionClient, installationId: string, waitForPriorClaim=false) {
+    // Only post-provision issuance may wait on the bounded DB transaction:
+    // a racing losing claimant can briefly lock the row after the winner
+    // provisioned its target. Still revalidate all revisions before commit.
+    const rows = waitForPriorClaim?await tx.$queryRaw<RawRow[]>`
+        SELECT revision, catalog, operation_id, operation
+        FROM mrnode_control.registry WHERE installation_id = ${installationId}::uuid FOR UPDATE
+    `:await tx.$queryRaw<RawRow[]>`
         SELECT revision, catalog, operation_id, operation
         FROM mrnode_control.registry WHERE installation_id = ${installationId}::uuid FOR UPDATE NOWAIT
     `;
@@ -382,6 +388,29 @@ export class PostgresControlRegistry {
             `;
             return inserted === 1;
         });
+    }
+
+    /** Commit one separate public traffic grant after an exact launch claim.
+     * No timeout takeover; a lost permit may already have opened traffic. */
+    async reserveRuntimeTraffic(claimId:string,c:RecoveryLaunchChallenge):Promise<boolean>{
+        if(!z.uuid().safeParse(claimId).success||!c||c.installationId!==this.installationId||!z.uuid().safeParse(c.operationId).success||
+            !rev.safeParse(c.revision).success||!/^[a-f0-9]{64}$/.test(c.nonce)||!/^[a-f0-9]{64}$/.test(c.databaseBinding))return false;
+        try{return await this.control.$transaction(async tx=>{
+            const row=await this.lock(tx);
+            if(!row?.operation||row.operation.id!==c.operationId||row.revision!==c.revision)return false;
+            const state=row.operation.state;
+            if(!['open-target','open-original'].includes(state.phase)||state.activeId!==c.databaseId)return false;
+            const inserted=await tx.$executeRaw`
+                INSERT INTO mrnode_control.runtime_traffic_claim(claim_id)
+                SELECT lc.claim_id FROM mrnode_control.runtime_launch_claim lc
+                JOIN mrnode_control.switch_step_claim sc ON sc.claim_id=lc.claim_id
+                WHERE lc.claim_id=${claimId}::uuid AND sc.installation_id=${this.installationId}::uuid
+                  AND sc.operation_id=${c.operationId}::uuid AND sc.revision=${c.revision} AND sc.phase=${state.phase}
+                  AND sc.completed_at IS NULL AND lc.nonce=${c.nonce} AND lc.deployment_id=${c.deploymentId} AND lc.database_id=${c.databaseId}
+                ON CONFLICT DO NOTHING
+            `;
+            return inserted===1;
+        });}catch{return false;}
     }
 
     /** Record only the exact completed claim, atomically with the registry/audit.
