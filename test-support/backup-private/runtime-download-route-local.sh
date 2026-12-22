@@ -34,8 +34,6 @@ printf 'CREATE DATABASE qa_control;\n' | run control postgres
 run source qa_application <<'SQL'
 CREATE ROLE qa_download_app LOGIN PASSWORD 'fixture-local-only';
 CREATE ROLE qa_download_reader LOGIN PASSWORD 'fixture-local-only';
-CREATE TABLE fictional_records (id int PRIMARY KEY,note text);
-INSERT INTO fictional_records VALUES(1,'fictional-secret-marker');
 GRANT USAGE ON SCHEMA public TO qa_download_app,qa_download_reader;
 SQL
 sed '/^[[:space:]]*$/d' ops/database-control/001_registry.sql | run control qa_control
@@ -78,6 +76,8 @@ env -i PATH="$PATH" HOME="$root" DATABASE_URL="postgresql://qaprovision:fixture-
     node_modules/.bin/prisma migrate deploy >"$root/migrations.log"
 env -i PATH="$PATH" HOME="$root" PGHOST=localhost PGPORT=38543 PGDATABASE=qa_application PGUSER=qaprovision PGPASSWORD=fixture-local-only \
     PGSSLMODE=verify-full PGSSLROOTCERT="$root/fixture.crt" /usr/bin/psql -X -v ON_ERROR_STOP=1 -q <<'SQL'
+CREATE TABLE fictional_records (id int PRIMARY KEY,note text);
+INSERT INTO fictional_records VALUES(1,'fictional-secret-marker');
 GRANT SELECT ON "User" TO qa_download_app;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO qa_download_reader;
 GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO qa_download_reader;
