@@ -34,6 +34,7 @@ sed '/^[[:space:]]*$/d' ops/database-control/007_runtime_launch_claims.sql | run
 sed '/^[[:space:]]*$/d' ops/database-control/008_restore_upload_tickets.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/009_restore_requests.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/004_recovery_authority.sql | run control qa_control
+sed '/^[[:space:]]*$/d' ops/database-control/011_switch_preflight.sql | run control qa_control
 run control qa_control <<'SQL'
 CREATE ROLE qa_download LOGIN PASSWORD 'fixture-local-only';
 CREATE ROLE qa_reader LOGIN PASSWORD 'fixture-local-only';
@@ -42,6 +43,7 @@ CREATE ROLE qa_upload LOGIN PASSWORD 'fixture-local-only';
 CREATE ROLE qa_restore_request LOGIN PASSWORD 'fixture-local-only';
 GRANT USAGE ON SCHEMA mrnode_control TO qa_download,qa_reader,qa_switch;
 GRANT SELECT ON mrnode_control.registry TO qa_download,qa_reader,qa_switch;
+GRANT SELECT ON mrnode_control.restore_request,mrnode_control.recovery_authority,mrnode_control.switch_preflight TO qa_switch;
 GRANT UPDATE (revision) ON mrnode_control.registry TO qa_download;
 GRANT UPDATE (revision,catalog,operation_id,operation) ON mrnode_control.registry TO qa_switch;
 GRANT INSERT ON mrnode_control.switch_audit TO qa_switch;
@@ -66,4 +68,4 @@ for spec in control:38531 source:38532 other:38533; do
     "$pg/pg_ctl" -D "$root/$inst" -o "-h 127.0.0.1 -p $port -c unix_socket_directories=" -l "$root/$inst-server.log" -w start
     started="$inst $started"
 done
-env -i PATH="$PATH" HOME="$root" MRNODE_LOCAL_DOWNLOAD_LEASE_FIXTURE=1 timeout 35 node_modules/.bin/vitest run src/lib/admin-database-backup/download-lease.local.integration.test.ts src/lib/admin-database-backup/switch-operator.local.integration.test.ts src/lib/admin-database-backup/restore-upload-ticket.local.integration.test.ts
+env -i PATH="$PATH" HOME="$root" MRNODE_LOCAL_DOWNLOAD_LEASE_FIXTURE=1 timeout 35 node_modules/.bin/vitest run src/lib/admin-database-backup/download-lease.local.integration.test.ts src/lib/admin-database-backup/switch-operator.local.integration.test.ts src/lib/admin-database-backup/restore-upload-ticket.local.integration.test.ts src/lib/admin-database-backup/switch-admission.local.integration.test.ts

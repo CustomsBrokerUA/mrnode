@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { PrismaClient, Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { decideDatabaseSwitch, planPermanentPromotion, type DatabaseCatalog, type SwitchDecision, type IndependentRecoveryProof, type PermanentPromotionIntent, type PermanentPromotionDecision } from './catalog-policy';
-import { bindVerifiedRecovery, type AccessSnapshot } from './recovery-access';
+import { bindVerifiedRecovery, compareRecoveryAccess, type AccessSnapshot } from './recovery-access';
 import { isRecoveryCoverageComplete } from './recovery-coverage';
 import { advanceSwitch, type DeploymentObservation, type SwitchState } from './switch-state';
 import type { RecoveryLaunchChallenge } from './runtime-launch-gate';
@@ -228,6 +228,54 @@ export class PostgresControlRegistry {
             await this.write(tx, row, row.catalog, operationId, state, false);
             return { decision, operationId, state };
         });
+    }
+
+    /** Actual admission path: read the exact independent proof and current
+     * authorization under the registry/authority locks. No browser-supplied
+     * attestation and no provider action here. The external operator still
+     * reobserves both fences and access before opening writes. */
+    async startSwitchWithAuthority(input:Pick<TrustedSwitchInput,'intent'|'authorizedOwner'|'reauthenticated'|'deploymentSupported'|'expectedWorkerCount'>):Promise<
+        {decision:Exclude<SwitchDecision,'ready'>}|{decision:'ready';operationId:string;state:SwitchState}
+    >{
+        if(input.authorizedOwner!==true||input.reauthenticated!==true||input.deploymentSupported!==true||
+            !intentSchema.safeParse(input.intent).success||!workerCount.safeParse(input.expectedWorkerCount).success)return {decision:'unavailable'};
+        try{return await this.control.$transaction(async tx=>{
+            const row=await this.lock(tx);
+            if(!row||row.operation||row.revision!==row.catalog.revision||row.revision>=2147483631)return {decision:'unavailable'};
+            const {intent}=input;
+            if(intent.catalogRevision!==row.revision||intent.fromId!==row.catalog.activeDatabaseId)return {decision:'stale'};
+            const active=row.catalog.entries.find(e=>e.id===intent.fromId);
+            if(!active||!active.managed)return {decision:'unavailable'};
+            // Recovery reservation and switch cannot overlap.
+            const [pending]=await tx.$queryRaw<Array<{n:number}>>`SELECT count(*)::int n FROM mrnode_control.restore_request WHERE installation_id=${this.installationId}::uuid AND completed_at IS NULL`;
+            if(pending?.n!==0)return {decision:'unavailable'};
+            await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${this.installationId}::text,31991::bigint))) AS recovery_lease`;
+            const [authority]=await tx.$queryRaw<Array<{access_epoch:number;complete:boolean;coverage_version:string|null;coverage_mask:number;snapshot:AccessSnapshot}>>`
+                SELECT access_epoch,complete,coverage_version,coverage_mask,snapshot FROM mrnode_control.recovery_authority WHERE installation_id=${this.installationId}::uuid
+            `;
+            if(!authority?.complete||!isRecoveryCoverageComplete(authority.coverage_version,authority.coverage_mask))return {decision:'needs-verified-restore'};
+            const [proof]=await tx.$queryRaw<Array<{source_recovery_checked_at:Date;target_checked_at:Date;source_archive_downloadable:boolean;source_archive_restored_separately:boolean;
+                target_isolated:boolean;target_schema_compatible:boolean;target_background_disabled:boolean;access_epoch:number;target_snapshot:AccessSnapshot}>>`
+                SELECT source_recovery_checked_at,target_checked_at,source_archive_downloadable,source_archive_restored_separately,
+                    target_isolated,target_schema_compatible,target_background_disabled,access_epoch,target_snapshot
+                FROM mrnode_control.switch_preflight WHERE installation_id=${this.installationId}::uuid AND catalog_revision=${row.revision}
+                  AND source_id=${active.id} AND source_revision=${active.revision} AND target_id=${intent.toId} AND target_revision=${intent.toRevision}
+            `;
+            if(!proof||!proof.source_archive_downloadable||!proof.source_archive_restored_separately)return {decision:'needs-recovery-point'};
+            if(proof.access_epoch!==authority.access_epoch||compareRecoveryAccess(proof.target_snapshot,{
+                snapshot:authority.snapshot,epoch:authority.access_epoch,complete:true,independentlyCollected:true},authority.access_epoch)!=='ready')return {decision:'needs-verified-restore'};
+            const decision=decideDatabaseSwitch({...input,catalog:row.catalog,operationInProgress:false,
+                currentRecovery:{databaseId:active.id,databaseRevision:active.revision,checkedAtMs:proof.source_recovery_checked_at.getTime(),
+                    downloadable:proof.source_archive_downloadable,testedRestoration:proof.source_archive_restored_separately},
+                targetVerification:{databaseId:intent.toId,databaseRevision:intent.toRevision,checkedAtMs:proof.target_checked_at.getTime(),
+                    isolated:proof.target_isolated,schemaCompatible:proof.target_schema_compatible,backgroundSyncDisabled:proof.target_background_disabled},
+                nowMs:Date.now(),freshnessMs:30*60*1000});
+            if(decision!=='ready')return {decision};
+            const operationId=randomUUID(),state:SwitchState={phase:'freeze',revision:row.revision+1,
+                originalId:active.id,activeId:active.id,targetId:intent.toId,expectedWorkerCount:input.expectedWorkerCount};
+            await this.write(tx,row,row.catalog,operationId,state,false);
+            return {decision,operationId,state};
+        });}catch{return {decision:'unavailable'};}
     }
 
     /** Durably claim one exact audited step. No time-based expiry or takeover:

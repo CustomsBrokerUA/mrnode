@@ -20,6 +20,8 @@ import {PostgresRestoreRequests,type RestoreReservation,type RestoredCandidateOb
 import {issueOfflineRestorePlan} from './restore-plan-authority';
 import {createRestorePlanOperatorHandler} from './restore-plan-transport';
 import {createRestoreVerifyOperatorHandler} from './restore-verify-transport';
+import {createSwitchAdmissionOperatorHandler} from './switch-admission-transport';
+import {createSwitchAdmissionAuthority} from './switch-admission-authority';
 import {verifyAndRegisterRestoredCandidate} from './restore-verify-authority';
 import {restoreVerifiedDatabaseBackup} from '../../../scripts/restore-verified-database-backup.mjs';
 import {ALL_RECOVERY_COVERAGE,RECOVERY_COVERAGE_VERSION} from './recovery-coverage';
@@ -43,6 +45,7 @@ it.runIf(enabled)('real owner route, HTTPS independent proof, PostgreSQL lease, 
     const proofRead=new PrismaClient({datasources:{db:{url:make('qa_download_control_read','control')}}});
     const restoreRegistryClient=new PrismaClient({datasources:{db:{url:make('qa_restore_request','control')}}});
     const targetUrl=(database:string)=>`postgresql://qaprovision:fixture-local-only@127.0.0.1:38546/${database}?sslmode=require&sslaccept=strict&sslcert=${ca}`;
+    const switchClient=new PrismaClient({datasources:{db:{url:make('qa_switch_admission','control')}}});
     const targetOperator=new PrismaClient({datasources:{db:{url:targetUrl('postgres')}}});
     let restored:PrismaClient|null=null;
     const owner={id:'fixture-owner',email:'owner@example.invalid'};
@@ -125,13 +128,16 @@ it.runIf(enabled)('real owner route, HTTPS independent proof, PostgreSQL lease, 
         const verifyHandler=createRestoreVerifyOperatorHandler({installationId:installation,callerToken:verifyToken,
             verify:(reservation,signal)=>verifyAndRegisterRestoredCandidate({registry:requestStore,reservation,signal,
                 observe:async(target,r,cancel)=>verifyObserver?verifyObserver(target,r,cancel):null})});
+        const switchToken='synthetic-only-switch-caller-token-0123456789';
+        const switchHandler=createSwitchAdmissionOperatorHandler({installationId:installation,callerToken:switchToken,
+            admit:createSwitchAdmissionAuthority({registry:new PostgresControlRegistry(switchClient,installation),deploymentSupported:true,expectedWorkerCount:0})});
         server=createServer({key:await readFile(join(root,'fixture.key')),cert:await readFile(ca)},async(req,res)=>{
             try{
                 const headers=new Headers();
                 for(const [key,value] of Object.entries(req.headers))if(typeof value==='string')headers.set(key,value);
                 const webRequest=new Request('https://127.0.0.1:38545'+req.url,{method:req.method,headers,
                     body:Readable.toWeb(req) as unknown as ReadableStream<Uint8Array>,duplex:'half'} as RequestInit&{duplex:'half'});
-                const response=req.url==='/internal/mrnode/restore-verify'?await verifyHandler(webRequest):req.url==='/internal/mrnode/restore-plan'?await planHandler(webRequest):req.url?.startsWith('/internal/mrnode/restore-')?
+                const response=req.url==='/internal/mrnode/switch-admit'?await switchHandler(webRequest):req.url==='/internal/mrnode/restore-verify'?await verifyHandler(webRequest):req.url==='/internal/mrnode/restore-plan'?await planHandler(webRequest):req.url?.startsWith('/internal/mrnode/restore-')?
                     await stageOperator!.handle(webRequest):await proofHandler(webRequest);
                 res.writeHead(response.status,Object.fromEntries(response.headers));
                 res.end(Buffer.from(await response.arrayBuffer()));
@@ -156,6 +162,7 @@ it.runIf(enabled)('real owner route, HTTPS independent proof, PostgreSQL lease, 
             MRNODE_DATABASE_BACKUP_RESTORE_PREPARE_ENABLED:'1',MRNODE_DATABASE_CONTROL_RESTORE_REQUEST_URL:make('qa_restore_request_app','control'),
             MRNODE_DATABASE_BACKUP_RESTORE_OPERATOR_ORIGIN:'https://127.0.0.1:38545',MRNODE_DATABASE_BACKUP_RESTORE_CALLER_TOKEN:planToken,
             MRNODE_DATABASE_BACKUP_RESTORE_VERIFY_ENABLED:'1',MRNODE_DATABASE_BACKUP_RESTORE_VERIFY_CALLER_TOKEN:verifyToken,
+            MRNODE_DATABASE_BACKUP_SWITCH_ENABLED:'1',MRNODE_DATABASE_BACKUP_SWITCH_CALLER_TOKEN:switchToken,
         };
         for(const [k,v] of Object.entries(settings))vi.stubEnv(k,v);
         const {POST}=await import('@/app/api/admin/backups/download/route');
@@ -292,12 +299,27 @@ it.runIf(enabled)('real owner route, HTTPS independent proof, PostgreSQL lease, 
         expect(registered?.activeDatabaseId).toBe('source');
         expect(registered?.entries.find(e=>e.id===reservation.targetEntryId)).toMatchObject({state:'restored',managed:true,revision:3});
         expect((await registry.read())?.catalog.activeDatabaseId).toBe('source');
+        // The fixture just created a fresh archive of precisely the source
+        // and separately restored/verified it. Only the independent fixture
+        // operator records that observed evidence, never the cabinet role.
+        await control.$executeRaw`INSERT INTO mrnode_control.switch_preflight(installation_id,catalog_revision,source_id,source_revision,target_id,target_revision,
+            source_recovery_checked_at,target_checked_at,source_archive_downloadable,source_archive_restored_separately,target_isolated,target_schema_compatible,target_background_disabled,access_epoch,target_snapshot)
+            SELECT installation_id,3,'source',2,target_entry_id,candidate_revision,clock_timestamp(),verified_at,true,true,true,true,true,verification_epoch,candidate_snapshot
+            FROM mrnode_control.restore_request WHERE restore_id=${reservation.restoreId}::uuid AND completed_at IS NOT NULL`;
+        const {POST:switchDatabase}=await import('@/app/api/admin/backups/switch/route');
+        const admitted=await switchDatabase(new Request('https://app.fixture.invalid/api/admin/backups/switch',{
+            method:'POST',headers:{Origin:'https://app.fixture.invalid','Content-Type':'application/json'},
+            body:JSON.stringify({password,intent:{fromId:'source',toId:reservation.targetEntryId,toRevision:3,catalogRevision:3,confirmation:reservation.targetEntryId}}),
+        }));
+        expect(admitted.status).toBe(202);expect(await admitted.json()).toEqual({status:'accepted'});
+        expect((await registry.read())?.operation?.state.phase).toBe('freeze');
+        expect((await registry.read())?.catalog.activeDatabaseId).toBe('source');
         const attempts=await control.$queryRaw<Array<{attempts:number}>>`SELECT attempts FROM mrnode_control.reauth_window WHERE installation_id=${installation}::uuid`;
-        expect(attempts[0]?.attempts).toBe(7);
+        expect(attempts[0]?.attempts).toBe(8);
     }finally{
         vi.unstubAllEnvs();
         await stageOperator?.close();
         if(server){server.closeAllConnections();await new Promise<void>(resolve=>server!.close(()=>resolve()));}
-        await Promise.allSettled([source,control,proofRead,restoreRegistryClient,targetOperator,...(restored?[restored]:[])].map(db=>db.$disconnect()));
+        await Promise.allSettled([source,control,proofRead,restoreRegistryClient,switchClient,targetOperator,...(restored?[restored]:[])].map(db=>db.$disconnect()));
     }
 },60000);

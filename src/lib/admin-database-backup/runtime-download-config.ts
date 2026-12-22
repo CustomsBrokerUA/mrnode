@@ -126,3 +126,16 @@ export function parseRuntimeRestoreVerifyConfig(env:NodeJS.ProcessEnv){
         return {...prepare,verifyToken,readUrl:controlUrl(read)};
     }catch{return null;}
 }
+
+/** Explicit separate switch admission. Requires operator verification feature
+ * plus supported hosted preflight; switch processing is never in HTTP route. */
+export function parseRuntimeSwitchConfig(env:NodeJS.ProcessEnv){
+    try{
+        if(env.MRNODE_DATABASE_BACKUP_SWITCH_ENABLED!=='1')return null;
+        const verify=parseRuntimeRestoreVerifyConfig(env),upload=parseRuntimeUploadConfig(env),base=parseRuntimeDownloadConfig(env);
+        if(!verify||!upload||!base)return null;
+        const switchToken=z.string().regex(/^[A-Za-z0-9_-]{32,128}$/).parse(env.MRNODE_DATABASE_BACKUP_SWITCH_CALLER_TOKEN);
+        if([verify.verifyToken,verify.planToken,upload.stageToken,base.proofToken].includes(switchToken))return null;
+        return {...verify,switchToken};
+    }catch{return null;}
+}

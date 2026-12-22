@@ -42,6 +42,7 @@ sed '/^[[:space:]]*$/d' ops/database-control/008_restore_upload_tickets.sql | ru
 sed '/^[[:space:]]*$/d' ops/database-control/009_restore_requests.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/010_restore_status.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/004_recovery_authority.sql | run control qa_control
+sed '/^[[:space:]]*$/d' ops/database-control/011_switch_preflight.sql | run control qa_control
 run control qa_control <<'SQL'
 CREATE ROLE qa_download_control_read LOGIN PASSWORD 'fixture-local-only';
 CREATE ROLE qa_download_control_lease LOGIN PASSWORD 'fixture-local-only';
@@ -49,6 +50,7 @@ CREATE ROLE qa_download_control_reauth LOGIN PASSWORD 'fixture-local-only';
 CREATE ROLE qa_upload_control_stage LOGIN PASSWORD 'fixture-local-only';
 CREATE ROLE qa_restore_request LOGIN PASSWORD 'fixture-local-only';
 CREATE ROLE qa_restore_request_app LOGIN PASSWORD 'fixture-local-only';
+CREATE ROLE qa_switch_admission LOGIN PASSWORD 'fixture-local-only';
 GRANT USAGE ON SCHEMA mrnode_control TO qa_download_control_read,qa_download_control_lease,qa_download_control_reauth;
 GRANT SELECT ON mrnode_control.registry TO qa_download_control_read,qa_download_control_lease;
 GRANT UPDATE(revision) ON mrnode_control.registry TO qa_download_control_lease;
@@ -68,6 +70,10 @@ GRANT UPDATE(revision,catalog) ON mrnode_control.registry TO qa_restore_request;
 GRANT SELECT ON mrnode_control.recovery_authority TO qa_restore_request;
 GRANT SELECT,INSERT ON mrnode_control.restore_request TO qa_restore_request;
 GRANT UPDATE(provision_started_at,target_resource,target_database,plan_expires_at,plan_issued_at,completed_at,candidate_revision,verification_epoch,verified_at,candidate_snapshot) ON mrnode_control.restore_request TO qa_restore_request;
+GRANT USAGE ON SCHEMA mrnode_control TO qa_switch_admission;
+GRANT SELECT ON mrnode_control.registry,mrnode_control.restore_request,mrnode_control.recovery_authority,mrnode_control.switch_preflight TO qa_switch_admission;
+GRANT UPDATE(revision,catalog,operation_id,operation) ON mrnode_control.registry TO qa_switch_admission;
+GRANT INSERT ON mrnode_control.switch_audit TO qa_switch_admission;
 INSERT INTO mrnode_control.registry(installation_id,revision,catalog) VALUES ('1ff4eff6-e926-46c8-a967-5f6901de50b9',2,'{"revision":2,"activeDatabaseId":"source","entries":[{"id":"source","label":"Fictional source","revision":2,"state":"active","managed":true,"retentionHold":false}]}');
 SQL
 for spec in source:38543 control:38544 target:38546; do
