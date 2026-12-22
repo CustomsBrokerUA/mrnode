@@ -2,7 +2,7 @@ import 'server-only';
 import { randomUUID } from 'node:crypto';
 import type { PrismaClient, Prisma } from '@prisma/client';
 import { z } from 'zod';
-import { decideDatabaseSwitch, planPermanentPromotion, type DatabaseCatalog, type SwitchDecision, type IndependentRecoveryProof, type PermanentPromotionIntent, type PermanentPromotionDecision } from './catalog-policy';
+import { decideDatabaseSwitch, decideDatabaseDeletion, planPermanentPromotion, type DatabaseCatalog, type SwitchDecision, type IndependentRecoveryProof, type PermanentPromotionIntent, type PermanentPromotionDecision, type DeleteIntent } from './catalog-policy';
 import { bindVerifiedRecovery, compareRecoveryAccess, type AccessSnapshot } from './recovery-access';
 import { isRecoveryCoverageComplete } from './recovery-coverage';
 import { advanceSwitch, type DeploymentObservation, type SwitchState } from './switch-state';
@@ -247,7 +247,7 @@ export class PostgresControlRegistry {
             !intentSchema.safeParse(input.intent).success||!workerCount.safeParse(input.expectedWorkerCount).success)return {decision:'unavailable'};
         try{return await this.control.$transaction(async tx=>{
             const row=await this.lock(tx);
-            if(!row||row.operation||row.revision!==row.catalog.revision||row.revision>=2147483631)return {decision:'unavailable'};
+            if(!row||row.operation||row.revision!==row.catalog.revision||row.revision>=2147483631||row.catalog.entries.some(e=>e.state==='deleting'||e.state==='restoring'))return {decision:'unavailable'};
             const {intent}=input;
             if(intent.catalogRevision!==row.revision||intent.fromId!==row.catalog.activeDatabaseId)return {decision:'stale'};
             const active=row.catalog.entries.find(e=>e.id===intent.fromId);
@@ -282,6 +282,82 @@ export class PostgresControlRegistry {
             await this.write(tx,row,row.catalog,operationId,state,false);
             return {decision,operationId,state};
         });}catch{return {decision:'unavailable'};}
+    }
+
+    /** Admit deletion only for the exactly confirmed inactive managed DB
+     * with no retention hold and independently verified physical identity.
+     * Web app cannot write proof. State becomes deleting before any effect. */
+    async admitDeletion(input:{intent:DeleteIntent;actorId:string;authorizedOwner:boolean;reauthenticated:boolean}){
+        const intentSchema=z.object({databaseId:dbId,databaseRevision:rev,catalogRevision:rev,confirmation:dbId}).strict();
+        if(!input.authorizedOwner||!input.reauthenticated||!dbId.safeParse(input.actorId).success||!intentSchema.safeParse(input.intent).success)return {decision:'unavailable' as const};
+        try{return await this.control.$transaction(async tx=>{
+            const row=await this.lock(tx),intent=input.intent;
+            if(!row||row.operation||row.revision!==row.catalog.revision||row.revision>=2147483646||row.catalog.entries.some(e=>e.state==='deleting'||e.state==='restoring'))return {decision:'unavailable' as const};
+            const decision=decideDatabaseDeletion({...input,catalog:row.catalog});
+            if(decision!=='allowed')return {decision};
+            const [pending]=await tx.$queryRaw<Array<{n:number}>>`SELECT count(*)::int n FROM mrnode_control.restore_request WHERE installation_id=${this.installationId}::uuid AND completed_at IS NULL`;
+            if(pending?.n!==0)return {decision:'unavailable' as const};
+            const active=row.catalog.entries.find(e=>e.id===row.catalog.activeDatabaseId);
+            if(!active?.managed)return {decision:'unavailable' as const};
+            await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${this.installationId}::text,31991::bigint))) AS recovery_lease`;
+            const [proof]=await tx.$queryRaw<Array<{target_resource:string;target_database:string;checked_at:Date;inactive_fenced:boolean;active_healthy:boolean;recovery_verified:boolean}>>`
+                SELECT target_resource,target_database,checked_at,inactive_fenced,active_healthy,recovery_verified FROM mrnode_control.database_deletion_observation
+                WHERE installation_id=${this.installationId}::uuid AND catalog_revision=${row.revision} AND database_id=${intent.databaseId}
+                AND database_revision=${intent.databaseRevision} AND active_id=${active.id} AND active_revision=${active.revision}`;
+            const now=Date.now();
+            if(!proof||!proof.inactive_fenced||!proof.active_healthy||!proof.recovery_verified||!proof.checked_at||
+                proof.checked_at.getTime()>now||now-proof.checked_at.getTime()>30*60*1000||
+                !/^[a-zA-Z0-9_/-]{1,128}$/.test(proof.target_resource)||! /^[a-zA-Z0-9_-]{1,63}$/.test(proof.target_database))return {decision:'unavailable' as const};
+            const deletionId=randomUUID(),revision=row.revision+1;
+            const catalog={...row.catalog,revision,entries:row.catalog.entries.map(e=>e.id===intent.databaseId?{...e,state:'deleting' as const,revision}:e)};
+            const inserted=await tx.$executeRaw`INSERT INTO mrnode_control.database_deletion_claim(deletion_id,installation_id,database_id,database_revision,catalog_revision,active_id,target_resource,target_database,actor_id)
+                VALUES(${deletionId}::uuid,${this.installationId}::uuid,${intent.databaseId},${revision},${revision},${active.id},${proof.target_resource},${proof.target_database},${input.actorId})`;
+            if(inserted!==1)throw new Error('Deletion unavailable');
+            const changed=await tx.$executeRaw`UPDATE mrnode_control.registry SET revision=${revision},catalog=${JSON.stringify(catalog)}::jsonb
+                WHERE installation_id=${this.installationId}::uuid AND revision=${row.revision} AND operation_id IS NULL`;
+            if(changed!==1)throw new Error('Deletion unavailable');
+            return {decision:'allowed' as const,deletionId};
+        });}catch{return {decision:'unavailable' as const};}
+    }
+
+    async claimDeletion(deletionId:string){
+        if(!z.uuid().safeParse(deletionId).success)return null;
+        try{return await this.control.$transaction(async tx=>{
+            const row=await this.lock(tx);
+            if(!row||row.operation||row.revision!==row.catalog.revision)return null;
+            const [claim]=await tx.$queryRaw<Array<{database_id:string;database_revision:number;catalog_revision:number;active_id:string;target_resource:string;target_database:string}>>`
+                SELECT database_id,database_revision,catalog_revision,active_id,target_resource,target_database FROM mrnode_control.database_deletion_claim
+                WHERE deletion_id=${deletionId}::uuid AND installation_id=${this.installationId}::uuid AND started_at IS NULL AND completed_at IS NULL`;
+            if(!claim||claim.catalog_revision!==row.revision||claim.active_id!==row.catalog.activeDatabaseId||claim.database_id===claim.active_id||
+                !row.catalog.entries.some(e=>e.id===claim.database_id&&e.revision===claim.database_revision&&e.state==='deleting'&&e.managed&&!e.retentionHold))return null;
+            const changed=await tx.$executeRaw`UPDATE mrnode_control.database_deletion_claim SET started_at=clock_timestamp()
+                WHERE deletion_id=${deletionId}::uuid AND installation_id=${this.installationId}::uuid AND started_at IS NULL`;
+            return changed===1?{deletionId,databaseId:claim.database_id,activeId:claim.active_id,catalogRevision:claim.catalog_revision,
+                targetResource:claim.target_resource,targetDatabase:claim.target_database}:null;
+        });}catch{return null;}
+    }
+
+    /** Only independent physical absence observation completes a claim. */
+    async completeDeletion(input:{deletionId:string;targetResource:string;targetDatabase:string;physicallyAbsent:boolean;activeHealthy:boolean}){
+        if(!z.uuid().safeParse(input.deletionId).success||!input.physicallyAbsent||!input.activeHealthy)return false;
+        try{return await this.control.$transaction(async tx=>{
+            const row=await this.lock(tx);
+            if(!row||row.operation||row.revision>=2147483647)return false;
+            const [c]=await tx.$queryRaw<Array<{database_id:string;catalog_revision:number;active_id:string;target_resource:string;target_database:string}>>`
+                SELECT database_id,catalog_revision,active_id,target_resource,target_database FROM mrnode_control.database_deletion_claim
+                WHERE deletion_id=${input.deletionId}::uuid AND installation_id=${this.installationId}::uuid AND started_at IS NOT NULL AND completed_at IS NULL`;
+            if(!c||c.catalog_revision!==row.revision||c.active_id!==row.catalog.activeDatabaseId||c.database_id===c.active_id||
+                c.target_resource!==input.targetResource||c.target_database!==input.targetDatabase||
+                !row.catalog.entries.some(e=>e.id===c.database_id&&e.state==='deleting'&&e.managed&&!e.retentionHold))return false;
+            const revision=row.revision+1,catalog={...row.catalog,revision,entries:row.catalog.entries.filter(e=>e.id!==c.database_id)};
+            const updated=await tx.$executeRaw`UPDATE mrnode_control.registry SET revision=${revision},catalog=${JSON.stringify(catalog)}::jsonb
+                WHERE installation_id=${this.installationId}::uuid AND revision=${row.revision} AND operation_id IS NULL`;
+            if(updated!==1)throw new Error('Deletion unavailable');
+            const marked=await tx.$executeRaw`UPDATE mrnode_control.database_deletion_claim SET completed_at=clock_timestamp()
+                WHERE deletion_id=${input.deletionId}::uuid AND installation_id=${this.installationId}::uuid AND completed_at IS NULL`;
+            if(marked!==1)throw new Error('Deletion unavailable');
+            return true;
+        });}catch{return false;}
     }
 
     /** Read exact current step + prior committed deployment. Do not consume

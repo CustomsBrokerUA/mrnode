@@ -3,6 +3,7 @@ import { BackupActionPanel, type BackupPanelAdapter } from './action-panel';
 import { DatabaseInventory } from './database-inventory';
 import {RuntimeRestoreStagePanel} from './runtime-restore-stage-panel';
 import type {RestorePendingStatus} from '@/lib/admin-database-backup/runtime-restore-status';
+import {RuntimeManagementPanel} from './runtime-management-panel';
 import {RuntimeSwitchPanel} from './runtime-switch-panel';
 import {RuntimeRestoreVerifyPanel} from './runtime-restore-verify-panel';
 import {RuntimeDownloadPanel} from './runtime-download-panel';
@@ -27,7 +28,7 @@ const pendingText:Record<Exclude<RestorePendingStatus,'idle'>,string>={
     expired:'Строк тимчасового плану минув. Потрібно перевірити стан окремої бази перед новою спробою.',
     unavailable:'Стан відновлення не підтверджено. Нове відновлення тимчасово недоступне.',
 };
-export function DatabaseBackupScreen({ inventory, fixtureAdapter, downloadIntent, uploadIntent, restoreStatus }: { inventory: RegistryView | null; fixtureAdapter?: BackupPanelAdapter; downloadIntent?: {kind:'download';activeDatabaseId:string;catalogRevision:number}|null; uploadIntent?:{catalogRevision:number;prepareEnabled?:boolean;verifyEnabled?:boolean;switchEnabled?:boolean}|null; restoreStatus?:RestorePendingStatus }) {
+export function DatabaseBackupScreen({ inventory, fixtureAdapter, downloadIntent, uploadIntent, restoreStatus }: { inventory: RegistryView | null; fixtureAdapter?: BackupPanelAdapter; downloadIntent?: {kind:'download';activeDatabaseId:string;catalogRevision:number}|null; uploadIntent?:{catalogRevision:number;prepareEnabled?:boolean;verifyEnabled?:boolean;switchEnabled?:boolean;managementEnabled?:boolean}|null; restoreStatus?:RestorePendingStatus }) {
     return (
         <section className="w-full min-w-0 max-w-5xl space-y-5">
             <header className="space-y-2">
@@ -47,9 +48,10 @@ export function DatabaseBackupScreen({ inventory, fixtureAdapter, downloadIntent
             </aside>}
             {!fixtureAdapter && downloadIntent && !inventory?.operation && <RuntimeDownloadPanel intent={downloadIntent}/>}
             {!fixtureAdapter && restoreStatus && restoreStatus!=='idle' && <aside role="status" className="rounded-lg border p-4">{pendingText[restoreStatus]}</aside>}
-            {!fixtureAdapter && uploadIntent && !inventory?.operation && (!uploadIntent.prepareEnabled||restoreStatus==='idle') && <RuntimeRestoreStagePanel catalogRevision={uploadIntent.catalogRevision} prepareEnabled={uploadIntent.prepareEnabled}/>}
+            {!fixtureAdapter && uploadIntent && !inventory?.operation && (!uploadIntent.prepareEnabled||restoreStatus==='idle') && !inventory?.catalog.entries.some(e=>e.state==='deleting'||e.state==='restoring') && <RuntimeRestoreStagePanel catalogRevision={uploadIntent.catalogRevision} prepareEnabled={uploadIntent.prepareEnabled}/>}
             {!fixtureAdapter && uploadIntent?.verifyEnabled && !inventory?.operation && (restoreStatus==='plan-issued'||restoreStatus==='expired') && <RuntimeRestoreVerifyPanel catalogRevision={uploadIntent.catalogRevision}/>}
-            {!fixtureAdapter && uploadIntent?.switchEnabled && inventory && !inventory.operation && restoreStatus==='idle' && <RuntimeSwitchPanel catalog={inventory.catalog}/>}
+            {!fixtureAdapter && uploadIntent?.switchEnabled && inventory && !inventory.operation && restoreStatus==='idle' && !inventory.catalog.entries.some(e=>e.state==='deleting'||e.state==='restoring') && <RuntimeSwitchPanel catalog={inventory.catalog}/>}
+            {!fixtureAdapter && uploadIntent?.managementEnabled && inventory && !inventory.operation && restoreStatus==='idle' && <RuntimeManagementPanel catalog={inventory.catalog}/>}
             {inventory?.operation && (
                 <aside role="status" className="space-y-1 rounded-lg border p-4">
                     <p className="font-medium">{phases[inventory.operation.state.phase]}</p>

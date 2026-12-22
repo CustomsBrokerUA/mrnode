@@ -1,7 +1,7 @@
 // @vitest-environment node
 import {generateKeyPairSync,randomUUID} from 'node:crypto';
 import {expect,it} from 'vitest';
-import {parseRuntimeSwitchConfig,parseRuntimeRestoreVerifyConfig,parseRuntimePrepareConfig,parseRuntimeUploadConfig,parseRuntimeDownloadConfig} from './runtime-download-config';
+import {parseRuntimeManagementConfig,parseRuntimeSwitchConfig,parseRuntimeRestoreVerifyConfig,parseRuntimePrepareConfig,parseRuntimeUploadConfig,parseRuntimeDownloadConfig} from './runtime-download-config';
 
 function fixture():NodeJS.ProcessEnv{
     const signer=generateKeyPairSync('ed25519'),operator=generateKeyPairSync('ed25519');
@@ -67,6 +67,10 @@ it('requires separate prepare role, token and HTTPS origin; default off',()=>{
     expect(parseRuntimeSwitchConfig(verify)).toBeNull();
     const sw={...verify,MRNODE_DATABASE_BACKUP_SWITCH_ENABLED:'1',MRNODE_DATABASE_BACKUP_SWITCH_CALLER_TOKEN:'fictional-switch-token-0123456789abcdef'};
     expect(parseRuntimeSwitchConfig(sw)?.switchToken).toBe(sw.MRNODE_DATABASE_BACKUP_SWITCH_CALLER_TOKEN);
+    expect(parseRuntimeManagementConfig(sw)).toBeNull();
+    const management={...sw,MRNODE_DATABASE_BACKUP_MANAGEMENT_ENABLED:'1',MRNODE_DATABASE_BACKUP_MANAGEMENT_CALLER_TOKEN:'fictional-management-token-0123456789abcdef'};
+    expect(parseRuntimeManagementConfig(management)?.managementToken).toBe(management.MRNODE_DATABASE_BACKUP_MANAGEMENT_CALLER_TOKEN);
+    expect(parseRuntimeManagementConfig({...management,MRNODE_DATABASE_BACKUP_MANAGEMENT_CALLER_TOKEN:sw.MRNODE_DATABASE_BACKUP_SWITCH_CALLER_TOKEN})).toBeNull();
     expect(parseRuntimeSwitchConfig({...sw,MRNODE_DATABASE_BACKUP_SWITCH_CALLER_TOKEN:verify.MRNODE_DATABASE_BACKUP_RESTORE_VERIFY_CALLER_TOKEN})).toBeNull();
     expect(parseRuntimeRestoreVerifyConfig({...verify,MRNODE_DATABASE_BACKUP_RESTORE_VERIFY_CALLER_TOKEN:enabled.MRNODE_DATABASE_BACKUP_RESTORE_CALLER_TOKEN})).toBeNull();
     for(const patch of [{MRNODE_DATABASE_CONTROL_RESTORE_REQUEST_URL:env.MRNODE_DATABASE_CONTROL_UPLOAD_URL},

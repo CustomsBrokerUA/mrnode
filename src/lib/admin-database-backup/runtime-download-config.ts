@@ -139,3 +139,14 @@ export function parseRuntimeSwitchConfig(env:NodeJS.ProcessEnv){
         return {...verify,switchToken};
     }catch{return null;}
 }
+
+export function parseRuntimeManagementConfig(env:NodeJS.ProcessEnv){
+    try{
+        if(env.MRNODE_DATABASE_BACKUP_MANAGEMENT_ENABLED!=='1')return null;
+        const sw=parseRuntimeSwitchConfig(env),upload=parseRuntimeUploadConfig(env),base=parseRuntimeDownloadConfig(env);
+        if(!sw||!upload||!base)return null;
+        const managementToken=z.string().regex(/^[A-Za-z0-9_-]{32,128}$/).parse(env.MRNODE_DATABASE_BACKUP_MANAGEMENT_CALLER_TOKEN);
+        if([sw.switchToken,sw.verifyToken,sw.planToken,upload.stageToken,base.proofToken].includes(managementToken))return null;
+        return {...sw,managementToken};
+    }catch{return null;}
+}
