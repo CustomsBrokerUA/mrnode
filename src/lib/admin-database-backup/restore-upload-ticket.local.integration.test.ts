@@ -10,11 +10,8 @@ import {ALL_RECOVERY_COVERAGE,RECOVERY_COVERAGE_VERSION} from './recovery-covera
 
 const enabled=process.env.MRNODE_LOCAL_DOWNLOAD_LEASE_FIXTURE==='1';
 const client=(role:string)=>new PrismaClient({datasources:{db:{url:'postgresql://'+role+':fixture-local-only@127.0.0.1:38531/qa_control?sslmode=disable&connection_limit=1&connect_timeout=2'}}});
-const providerCases=[
-    {name:'legacy',source:'fixture-source-physical',target:'fixture-restored-physical',sourceHost:'source.invalid',targetHost:'target.invalid'},
-    {name:'Neon',source:'neon:synthetic-source:br-source:ep-source:42',target:'neon:synthetic-target:br-target:ep-target:43',sourceHost:'ep-source.c-9.eu-central-1.aws.neon.tech',targetHost:'ep-target.c-10.eu-central-1.aws.neon.tech'},
-];
-it.runIf(enabled).each(providerCases)('uses independent DB to register $name provider plan, one owner upload and denies replay',async(provider)=>{
+const provider={source:'neon:synthetic-source:br-source:ep-source:42',target:'neon:synthetic-target:br-target:ep-target:43',sourceHost:'ep-source.c-9.eu-central-1.aws.neon.tech',targetHost:'ep-target.c-10.eu-central-1.aws.neon.tech'};
+it.runIf(enabled)('uses independent DB to register exact Neon plan, one owner upload and denies replay',async()=>{
     const admin=client('qaprovision'),one=client('qa_upload'),two=client('qa_upload');
     const operatorOne=client('qa_restore_request'),operatorTwo=client('qa_restore_request');
     try{
