@@ -19,6 +19,15 @@ async function regularFile(path,max){
     try{const stats=await f.stat();if(!stats.isFile()||stats.size>max)throw fail();return await f.readFile();}
     finally{await f.close();}
 }
+// Linux/Windows trusted CA bundles often exceed 64 KiB. Keep a bounded
+// exact-hash check before starting any database or decryption process.
+/** @param {string} path @param {string} expectedSha256 */
+export async function readPinnedRestoreCa(path,expectedSha256){
+    if(!/^[a-f0-9]{64}$/.test(expectedSha256))throw fail();
+    const ca=await regularFile(path,1024*1024);
+    if(!ca.length||createHash('sha256').update(ca).digest('hex')!==expectedSha256)throw fail();
+    return ca;
+}
 async function pinnedKey(path){
     const pem=(await regularFile(path,4096)).toString('ascii').trim();
     if(!/^-----BEGIN PUBLIC KEY-----\r?\n[A-Za-z0-9+/=\r\n]+-----END PUBLIC KEY-----$/.test(pem))throw fail();
@@ -40,8 +49,7 @@ export async function restoreVerifiedDatabaseBackup(input){
         const planBytes=await readOwnerPrivateFile(input.planPath,8192);
         let verified;
         try{verified=verifyOfflineRestorePlan(JSON.parse(planBytes.toString('utf8')),operator,archive);}finally{planBytes.fill(0);}
-        const ca=await regularFile(input.caPath,65536);
-        if(createHash('sha256').update(ca).digest('hex')!==verified.caSha256)throw fail();
+        const ca=await readPinnedRestoreCa(input.caPath,verified.caSha256);
         // The supplied AGE identity path must be a regular local file.
         const identityBytes=await readOwnerPrivateFile(input.identityPath,65536);
         try{
