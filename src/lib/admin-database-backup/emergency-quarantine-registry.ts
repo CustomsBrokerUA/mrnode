@@ -2,10 +2,11 @@ import 'server-only';
 import {createHash,randomUUID} from 'node:crypto';
 import type {PrismaClient} from '@prisma/client';
 import {z} from 'zod';
+import {isRecoveryProviderResource} from './provider-resource-id.mjs';
 import {lockBackupRegistryView} from './control-registry';
 import type {OwnerRecoveryChallenge} from './offline-owner-recovery';
 const uuid=z.string().uuid(),rev=z.number().int().min(0).max(2147483647),hash=z.string().regex(/^[a-f0-9]{64}$/);
-const resource=z.string().regex(/^[a-zA-Z0-9_/-]{1,128}$/);
+const resource=z.string().refine(isRecoveryProviderResource);
 const scopeSchema=z.object({installationId:uuid,claimId:uuid,challengeId:uuid,restoreId:uuid,receiptId:uuid,
     catalogRevision:rev,sourceEntryId:z.string().min(1).max(128),targetEntryId:z.string().min(1).max(128),
     targetResource:resource,targetDatabase:z.string().regex(/^mrnode_restore_[a-f0-9]{16}$/),

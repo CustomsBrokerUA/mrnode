@@ -6,6 +6,7 @@ import { decideDatabaseSwitch, decideDatabaseDeletion, planPermanentPromotion, t
 import { bindVerifiedRecovery, compareRecoveryAccess, type AccessSnapshot } from './recovery-access';
 import { isRecoveryCoverageComplete } from './recovery-coverage';
 import { advanceSwitch, type DeploymentObservation, type SwitchState } from './switch-state';
+import {isRecoveryProviderResource} from './provider-resource-id.mjs';
 import type { RecoveryLaunchChallenge } from './runtime-launch-gate';
 
 const dbId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
@@ -352,7 +353,7 @@ export class PostgresControlRegistry {
             const now=Date.now();
             if(!proof||!proof.inactive_fenced||!proof.active_healthy||!proof.recovery_verified||!proof.checked_at||
                 proof.checked_at.getTime()>now||now-proof.checked_at.getTime()>30*60*1000||
-                !/^[a-zA-Z0-9_/-]{1,128}$/.test(proof.target_resource)||! /^[a-zA-Z0-9_-]{1,63}$/.test(proof.target_database))return {decision:'unavailable' as const};
+                !isRecoveryProviderResource(proof.target_resource)||! /^[a-zA-Z0-9_-]{1,63}$/.test(proof.target_database))return {decision:'unavailable' as const};
             const deletionId=randomUUID(),revision=row.revision+1;
             const catalog={...row.catalog,revision,entries:row.catalog.entries.map(e=>e.id===intent.databaseId?{...e,state:'deleting' as const,revision}:e)};
             const inserted=await tx.$executeRaw`INSERT INTO mrnode_control.database_deletion_claim(deletion_id,installation_id,database_id,database_revision,catalog_revision,active_id,target_resource,target_database,actor_id)

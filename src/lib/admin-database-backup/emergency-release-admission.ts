@@ -1,6 +1,7 @@
 import 'server-only';
 import {createHash,createPublicKey,verify,type KeyObject} from 'node:crypto';
 import {z} from 'zod';
+import {isRecoveryProviderResource,distinctRecoveryProviderResources} from './provider-resource-id.mjs';
 import type {PrismaClient} from '@prisma/client';
 import {lockBackupRegistryView} from './control-registry';
 import {ownerRecoveryKeyFingerprint} from './offline-owner-recovery';
@@ -8,9 +9,10 @@ import {emergencyApprovalDigest,type EmergencyReapprovalSnapshot} from './emerge
 import {readEmergencyReapproval,reapprovalDigest} from './emergency-reapproval-policy';
 import {canonicalEmergencyRelease,canonicalEmergencyProviderRelease} from './emergency-release-canonical.mjs';
 const uuid=z.uuid(),hash=z.string().regex(/^[a-f0-9]{64}$/),rev=z.number().int().min(0).max(2147483647);
-const resource=z.string().regex(/^[a-zA-Z0-9_/-]{1,128}$/);
+const resource=z.string().refine(isRecoveryProviderResource);
+const entryId=z.string().regex(/^[a-zA-Z0-9_/-]{1,128}$/);
 const releaseSchema=z.object({installationId:uuid,releaseId:uuid,restoreId:uuid,claimId:uuid,receiptId:uuid,catalogRevision:rev,keyGeneration:rev.positive(),
-    approvalDigest:hash,quarantineDigest:hash,sourceEntryId:resource,targetEntryId:resource,sourceResource:resource,targetResource:resource,sourceFenceDigest:hash,
+    approvalDigest:hash,quarantineDigest:hash,sourceEntryId:entryId,targetEntryId:entryId,sourceResource:resource,targetResource:resource,sourceFenceDigest:hash,
     newBackupDigest:hash,oldAuthSecretFingerprint:hash,newAuthSecretFingerprint:hash,requestedAt:z.number().int().positive(),expiresAt:z.number().int().positive()}).strict();
 export type EmergencyReleaseManifest=z.infer<typeof releaseSchema>;
 const providerSchema=z.object({releaseDigest:hash,sourceResource:resource,targetResource:resource,sourceFenceDigest:hash,
@@ -38,7 +40,7 @@ export function readEmergencyRelease(raw:unknown,now=Date.now()){
     const p=releaseSchema.safeParse(raw);if(!p.success)return null;
     const m=p.data;
     return m.requestedAt<=now&&m.expiresAt>now&&m.expiresAt>m.requestedAt&&m.expiresAt-m.requestedAt<=120000&&
-        m.sourceEntryId!==m.targetEntryId&&m.sourceResource!==m.targetResource&&m.oldAuthSecretFingerprint!==m.newAuthSecretFingerprint?m:null;
+        m.sourceEntryId!==m.targetEntryId&&distinctRecoveryProviderResources(m.sourceResource,m.targetResource)&&m.oldAuthSecretFingerprint!==m.newAuthSecretFingerprint?m:null;
 }
 /** Require positive authenticated provider observation. Mere timeout, inability
  * to connect, or generic HTTP 404 is never sufficient evidence of source

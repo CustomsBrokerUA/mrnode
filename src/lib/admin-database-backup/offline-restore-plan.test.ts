@@ -34,3 +34,22 @@ it('refuses same source, ordinary database, override query, unbounded validity o
     expect(()=>signOfflineRestorePlan({...f.plan,...patch},f.operator.privateKey)).toThrow();
  }
 });
+
+it('supports exact separately provisioned Neon identities and binds their hosts',()=>{
+ const f=fixture(),sourceResource='neon:synthetic-source:br-source:ep-source:123',targetResource='neon:synthetic-target:br-target:ep-target:456';
+ const plan={...f.plan,sourceResource,sourceHost:'ep-source.c-9.eu-central-1.aws.neon.tech',targetResource,targetUrl:f.plan.targetUrl.replace('target.invalid','ep-target.c-10.eu-central-1.aws.neon.tech')};
+ const signed=signOfflineRestorePlan(plan,f.operator.privateKey);
+ expect(verifyOfflineRestorePlan(signed,f.operator.publicKey,f.archive.publicKey).target.host).toBe('ep-target.c-10.eu-central-1.aws.neon.tech');
+ for(const patch of [
+    {targetResource:'neon:synthetic-source:br-target:ep-target:456'},
+    {targetResource:'neon:synthetic-target:br-target:ep-target:0'},
+    {targetResource:'neon:synthetic-target:br-target:ep-target:0456'},
+    {targetResource:'neon:synthetic-target:br-target:ep-target:9007199254740992'},
+    {targetResource:'neon:synthetic-target:br-target:ep-target:456:extra'},
+    {targetResource:'other:arbitrary'},
+    {targetUrl:plan.targetUrl.replace('ep-target.','ep-incorrect.')},
+    {sourceHost:'ep-incorrect.c-9.eu-central-1.aws.neon.tech'},
+    {targetUrl:plan.targetUrl.replace('ep-target.','ep-target-pooler.')},
+    {targetUrl:plan.targetUrl.replace('aws.neon.tech','evil.invalid')},
+ ])expect(()=>signOfflineRestorePlan({...plan,...patch},f.operator.privateKey)).toThrow();
+});

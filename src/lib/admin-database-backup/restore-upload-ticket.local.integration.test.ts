@@ -10,7 +10,11 @@ import {ALL_RECOVERY_COVERAGE,RECOVERY_COVERAGE_VERSION} from './recovery-covera
 
 const enabled=process.env.MRNODE_LOCAL_DOWNLOAD_LEASE_FIXTURE==='1';
 const client=(role:string)=>new PrismaClient({datasources:{db:{url:'postgresql://'+role+':fixture-local-only@127.0.0.1:38531/qa_control?sslmode=disable&connection_limit=1&connect_timeout=2'}}});
-it.runIf(enabled)('uses independent DB to issue/claim one owner upload, denies stale/replayed tickets and never stores raw token',async()=>{
+const providerCases=[
+    {name:'legacy',source:'fixture-source-physical',target:'fixture-restored-physical',sourceHost:'source.invalid',targetHost:'target.invalid'},
+    {name:'Neon',source:'neon:synthetic-source:br-source:ep-source:42',target:'neon:synthetic-target:br-target:ep-target:43',sourceHost:'ep-source.c-9.eu-central-1.aws.neon.tech',targetHost:'ep-target.c-10.eu-central-1.aws.neon.tech'},
+];
+it.runIf(enabled).each(providerCases)('uses independent DB to register $name provider plan, one owner upload and denies replay',async(provider)=>{
     const admin=client('qaprovision'),one=client('qa_upload'),two=client('qa_upload');
     const operatorOne=client('qa_restore_request'),operatorTwo=client('qa_restore_request');
     try{
@@ -66,9 +70,9 @@ it.runIf(enabled)('uses independent DB to issue/claim one owner upload, denies s
             await gotLock;
             setTimeout(releaseLock,100);
             return {
-            resource:'fixture-restored-physical',url:`postgresql://${reservation.targetRole}:fictional-temporary@target.invalid/${reservation.targetDatabase}?sslmode=verify-full`,
+            resource:provider.target,url:`postgresql://${reservation.targetRole}:fictional-temporary@${provider.targetHost}/${reservation.targetDatabase}?sslmode=verify-full`,
             database:reservation.targetDatabase,role:reservation.targetRole,caSha256:'f'.repeat(64),
-            sourceResource:'fixture-source-physical',sourceHost:'source.invalid',physicalSeparation:true as const,empty:true as const,
+            sourceResource:provider.source,sourceHost:provider.sourceHost,physicalSeparation:true as const,empty:true as const,
             runtimeLoginClosed:true as const,restoreRoleRestricted:true as const,roleExpiresAtMs:Date.now()+120000,
         };});
         const options={reservation,operatorPrivateKey:operator.privateKey.export({type:'pkcs8',format:'pem'}).toString(),
@@ -79,12 +83,12 @@ it.runIf(enabled)('uses independent DB to issue/claim one owner upload, denies s
         const stored=await admin.$queryRaw<Array<{resource:string;started:boolean;issued:boolean}>>`
             SELECT target_resource AS resource,provision_started_at IS NOT NULL AS started,plan_issued_at IS NOT NULL AS issued
             FROM mrnode_control.restore_request WHERE restore_id=${reservation.restoreId}::uuid`;
-        expect(stored).toEqual([{resource:'fixture-restored-physical',started:true,issued:true}]);
+        expect(stored).toEqual([{resource:provider.target,started:true,issued:true}]);
         expect(await issueOfflineRestorePlan({...options,registry:rb})).toBeNull();
         expect(provision).toHaveBeenCalledOnce();
         const snapshot={accounts:[{subject:'fixture-owner',enabled:true,sessionVersion:1,credentialEpoch:1,administrator:true}],
             grants:[{subject:'fixture-owner',company:'fictional-company',role:'OWNER' as const}]};
-        const observation={restoreId:reservation.restoreId,targetResource:'fixture-restored-physical',targetDatabase:reservation.targetDatabase,
+        const observation={restoreId:reservation.restoreId,targetResource:provider.target,targetDatabase:reservation.targetDatabase,
             ciphertextSha256:reservation.ciphertextSha256,checkedAtMs:Date.now(),separatePhysical:true,integrityVerified:true,schemaCompatible:true,
             restoreRoleClosed:true,runtimeLoginClosed:true,backgroundSyncDisabled:true,authorizationEpoch:1,candidateSnapshot:snapshot};
         expect(await ra.registerVerifiedCandidate({reservation,observation,label:'Відновлена'})).toBeNull(); // no independently recorded authority

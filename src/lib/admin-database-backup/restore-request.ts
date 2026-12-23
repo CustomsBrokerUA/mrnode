@@ -8,7 +8,7 @@ import {compareRecoveryAccess,type AccessSnapshot} from './recovery-access';
 import {isRecoveryCoverageComplete} from './recovery-coverage';
 
 const uuid=z.string().uuid(),rev=z.number().int().min(0).max(2147483647);
-const resource=/^[a-zA-Z0-9_/-]{1,128}$/;
+import {isRecoveryProviderResource} from './provider-resource-id.mjs';
 export type RestoredCandidateObservation={
     restoreId:string;targetResource:string;targetDatabase:string;ciphertextSha256:string;checkedAtMs:number;
     separatePhysical:boolean;integrityVerified:boolean;schemaCompatible:boolean;restoreRoleClosed:boolean;
@@ -79,7 +79,7 @@ export class PostgresRestoreRequests{
     async recordPlanIssued(input:{reservation:RestoreReservation;targetResource:string;targetDatabase:string;expiresAt:Date}):Promise<boolean>{
         const {reservation:r,targetResource,targetDatabase,expiresAt}=input;
         if(r.installationId!==this.installationId||!uuid.safeParse(r.restoreId).success||!uuid.safeParse(r.receiptId).success||
-            !resource.test(targetResource)||targetDatabase!==names(r.restoreId).targetDatabase||
+            !isRecoveryProviderResource(targetResource)||targetDatabase!==names(r.restoreId).targetDatabase||
             !Number.isFinite(expiresAt.getTime())||expiresAt.getTime()<=Date.now()||expiresAt.getTime()-Date.now()>15*60*1000)return false;
         try{return await this.control.$transaction(async tx=>{
             const row=await lockBackupRegistryView(tx,this.installationId,true);
@@ -134,7 +134,7 @@ export class PostgresRestoreRequests{
                 AND catalog_revision=${r.catalogRevision} AND source_entry_id=${r.sourceEntryId} AND target_entry_id=${r.targetEntryId}
                 AND ciphertext_sha256=${r.ciphertextSha256} AND completed_at IS NULL AND plan_issued_at IS NOT NULL AND emergency_claim_id IS NULL
             `;
-            return record&&resource.test(record.target_resource)&&record.target_database===r.targetDatabase?
+            return record&&isRecoveryProviderResource(record.target_resource)&&record.target_database===r.targetDatabase?
                 {resource:record.target_resource,database:record.target_database,role:r.targetRole}:null;
         });}catch{return null;}
     }
@@ -148,7 +148,7 @@ export class PostgresRestoreRequests{
     }){
         const {reservation:r,observation:o,label}=input,now=Date.now();
         if(r.installationId!==this.installationId||o.restoreId!==r.restoreId||o.targetDatabase!==r.targetDatabase||
-            o.ciphertextSha256!==r.ciphertextSha256||!resource.test(o.targetResource)||!label.trim()||label.length>200||
+            o.ciphertextSha256!==r.ciphertextSha256||!isRecoveryProviderResource(o.targetResource)||!label.trim()||label.length>200||
             !Number.isSafeInteger(o.checkedAtMs)||o.checkedAtMs>now||now-o.checkedAtMs>30*60*1000||
             !rev.safeParse(o.authorizationEpoch).success||o.separatePhysical!==true||o.integrityVerified!==true||
             o.schemaCompatible!==true||o.restoreRoleClosed!==true||o.runtimeLoginClosed!==true||o.backgroundSyncDisabled!==true)return null;

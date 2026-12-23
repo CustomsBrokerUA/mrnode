@@ -3,7 +3,7 @@
 import {createHash,createPublicKey,sign,verify} from 'node:crypto';
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const hash=/^[a-f0-9]{64}$/;
-const resource=/^[a-zA-Z0-9_/-]{1,128}$/;
+import {distinctRecoveryProviderResources,recoveryResourceMatchesHost} from './provider-resource-id.mjs';
 const dbName=/^mrnode_restore_[a-f0-9]{16}$/;
 const roleName=/^mrnode_restore_role_[a-f0-9]{16}$/;
 const maxLifetime=15*60*1000;
@@ -27,12 +27,13 @@ function validated(plan){
     if(!plan||!uuid.test(plan.installationId)||!uuid.test(plan.receiptId)||!uuid.test(plan.restoreId)||
         !Number.isSafeInteger(plan.catalogRevision)||plan.catalogRevision<0||plan.catalogRevision>2147483647||
         !hash.test(plan.ciphertextSha256)||!hash.test(plan.archiveSignerSha256)||!hash.test(plan.caSha256)||
-        !resource.test(plan.sourceResource)||!resource.test(plan.targetResource)||plan.sourceResource===plan.targetResource||
+        !distinctRecoveryProviderResources(plan.sourceResource,plan.targetResource)||
         typeof plan.sourceHost!=='string'||!plan.sourceHost||!Number.isSafeInteger(plan.issuedAt)||!Number.isSafeInteger(plan.expiresAt)||
         plan.expiresAt<=plan.issuedAt||plan.expiresAt-plan.issuedAt>maxLifetime)throw fail();
     const url=new URL(plan.targetUrl),database=decodeURIComponent(url.pathname.slice(1)),user=decodeURIComponent(url.username),password=decodeURIComponent(url.password);
     const port=Number(url.port||5432);
     if(!['postgresql:','postgres:'].includes(url.protocol)||!url.hostname||url.hostname.toLowerCase()===plan.sourceHost.toLowerCase()||
+        !recoveryResourceMatchesHost(plan.sourceResource,plan.sourceHost)||!recoveryResourceMatchesHost(plan.targetResource,url.hostname)||
         !dbName.test(database)||!roleName.test(user)||database.slice(-16)!==user.slice(-16)||
         database.slice(-16)!==plan.restoreId.replace(/-/g,'').toLowerCase().slice(0,16)||!password||password.includes('\0')||
         !Number.isSafeInteger(port)||port<1||port>65535||url.hash||url.searchParams.get('sslmode')!=='verify-full'||

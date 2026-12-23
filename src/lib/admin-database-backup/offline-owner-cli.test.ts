@@ -68,7 +68,10 @@ it('signs reapproval and separate verifier evidence only for the exact reviewed 
     }finally{await rm(root,{recursive:true,force:true});}
 });
 
-it('signs emergency release only for exact reviewed resources, distinct fresh secret and approved set',async()=>{
+it.each([
+ {name:'legacy',source:'synthetic-old',target:'synthetic-restored'},
+ {name:'Neon',source:'neon:synthetic-source:br-source:ep-source:42',target:'neon:synthetic-target:br-target:ep-target:43'},
+])('signs $name emergency release only for exact reviewed resources, distinct fresh secret and approved set',async(ids)=>{
     const root=await mkdtemp(join(tmpdir(),'offline-release-cli-'));
     try{
         const priv=join(root,'owner.pem'),pub=join(root,'owner.pub'),provider=join(root,'provider.pem'),providerPub=join(root,'provider.pub'),
@@ -76,7 +79,7 @@ it('signs emergency release only for exact reviewed resources, distinct fresh se
         await generateOfflineOwnerIdentity(priv,pub);await generateOfflineOwnerIdentity(provider,providerPub);
         const now=Date.now(),m={installationId:randomUUID(),releaseId:randomUUID(),restoreId:randomUUID(),receiptId:randomUUID(),claimId:randomUUID(),
             catalogRevision:2,keyGeneration:1,quarantineDigest:'a'.repeat(64),approvalDigest:'b'.repeat(64),sourceEntryId:'old',targetEntryId:'restored',
-            sourceResource:'synthetic-old',targetResource:'synthetic-restored',sourceFenceDigest:'c'.repeat(64),newBackupDigest:'d'.repeat(64),
+            sourceResource:ids.source,targetResource:ids.target,sourceFenceDigest:'c'.repeat(64),newBackupDigest:'d'.repeat(64),
             oldAuthSecretFingerprint:'e'.repeat(64),newAuthSecretFingerprint:'f'.repeat(64),requestedAt:now-100,expiresAt:now+110000};
         await writeFile(plan,JSON.stringify(m));
         const args={privatePath:priv,manifestPath:plan,installationId:m.installationId,receiptId:m.receiptId,approvalDigest:m.approvalDigest,sourceResource:m.sourceResource,targetResource:m.targetResource,outputPath:out};
@@ -88,6 +91,11 @@ it('signs emergency release only for exact reviewed resources, distinct fresh se
         await signEmergencyReleaseFile({...args,privatePath:provider,outputPath:attestation,providerFenceKind:'provider-roles-and-traffic-fenced'});
         const evidence=JSON.parse(await readFile(attestation,'utf8')),providerKey=createPublicKey(await readFile(providerPub));
         expect(verify(null,emergencyProviderReleaseBytes(evidence.evidence),providerKey,Buffer.from(evidence.signature,'base64'))).toBe(true);
+        if(ids.name==='Neon'){
+            const sameProject='neon:synthetic-source:br-target:ep-target:43';
+            await writeFile(plan,JSON.stringify({...m,targetResource:sameProject}));
+            await expect(signEmergencyReleaseFile({...args,targetResource:sameProject,outputPath:join(root,'same-project.json')})).rejects.toThrow();
+        }
         await writeFile(plan,JSON.stringify({...m,newAuthSecretFingerprint:m.oldAuthSecretFingerprint}));
         await expect(signEmergencyReleaseFile({...args,outputPath:join(root,'bad.json')})).rejects.toThrow();
     }finally{await rm(root,{recursive:true,force:true});}

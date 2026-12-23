@@ -9,6 +9,7 @@ import {Readable} from 'node:stream';
 import {canonicalEmergencyRelease,canonicalEmergencyProviderRelease} from '../src/lib/admin-database-backup/emergency-release-canonical.mjs';
 import {canonicalEmergencyReapproval,canonicalEmergencyEvidence} from '../src/lib/admin-database-backup/emergency-reapproval-canonical.mjs';
 import {verifyOfflineRestorePlan} from '../src/lib/admin-database-backup/offline-restore-plan.mjs';
+import {distinctRecoveryProviderResources} from '../src/lib/admin-database-backup/provider-resource-id.mjs';
 import {createOwnerPrivateFolder,readOwnerPrivateFile,writeOwnerPrivateFile,assertOwnerPrivateDestination} from './owner-private-storage.mjs';
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i,hex=/^[a-f0-9]{64}$/;
 const allowed=new Set(['inspect','stage-archive','prepare-isolated','quarantine-isolated']);
@@ -157,9 +158,9 @@ export async function signEmergencyReleaseFile({privatePath,manifestPath,install
     const x=JSON.parse(await readFile(manifestPath,'utf8')),now=Date.now(),resource=/^[a-zA-Z0-9_/-]{1,128}$/;
     valid(Object.keys(x).sort().join(',')==='approvalDigest,catalogRevision,claimId,expiresAt,installationId,keyGeneration,newAuthSecretFingerprint,newBackupDigest,oldAuthSecretFingerprint,quarantineDigest,receiptId,releaseId,requestedAt,restoreId,sourceEntryId,sourceFenceDigest,sourceResource,targetEntryId,targetResource'&&
         x.installationId===installationId&&x.receiptId===receiptId&&x.approvalDigest===approvalDigest&&x.sourceResource===sourceResource&&x.targetResource===targetResource&&
-        [x.releaseId,x.restoreId,x.claimId].every(v=>typeof v==='string'&&uuid.test(v))&&[x.sourceEntryId,x.targetEntryId,x.sourceResource,x.targetResource].every(v=>typeof v==='string'&&resource.test(v))&&
+        [x.releaseId,x.restoreId,x.claimId].every(v=>typeof v==='string'&&uuid.test(v))&&[x.sourceEntryId,x.targetEntryId].every(v=>typeof v==='string'&&resource.test(v))&&
         [x.quarantineDigest,x.sourceFenceDigest,x.newBackupDigest,x.oldAuthSecretFingerprint,x.newAuthSecretFingerprint].every(v=>typeof v==='string'&&hex.test(v))&&
-        x.sourceEntryId!==x.targetEntryId&&x.sourceResource!==x.targetResource&&x.oldAuthSecretFingerprint!==x.newAuthSecretFingerprint&&
+        x.sourceEntryId!==x.targetEntryId&&distinctRecoveryProviderResources(x.sourceResource,x.targetResource)&&x.oldAuthSecretFingerprint!==x.newAuthSecretFingerprint&&
         Number.isSafeInteger(x.catalogRevision)&&x.catalogRevision>=0&&x.catalogRevision<=2147483647&&Number.isSafeInteger(x.keyGeneration)&&x.keyGeneration>0&&x.keyGeneration<=2147483647&&
         Number.isSafeInteger(x.requestedAt)&&x.requestedAt>0&&x.requestedAt<=now&&Number.isSafeInteger(x.expiresAt)&&x.expiresAt>now&&x.expiresAt-x.requestedAt<=120000);
     const bytes=canonicalEmergencyRelease(x),key=await keyAt(privatePath);

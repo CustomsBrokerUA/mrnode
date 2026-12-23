@@ -1,15 +1,16 @@
 import 'server-only';
 import {createHash,createPublicKey,verify,type KeyObject} from 'node:crypto';
 import {z} from 'zod';
+import {isRecoveryProviderResource,distinctRecoveryProviderResources} from './provider-resource-id.mjs';
 import type {PrismaClient} from '@prisma/client';
 import {lockBackupRegistryView} from './control-registry';
 import {ownerRecoveryKeyFingerprint} from './offline-owner-recovery';
 import type {EmergencyReadinessEvidence} from './emergency-release-admission';
-const uuid=z.uuid(),hash=z.string().regex(/^[a-f0-9]{64}$/),resource=z.string().regex(/^[a-zA-Z0-9_/-]{1,128}$/);
+const uuid=z.uuid(),hash=z.string().regex(/^[a-f0-9]{64}$/),resource=z.string().refine(isRecoveryProviderResource);
 const schema=z.object({installationId:uuid,releaseId:uuid,restoreId:uuid,claimId:uuid,operationRevision:z.number().int().min(0).max(2147483647),
     deploymentId:z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/),sourceResource:resource,targetResource:resource,sourceFenceDigest:hash,approvalDigest:hash,newAuthSecretFingerprint:hash,
     oldSourceWritesImpossible:z.literal(true),targetPrivate:z.literal(true),accessRechecked:z.literal(true),actualSecretApplied:z.literal(true),workersStopped:z.literal(true),
-    checkedAtMs:z.number().int().positive()}).strict();
+    checkedAtMs:z.number().int().positive()}).strict().refine(e=>distinctRecoveryProviderResources(e.sourceResource,e.targetResource));
 export type EmergencyOpenProviderEvidence=z.infer<typeof schema>;
 export function emergencyOpenEvidenceBytes(raw:unknown){
     const e=schema.parse(raw);

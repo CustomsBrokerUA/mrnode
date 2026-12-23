@@ -1,4 +1,5 @@
 import 'server-only';
+import {parseNeonRecoveryResource} from './provider-resource-id.mjs';
 import type { ObservedBackupTarget, ProvisionedBackupTarget } from './target-binding';
 
 const api='https://console.neon.tech/api/v2';
@@ -21,7 +22,7 @@ export function neonPostgresResourceId(input:NeonIdentity):string{
         !resourceSegment.test(endpointId)||!endpointId.startsWith('ep-')||
         !Number.isSafeInteger(databaseId)||databaseId<1)throw new Error('Neon proof configuration invalid');
     const id=`neon:${projectId}:${branchId}:${endpointId}:${databaseId}`;
-    if(id.length>128)throw new Error('Neon proof configuration invalid');
+    if(!parseNeonRecoveryResource(id))throw new Error('Neon proof configuration invalid');
     return id;
 }
 
