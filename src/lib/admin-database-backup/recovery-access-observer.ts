@@ -40,8 +40,8 @@ export async function collectRecoveryAccessEvidence(db:Pick<PrismaClient,'$trans
             if(!actual||actual.database!==expected.database||actual.cluster!==expected.systemIdentifier||
                 actual.role!==expected.role||actual.readOnly!==true||actual.ordinary!==true)return null;
         }
-        const accounts=await tx.user.findMany({orderBy:{id:'asc'},select:{id:true,email:true,passwordHash:true,sessionVersion:true,role:true,companyId:true,activeCompanyId:true}});
-        const companies=await tx.company.findMany({orderBy:{id:'asc'},select:{id:true,edrpou:true,isActive:true,deletedAt:true,customsToken:true,syncSettings:true}});
+        const accounts=await tx.user.findMany({orderBy:{id:'asc'},select:{id:true,email:true,passwordHash:true,sessionVersion:true,role:true,recoveryLockedAt:true,companyId:true,activeCompanyId:true}});
+        const companies=await tx.company.findMany({orderBy:{id:'asc'},select:{id:true,edrpou:true,isActive:true,recoveryLockedAt:true,deletedAt:true,customsToken:true,syncSettings:true}});
         const memberships=await tx.userCompany.findMany({orderBy:[{userId:'asc'},{companyId:'asc'}],select:{userId:true,companyId:true,role:true,isActive:true}});
         const google=await tx.googleIdentity.findMany({orderBy:{userId:'asc'},select:{userId:true,subject:true,canRecoverByEmail:true}});
         const resets=await tx.passwordReset.findMany({orderBy:{userId:'asc'},select:{userId:true,tokenDigest:true,credentialDigest:true,destination:true,expiresAt:true,consumedAt:true}});
@@ -55,13 +55,13 @@ export async function collectRecoveryAccessEvidence(db:Pick<PrismaClient,'$trans
         if(!migrations.length||migrations.some(m=>!m.finished&&!m.rolled_back)||new Set(accounts.map(a=>a.id)).size!==accounts.length||
             accounts.some(a=>!validId.test(a.id)||!accountRoles.has(a.role)||!Number.isSafeInteger(a.sessionVersion)||a.sessionVersion<0)||
             companies.some(c=>!validId.test(c.id))||memberships.some(m=>!memberRoles.has(m.role)))return null;
-        const companyMap=new Map(companies.map(c=>[c.id,c])),accountSet=new Set(accounts.map(a=>a.id)),googleMap=new Map(google.map(g=>[g.userId,g]));
+        const companyMap=new Map(companies.map(c=>[c.id,c])),accountSet=new Set(accounts.map(a=>a.id)),enabledAccounts=new Set(accounts.filter(a=>a.recoveryLockedAt===null).map(a=>a.id)),googleMap=new Map(google.map(g=>[g.userId,g]));
         if(memberships.some(m=>!companyMap.has(m.companyId)||!accountSet.has(m.userId))||google.some(g=>!accountSet.has(g.userId)))return null;
         const snapshot:AccessSnapshot={
-            accounts:accounts.map(a=>({subject:a.id,enabled:true,sessionVersion:a.sessionVersion,
+            accounts:accounts.map(a=>({subject:a.id,enabled:a.recoveryLockedAt===null,sessionVersion:a.sessionVersion,
                 credentialEpoch:Number.parseInt(digest(key,'credential-v1',{passwordHash:a.passwordHash,google:googleMap.get(a.id)??null,email:a.email}).slice(0,12),16),
                 administrator:a.role==='ADMIN'})),
-            grants:memberships.filter(m=>m.isActive&&companyMap.get(m.companyId)?.isActive&&companyMap.get(m.companyId)?.deletedAt===null)
+            grants:memberships.filter(m=>m.isActive&&enabledAccounts.has(m.userId)&&companyMap.get(m.companyId)?.isActive&&companyMap.get(m.companyId)?.deletedAt===null&&companyMap.get(m.companyId)?.recoveryLockedAt===null)
                 .map(m=>({subject:m.userId,company:m.companyId,role:m.role as 'OWNER'|'MEMBER'|'VIEWER'})),
         };
         const now=new Date();
