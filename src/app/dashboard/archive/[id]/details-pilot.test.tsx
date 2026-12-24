@@ -24,7 +24,7 @@ describe('details pilot entry point', () => {
         expect(await within(paper).findByText('2,0000')).toBeInTheDocument();
         expect(paper).toHaveAttribute('data-layout','customs-print');
         expect(paper).toHaveTextContent(fixture.mrn);
-        expect(screen.getByRole('button', { name: 'Електронний інвойс', exact: true })).toBeDisabled();
+        expect(screen.getByRole('button', { name: 'Електронний інвойс' })).toBeDisabled();
         fireEvent.click(screen.getByRole('button', { name: 'Наступний товар' }));
         expect(within(paper).getByText('3,0000')).toBeInTheDocument();
         expect(paper).toHaveTextContent('4819200000');
@@ -34,7 +34,7 @@ describe('details pilot entry point', () => {
         const panel = within(screen.getByRole('dialog', { name: /Графа 31/ }));
         expect(panel.getByText(/Закінчення опису/, { selector: 'p' })).toBeInTheDocument();
         expect(panel.getByText('Товар №8')).toBeInTheDocument();
-        fireEvent.click(panel.getByRole('button', { name: 'Електронний інвойс', exact: true }));
+        fireEvent.click(panel.getByRole('button', { name: 'Електронний інвойс' }));
         expect(await screen.findByText('Специфікація товару №8')).toBeInTheDocument();
         expect(screen.getByText('Рядок інвойсу 8')).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'ТАБЛИЦЯ ГРАФ' })).toBeInTheDocument();
@@ -92,3 +92,4 @@ describe('details pilot entry point', () => {
     });
 
 });
+

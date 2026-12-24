@@ -9,11 +9,11 @@ import {
 type RateDB = Pick<PrismaClient, '$executeRaw'>;
 type Database = Pick<PrismaClient, 'user' | 'passwordReset' | '$executeRaw' | '$transaction'>;
 type Mail = (email: string, link: string) => Promise<void>;
-type RecoveryUser = { email: string; role: string; passwordHash: string | null; googleIdentity: { canRecoverByEmail: boolean } | null };
+type RecoveryUser = { email: string; role: string; passwordHash: string | null; recoveryLockedAt?: Date | null; googleIdentity: { canRecoverByEmail: boolean } | null };
 function recoveryPath(user: RecoveryUser, config: RecoveryConfig) {
     const email = normalizeRecoveryEmail(user.email);
     // The live administrator is recognized by email even when its stored role is legacy BROKER.
-    if (!email || email === 'andrii@brokerua.com' || email === 'test@gmail.com' || user.role === 'ADMIN') return null;
+    if (user.recoveryLockedAt != null || !email || email === 'andrii@brokerua.com' || email === 'test@gmail.com' || user.role === 'ADMIN') return null;
     if (user.passwordHash && email === config.pilotEmail) return 'pilot';
     if (eligiblePasswordRecoveryUser(config, user)) return 'public-password';
     return config.googleRegistration && user.googleIdentity?.canRecoverByEmail ? 'google-signup' : null;
@@ -55,7 +55,7 @@ export async function issueRecoveryLink(db: Database, config: RecoveryConfig, em
     if (!recoveryMayBeRequested(config, email)) return false;
     const users = await db.user.findMany({
         where: { email: { equals: email, mode: 'insensitive' } },
-        select: { id: true, email: true, passwordHash: true, role: true, googleIdentity: { select: { canRecoverByEmail: true } } },
+        select: { id: true, email: true, passwordHash: true, recoveryLockedAt: true, role: true, googleIdentity: { select: { canRecoverByEmail: true } } },
         take: 2,
     });
     if (users.length !== 1) return false;
@@ -118,7 +118,7 @@ export async function consumeRecoveryLink(db: Database, config: RecoveryConfig, 
     const tokenDigest = recoveryDigest('token', value);
     const row = await db.passwordReset.findUnique({
         where: { tokenDigest },
-        include: { user: { select: { email: true, passwordHash: true, sessionVersion: true, role: true, googleIdentity: { select: { canRecoverByEmail: true } } } } },
+        include: { user: { select: { email: true, passwordHash: true, sessionVersion: true, recoveryLockedAt: true, role: true, googleIdentity: { select: { canRecoverByEmail: true } } } } },
     });
     if (!row || row.consumedAt || row.expiresAt <= clock() || row.destination !== row.user.email ||
         row.credentialDigest !== passwordRecoveryCredential(row.user.passwordHash)) return { ok: false };
@@ -134,7 +134,7 @@ export async function consumeRecoveryLink(db: Database, config: RecoveryConfig, 
         if (claim.count !== 1) return false;
         const update = await tx.user.updateMany({
             where: { id: row.userId, email: row.destination, role: { not: 'ADMIN' },
-                sessionVersion: row.user.sessionVersion, passwordHash: row.user.passwordHash,
+                sessionVersion: row.user.sessionVersion, passwordHash: row.user.passwordHash, recoveryLockedAt: null,
                 ...(path === 'google-signup' ? { googleIdentity: { is: { canRecoverByEmail: true } } } : {}) },
             data: { passwordHash, sessionVersion: { increment: 1 } },
         });

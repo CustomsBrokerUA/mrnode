@@ -58,6 +58,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                 where: { id: userId },
                 select: { 
                     sessionVersion: true,
+                    recoveryLockedAt: true,
                     companyId: true, // Deprecated: залишено для зворотної сумісності
                     activeCompanyId: true,
                     companies: {
@@ -78,7 +79,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             // Use the credential version captured at password verification, not a
             // newly read version, so an in-flight sign-in with the old password
             // cannot survive a concurrent reset. Do not include it in the UI session.
-            if (!dbUser || !sessionVersionMatches(dbUser.sessionVersion, user ? user.sessionVersion : token.sessionVersion)) return null;
+            if (!dbUser || dbUser.recoveryLockedAt != null || !sessionVersionMatches(dbUser.sessionVersion, user ? user.sessionVersion : token.sessionVersion)) return null;
             token.sessionVersion = dbUser.sessionVersion;
 
             // Legacy support
@@ -150,7 +151,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                             ? await db.user.findUnique({ where: { email: email.toLowerCase() } })
                             : null);
 
-                    if (!user?.passwordHash) return null;
+                    if (!user?.passwordHash || user.recoveryLockedAt != null) return null;
 
                     const passwordsMatch = await bcrypt.compare(password, user.passwordHash);
                     if (passwordsMatch) return { id: user.id, email: user.email, name: user.fullName, sessionVersion: user.sessionVersion };

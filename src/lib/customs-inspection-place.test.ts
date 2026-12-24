@@ -17,7 +17,8 @@ describe('Customs declaration box 30', () => {
 
     it('uses the same combined value in the archive form and the PDF projection', () => {
         const xml='<ccd><MRN>00UA000000000000XX</MRN><ccd_30_01>A</ccd_30_01><ccd_cust_dest>123-456-7-8</ccd_cust_dest><ccd_goods><ccd_32_01>1</ccd_32_01></ccd_goods></ccd>';
-        expect(createArchiveFormProjection(xml)?.()['30']).toEqual(['A-123-456-7-8']);
+        expect(createArchiveFormProjection(xml)?.()?.['30']).toEqual(['A-123-456-7-8']);
         expect(projectDeclarationPdf(xml, null)?.header['30']).toEqual(['A-123-456-7-8']);
     });
 });
+

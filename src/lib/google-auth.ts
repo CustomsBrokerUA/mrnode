@@ -8,10 +8,10 @@ import { googleDigest, type GoogleIntent } from "./google-auth-intent";
 import { readPilotAuthInvite } from "./invitation-pilot-auth";
 
 export const googleIntentContext = new AsyncLocalStorage<GoogleIntent>();
-const identityUser = { id: true, email: true, fullName: true, sessionVersion: true } as const;
-type IdentityUser = { id: string; email: string; fullName: string | null; sessionVersion: number };
+const identityUser = { id: true, email: true, fullName: true, sessionVersion: true, recoveryLockedAt: true } as const;
+type IdentityUser = { id: string; email: string; fullName: string | null; sessionVersion: number; recoveryLockedAt: Date | null };
 function adapterUser(user: IdentityUser | null): AdapterUser | null {
-    return user ? { id: user.id, email: user.email, name: user.fullName, emailVerified: null, sessionVersion: user.sessionVersion } : null;
+    return user && user.recoveryLockedAt == null ? { id: user.id, email: user.email, name: user.fullName, emailVerified: null, sessionVersion: user.sessionVersion } : null;
 }
 
 // Google account creation and binding happen atomically in the policy below.
@@ -67,8 +67,8 @@ export async function applyGoogleIdentity(intent: GoogleIntent, profileData: unk
             if (profileIdentity && profileIdentity.userId !== activeUserId) return deny("conflict");
             return await db.$transaction(async (tx) => {
                 const user = await tx.user.findUnique({ where: { id: activeUserId },
-                    select: { id: true, email: true, role: true, sessionVersion: true, passwordHash: true } });
-                if (!user?.passwordHash || !eligibleGoogleUser(user, scope) || user.sessionVersion !== intent.version ||
+                    select: { id: true, email: true, role: true, sessionVersion: true, passwordHash: true, recoveryLockedAt: true } });
+                if (!user?.passwordHash || user.recoveryLockedAt != null || !eligibleGoogleUser(user, scope) || user.sessionVersion !== intent.version ||
                     googleDigest(user.passwordHash) !== intent.credential) return deny();
                 if (isGoogleAdminAccount(user) && (!approvedAdminProfile || scope.adminOwnerLogin)) return deny();
                 if (!isGoogleAdminAccount(user) && scope.publicLogin &&
@@ -77,7 +77,7 @@ export async function applyGoogleIdentity(intent: GoogleIntent, profileData: unk
                 if (currentLink) return currentLink.subject === profile.sub ? done : deny("conflict");
                 // Match the confirmed local credential while taking the row lock.
                 const locked = await tx.user.updateMany({
-                    where: { id: user.id, passwordHash: user.passwordHash, sessionVersion: user.sessionVersion },
+                    where: { id: user.id, passwordHash: user.passwordHash, sessionVersion: user.sessionVersion, recoveryLockedAt:null },
                     data: { sessionVersion: { increment: 0 } },
                 });
                 if (!locked.count) return deny();
@@ -87,10 +87,10 @@ export async function applyGoogleIdentity(intent: GoogleIntent, profileData: unk
         }
 
         if (intent.mode === "password") {
-            if (!intent.newPasswordHash || !profileIdentity || profileIdentity.userId !== activeUserId ||
+            if (!intent.newPasswordHash || !profileIdentity || profileIdentity.user.recoveryLockedAt != null || profileIdentity.userId !== activeUserId ||
                 !eligibleGoogleUser(profileIdentity.user, scope) || isGoogleAdminAccount(profileIdentity.user)) return deny();
             const saved = await db.user.updateMany({
-                where: { id: profileIdentity.userId, sessionVersion: intent.version, passwordHash: null,
+                where: { id: profileIdentity.userId, sessionVersion: intent.version, passwordHash: null, recoveryLockedAt:null,
                     googleIdentity: { is: { subject: profile.sub } } },
                 data: { passwordHash: intent.newPasswordHash },
             });
@@ -99,7 +99,7 @@ export async function applyGoogleIdentity(intent: GoogleIntent, profileData: unk
 
         if (profileIdentity) {
             const user = profileIdentity.user;
-            if (!eligibleGoogleUser(user, scope)) return deny();
+            if (user.recoveryLockedAt != null || !eligibleGoogleUser(user, scope)) return deny();
             if (isGoogleAdminAccount(user) && (!approvedAdminProfile || intent.mode !== "login" ||
                 (scope.adminOwnerLogin && profile.email !== user.email.toLowerCase()))) return deny();
             return await permittedInvitation(intent.invite, user.email) ? done : deny("invite");
@@ -128,7 +128,7 @@ export async function applyGoogleIdentity(intent: GoogleIntent, profileData: unk
 export async function currentGoogleAccount(userId: string) {
     const user = await db.user.findUnique({
         where: { id: userId },
-        select: { id: true, email: true, role: true, passwordHash: true, googleIdentity: { select: { userId: true } }, sessionVersion: true },
+        select: { id: true, email: true, role: true, passwordHash: true, googleIdentity: { select: { userId: true } }, sessionVersion: true, recoveryLockedAt:true },
     });
     return user;
 }
@@ -137,7 +137,7 @@ export function googleSettingsCapabilities(
     user: Awaited<ReturnType<typeof currentGoogleAccount>>,
     config: ReturnType<typeof googleAuthConfig>,
 ) {
-    return { enabled: !!config && !!user && eligibleGoogleUser(user, config),
+    return { enabled: !!config && !!user && user.recoveryLockedAt == null && eligibleGoogleUser(user, config),
         linked: !!user?.googleIdentity, hasPassword: user?.passwordHash != null };
 }
 
