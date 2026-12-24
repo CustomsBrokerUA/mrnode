@@ -29,11 +29,14 @@ export async function issueRuntimeLaunchPermit(input: {
     challenge: RecoveryLaunchChallenge;
     expectedRuntimeUrl: string;
     operatorPrivateKey: string;
+    signal?:AbortSignal;
     /** Read-only trusted attestation; cannot rely merely on runtime challenge. */
     observe(): Promise<Observation | null>;
     openExactRuntimeRole(): Promise<void>;
 }): Promise<RecoveryLaunchPermit | null> {
     try {
+        const canceled=()=>input.signal?.aborted===true;
+        if(canceled())return null;
         const c = Object.freeze({...input.challenge});
         const { claim } = input;
         const { state } = claim;
@@ -47,13 +50,13 @@ export async function issueRuntimeLaunchPermit(input: {
         const observed = (o:Observation|null, targetClosed:boolean) => o?.deploymentId === c.deploymentId &&
             o.databaseId === expected && o.exclusiveDirectBinding === true && o.accessVerified === true &&
             o.oldRuntimeClosed === true && o.targetRuntimeClosed === targetClosed && o.workerCount === 0;
-        if (!observed(await input.observe(),true)) return null;
+        if (!observed(await input.observe(),true)||canceled()) return null;
         // Commit the one-process reservation BEFORE any role opening. No
         // retry even if the process disconnects or the response is lost.
-        if (!await input.registry.reserveRuntimeLaunch(claim.claimId,c)) return null;
-        if (!observed(await input.observe(),true)) return null;
+        if (canceled()||!await input.registry.reserveRuntimeLaunch(claim.claimId,c)||canceled()) return null;
+        if (!observed(await input.observe(),true)||canceled()) return null;
         await input.openExactRuntimeRole();
-        if (!observed(await input.observe(),false)) return null;
+        if (canceled()||!observed(await input.observe(),false)||canceled()) return null;
         const expiresAt = Date.now()+15_000;
         return { expiresAt,signature:sign(null,recoveryLaunchPermitBytes(c,expiresAt),key).toString('base64') };
     } catch { return null; }

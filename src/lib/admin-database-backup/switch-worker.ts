@@ -25,6 +25,7 @@ export async function runIndependentSwitchTick(input:{
         if(check!=='ready')return {status:check,phase:step.state.phase};
         if(step.state.phase==='open-target'&&!await input.registry.verifyTargetAuthorizationAtOpen(step.operationId,step.state.revision))return {status:'reconcile',phase:step.state.phase};
         if(step.state.phase==='open-original'&&!await input.registry.verifyOriginalAuthorizationAtOpen(step.operationId,step.state.revision))return {status:'reconcile',phase:step.state.phase};
+        if(step.state.expectedWorkerCount===0&&['open-target','open-original'].includes(step.state.phase))return {status:'pending',phase:step.state.phase};
         const result=await executeSwitchStep({registry:input.registry,operationId:step.operationId,revision:step.state.revision,rollbackAuthorized:input.rollbackAuthorized,
             verifyBeforeOpen:async claim=>{
                 if(claim.state.phase==='open-target'&&!await input.registry.verifyTargetAuthorizationAtOpen(claim.operationId,claim.state.revision))return null;

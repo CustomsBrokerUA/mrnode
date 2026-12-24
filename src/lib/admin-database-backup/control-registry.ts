@@ -1,5 +1,5 @@
 import 'server-only';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { PrismaClient, Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { decideDatabaseSwitch, decideDatabaseDeletion, planPermanentPromotion, type DatabaseCatalog, type SwitchDecision, type IndependentRecoveryProof, type PermanentPromotionIntent, type PermanentPromotionDecision, type DeleteIntent } from './catalog-policy';
@@ -8,6 +8,7 @@ import { isRecoveryCoverageComplete } from './recovery-coverage';
 import { advanceSwitch, type DeploymentObservation, type SwitchState } from './switch-state';
 import {isRecoveryProviderResource} from './provider-resource-id.mjs';
 import type { RecoveryLaunchChallenge } from './runtime-launch-gate';
+import type { BootstrapRequest } from './runtime-bootstrap';
 import {hasOrdinaryRollbackApproval,isRollbackPhase} from './rollback-approval';
 
 const dbId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
@@ -281,7 +282,7 @@ export class PostgresControlRegistry {
         {decision:Exclude<SwitchDecision,'ready'>}|{decision:'ready';operationId:string;state:SwitchState}
     >{
         if(input.authorizedOwner!==true||input.reauthenticated!==true||input.deploymentSupported!==true||
-            !intentSchema.safeParse(input.intent).success||!workerCount.safeParse(input.expectedWorkerCount).success)return {decision:'unavailable'};
+            !intentSchema.safeParse(input.intent).success||input.expectedWorkerCount!==0)return {decision:'unavailable'};
         try{return await this.control.$transaction(async tx=>{
             const row=await this.lock(tx);
             if(!row||row.operation||row.revision!==row.catalog.revision||row.revision>=2147483631||row.catalog.entries.some(e=>e.state==='deleting'||e.state==='restoring'))return {decision:'unavailable'};
@@ -502,12 +503,17 @@ export class PostgresControlRegistry {
         try{return await this.control.$transaction(async tx=>{
             const row=await this.lock(tx);
             if(!row?.operation||row.operation.id!==operationId||row.revision!==revision||row.operation.state.phase!==phase)return false;
+            return this.verifyOpeningAuthorizationLocked(tx,row,operationId,phase);
+        });}catch{return false;}
+    }
+    private async verifyOpeningAuthorizationLocked(tx:Prisma.TransactionClient,row:RegistryView,operationId:string,phase:'open-target'|'open-original'):Promise<boolean>{
+        if(!row.operation||row.operation.id!==operationId||row.operation.state.phase!==phase)return false;
+            await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${this.installationId}::text,31991::bigint))) AS recovery_lease`;
             if(row.operation.state.emergencyReleaseId)return phase==='open-target'&&this.verifyEmergencyAtOpen(tx,row);
             if(phase==='open-original'&&!await hasOrdinaryRollbackApproval(tx,this.installationId,row))return false;
             const {originalId,targetId}=row.operation.state;
             const source=row.catalog.entries.find(e=>e.id===originalId),target=row.catalog.entries.find(e=>e.id===targetId);
             if(!source||!target)return false;
-            await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${this.installationId}::text,31991::bigint))) AS recovery_lease`;
             const [authority]=await tx.$queryRaw<Array<{access_epoch:number;complete:boolean;coverage_version:string|null;coverage_mask:number;snapshot:AccessSnapshot}>>`
                 SELECT access_epoch,complete,coverage_version,coverage_mask,snapshot FROM mrnode_control.recovery_authority WHERE installation_id=${this.installationId}::uuid`;
             const [proof]=await tx.$queryRaw<Array<{access_epoch:number;target_snapshot:AccessSnapshot}>>`
@@ -528,7 +534,6 @@ export class PostgresControlRegistry {
             return artifact?.complete===true&&isRecoveryCoverageComplete(authority.coverage_version,authority.coverage_mask)&&
                 proof.access_epoch===authority.access_epoch&&compareRecoveryAccess(proof.target_snapshot,{
                     snapshot:authority.snapshot,epoch:authority.access_epoch,complete:true,independentlyCollected:true},authority.access_epoch)==='ready';
-        });}catch{return false;}
     }
 
     /** Durably claim one exact audited step. No time-based expiry or takeover:
@@ -647,6 +652,62 @@ export class PostgresControlRegistry {
         });}catch{return false;}
     }
 
+    /** Guarded OPEN completion under the same registry/authority locks. An
+     * aborted or uncertain commit leaves the caller closed; never replay. */
+    async completeRuntimeOpenClaim(input:{claimId:string;challenge:RecoveryLaunchChallenge;bootstrap:BootstrapRequest;proofIssuedAtMs:number;signal?:AbortSignal}):Promise<SwitchState|null>{
+        const {claimId,challenge:c,bootstrap:b,proofIssuedAtMs,signal}=input;
+        const fresh=()=>!signal?.aborted&&Number.isSafeInteger(proofIssuedAtMs)&&proofIssuedAtMs<=Date.now()&&Date.now()-proofIssuedAtMs<=15000;
+        if(!fresh()||!z.uuid().safeParse(claimId).success||!c||!b||c.installationId!==this.installationId||b.installationId!==this.installationId||
+            !z.uuid().safeParse(c.operationId).success||!rev.safeParse(c.revision).success||c.revision<2||!dbId.safeParse(c.databaseId).success||
+            !/^dep-[a-z0-9]+$/.test(c.deploymentId)||!/^[a-f0-9]{64}$/.test(c.nonce)||!/^[a-f0-9]{64}$/.test(c.databaseBinding)||
+            !/^[a-f0-9]{64}$/.test(b.token)||!/^[a-f0-9]{64}$/.test(b.nonce)||
+            !/^srv-[a-z0-9]+$/.test(b.serviceId)||!/^[A-Za-z0-9_-]{1,128}$/.test(b.instanceId)||!/^[a-f0-9]{40}$/.test(b.artifact)||
+            (b.operationId!==null&&b.operationId!==c.operationId))return null;
+        try{
+            const result=await this.control.$transaction(async tx=>{
+                if(!fresh())return null;
+                const row=await this.lock(tx);
+                if(!fresh()||!row?.operation||row.operation.id!==c.operationId||row.revision!==c.revision)return null;
+                const state=row.operation.state;
+                if((state.phase!=='open-target'&&state.phase!=='open-original')||state.expectedWorkerCount!==0||
+                   state.activeId!==c.databaseId||!await this.exactEmergencyRuntimeSecret(tx,row,c)||
+                   (state.emergencyReleaseId&&b.authSecretFingerprint!==c.authSecretFingerprint))return null;
+                const [exact]=await tx.$queryRaw<Array<{ok:boolean}>>`
+                    SELECT EXISTS(
+                        SELECT 1 FROM mrnode_control.switch_step_claim s
+                        JOIN mrnode_control.runtime_launch_claim l ON l.claim_id=s.claim_id
+                        JOIN mrnode_control.runtime_traffic_claim t ON t.claim_id=l.claim_id
+                        JOIN mrnode_control.runtime_bootstrap b ON b.installation_id=s.installation_id AND b.operation_id=s.operation_id
+                        JOIN mrnode_control.switch_step_claim a ON a.claim_id=b.claim_id
+                        JOIN mrnode_control.switch_step_claim v ON v.installation_id=s.installation_id AND v.operation_id=s.operation_id AND v.revision=s.revision-1
+                        WHERE s.installation_id=${this.installationId}::uuid AND s.operation_id=${c.operationId}::uuid
+                          AND s.revision=${c.revision} AND s.claim_id=${claimId}::uuid AND s.phase=${state.phase} AND s.completed_at IS NULL
+                          AND l.nonce=${c.nonce} AND l.deployment_id=${c.deploymentId} AND l.database_id=${c.databaseId}
+                          AND b.token_digest=${createHash('sha256').update(b.token,'utf8').digest('hex')}
+                          AND b.nonce=${b.nonce} AND b.instance_id=${b.instanceId} AND b.service_id=${b.serviceId}
+                          AND b.expected_artifact=${b.artifact} AND b.target_id=${c.databaseId} AND b.deployment_id=${c.deploymentId}
+                          AND b.bound_at IS NOT NULL AND b.expires_at>clock_timestamp()
+                          AND a.installation_id=s.installation_id AND a.operation_id=s.operation_id AND a.revision=s.revision-2 AND a.completed_at IS NOT NULL
+                          AND v.deployment_id=${c.deploymentId} AND v.completed_at IS NOT NULL
+                    ) AS ok`;
+                if(!fresh()||exact?.ok!==true||!await this.verifyOpeningAuthorizationLocked(tx,row,c.operationId,state.phase)||!fresh())return null;
+                const [stillBound]=await tx.$queryRaw<Array<{ok:boolean}>>`SELECT EXISTS(SELECT 1 FROM mrnode_control.runtime_bootstrap b
+                    WHERE b.installation_id=${this.installationId}::uuid AND b.operation_id=${c.operationId}::uuid
+                      AND b.token_digest=${createHash('sha256').update(b.token,'utf8').digest('hex')} AND b.nonce=${b.nonce}
+                      AND b.instance_id=${b.instanceId} AND b.bound_at IS NOT NULL AND b.expires_at>clock_timestamp()) AS ok`;
+                if(stillBound?.ok!==true||!fresh())return null;
+                const next=await this.applyObservation(tx,row,c.operationId,{revision:c.revision,type:'writes-enabled',observedDatabaseId:c.databaseId,workerCount:0});
+                if(!next)return null;
+                if(!fresh())throw new Error('Guarded confirmation canceled');
+                const changed=await tx.$executeRaw`UPDATE mrnode_control.switch_step_claim SET completed_at=clock_timestamp(),deployment_id=${c.deploymentId}
+                    WHERE installation_id=${this.installationId}::uuid AND claim_id=${claimId}::uuid AND completed_at IS NULL`;
+                if(changed!==1||!fresh())throw new Error('Guarded confirmation unavailable');
+                return next;
+            });
+            return fresh()?result:null;
+        }catch{return null;}
+    }
+
     /** Record only the exact completed claim, atomically with the registry/audit.
      * A lost response or invalid receipt cannot restart an external phase. */
     async completeClaimedSwitchStep(operationId: string, claimId: string,
@@ -663,6 +724,7 @@ export class PostgresControlRegistry {
                 WHERE installation_id=${this.installationId}::uuid AND operation_id=${operationId}::uuid AND revision=${event.revision}
             `;
             if (!claim || claim.claim_id !== claimId || claim.phase !== row.operation.state.phase || claim.completed) return null;
+            if(event.type==='writes-enabled'&&row.operation.state.expectedWorkerCount===0)return null; // guarded OPEN uses completeRuntimeOpenClaim
             if(isRollbackPhase(row.operation.state.phase)&&!await hasOrdinaryRollbackApproval(tx,this.installationId,row))return null;
             if(row.operation.state.emergencyReleaseId&&event.type==='writes-enabled'){
                 if(!await this.verifyEmergencyAtOpen(tx,row))return null;
@@ -687,6 +749,7 @@ export class PostgresControlRegistry {
         return this.control.$transaction(async tx => {
             const row = await this.lock(tx);
             if (!row?.operation || row.operation.id !== operationId || row.operation.state.emergencyReleaseId) return null;
+            if(event.type==='writes-enabled'&&row.operation.state.expectedWorkerCount===0)return null;
             const claimed = await tx.$queryRaw<Array<{ exists: boolean }>>`
                 SELECT EXISTS(SELECT 1 FROM mrnode_control.switch_step_claim
                     WHERE installation_id=${this.installationId}::uuid AND operation_id=${operationId}::uuid) AS exists

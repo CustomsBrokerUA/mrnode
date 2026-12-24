@@ -43,12 +43,12 @@ describe.skipIf(!enabled)('real Next.js closed startup fixture (entirely synthet
             writeFileSync(join(root, 'instrumentation.js'), `export async function register(){
                 if(process.env.NEXT_RUNTIME==='nodejs' && process.env.NEXT_PHASE!=='phase-production-build' && process.env.QA_RUNTIME_MARKER){
                     const fs=await import('node:fs');
-                    fs.writeFileSync(process.env.QA_RUNTIME_MARKER,JSON.stringify({workersPaused:process.env.MRNODE_RECOVERY_DISABLE_SCHEDULED_WORKERS==='1',bound:process.env.DATABASE_URL==='postgresql://synthetic:fake@target.invalid/demo'}));
+                    fs.writeFileSync(process.env.QA_RUNTIME_MARKER,JSON.stringify({workersPaused:process.env.MRNODE_RECOVERY_DISABLE_SCHEDULED_WORKERS==='1',bound:process.env.DATABASE_URL==='postgresql://synthetic:fake@target.invalid/demo?sslmode=require&sslaccept=strict'}));
                 }
             }`);
             const runtimeEnv: NodeJS.ProcessEnv = {
                 NODE_ENV:'production', PATH:process.env.PATH, HOME:root, NEXT_TELEMETRY_DISABLED:'1',
-                DATABASE_URL:'postgresql://synthetic:fake@target.invalid/demo',
+                DATABASE_URL:'postgresql://synthetic:fake@target.invalid/demo?sslmode=require&sslaccept=strict',
                 QA_RUNTIME_MARKER:marker,
             };
             const buildEnv = {...runtimeEnv};
@@ -70,6 +70,7 @@ describe.skipIf(!enabled)('real Next.js closed startup fixture (entirely synthet
             traffic=createRecoveryTrafficGate({
                 challenge:gate.challenge,publicHost:`127.0.0.1:${publicPort}`,publicProtocol:'http',localPort:port,
                 operatorPublicKey:publicKey.export({type:'spki',format:'pem'}).toString(),
+                preconfirmProof:{path:'/api/internal/recovery/runtime-proof',authorizationToken:'p'.repeat(48)},
                 verifyPrivateReadiness:async()=>{
                     const proof=JSON.parse(readFileSync(marker,'utf8'));
                     return proof.workersPaused===true && proof.bound===true;
@@ -97,12 +98,13 @@ describe.skipIf(!enabled)('real Next.js closed startup fixture (entirely synthet
                 try { html = await (await fetch(address,{signal:AbortSignal.timeout(500)})).text(); break; }
                 catch { if (child!.exitCode !== null) break; await delay(250); }
             }
-            expect(html).toContain('synthetic recovery ready');
+            expect(html).toContain('synthetic recovery ready');expect(traffic.markPrivateReady()).toBe(true);
             expect(JSON.parse(readFileSync(marker,'utf8'))).toEqual({workersPaused:true,bound:true});
             expect((await fetch(ingress)).status).toBe(503);
             const trafficExpiry=Date.now()+10_000;
             const trafficSignature=sign(null,recoveryTrafficPermitBytes(gate.challenge,trafficExpiry),privateKey).toString('base64');
             expect(await traffic.admit({expiresAt:trafficExpiry,signature:trafficSignature})).toBe(true);
+            expect((await fetch(ingress)).status).toBe(503);expect(traffic.confirmDurable()).toBe(true);
             expect(await (await fetch(ingress)).text()).toContain('synthetic recovery ready');
             const api=await fetch(ingress+'/api/probe',{method:'POST',body:'fictional',
                 headers:{'x-forwarded-host':'attacker.invalid','x-forwarded-proto':'https','forwarded':'host=attacker.invalid'}});
@@ -121,8 +123,11 @@ describe.skipIf(!enabled)('real Next.js closed startup fixture (entirely synthet
             // web/loopback/maintenance behavior is real.
             const supervisorPort=await unusedLoopbackPort(),supervisorLocalPort=await unusedLoopbackPort(),supervisorMarker=join(root,'supervisor-marker');
             const installationId='11111111-1111-4111-8111-111111111111',operationId='22222222-2222-4222-8222-222222222222';
-            const newEnv={...runtimeEnv,RENDER:'true',RENDER_SERVICE_ID:'srv-fixture',RENDER_INSTANCE_ID:'instance-new',RENDER_GIT_COMMIT:'a'.repeat(40),
-                MRNODE_RECOVERY_BOOTSTRAP_TOKEN:'b'.repeat(64),QA_RUNTIME_MARKER:supervisorMarker};
+            const newEnv={...runtimeEnv,RENDER:'true',RENDER_SERVICE_ID:'srv-fixture',RENDER_INSTANCE_ID:'srv-fixture-instance-new',RENDER_GIT_COMMIT:'a'.repeat(40),
+                MRNODE_RECOVERY_BOOTSTRAP_TOKEN:'b'.repeat(64),MRNODE_RECOVERY_RUNTIME_PROOF_ENABLED:'1',
+                MRNODE_RECOVERY_DISABLE_SCHEDULED_WORKERS:'1',MRNODE_RECOVERY_RUNTIME_PROOF_TOKEN:'p'.repeat(48),
+                MRNODE_RECOVERY_RUNTIME_PROOF_HMAC_KEY:'d'.repeat(64),MRNODE_RECOVERY_RUNTIME_EXPECTED_CLUSTER:'123456789',
+                MRNODE_DATABASE_BACKUP_ENTRY_ID:'target',QA_RUNTIME_MARKER:supervisorMarker};
             let readyCalls=0,launchCalls=0,trafficCalls=0,confirmCalls=0;
             supervisor=createGuardedRuntimeSupervisor({runtimeEnv:newEnv,installationId,appDirectory:root,localPort:supervisorLocalPort,
                 publicHost:`127.0.0.1:${supervisorPort}`,healthHost:'health.fixture.invalid',publicProtocol:'http',operatorOrigin:'https://operator.fixture.invalid',

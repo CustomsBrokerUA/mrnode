@@ -9,39 +9,61 @@ const schema=z.object({bootstrap:z.object({installationId:uuid,operationId:uuid.
 const paths={ready:'/internal/mrnode/runtime-open-ready',launch:'/internal/mrnode/runtime-launch',traffic:'/internal/mrnode/runtime-traffic',confirm:'/internal/mrnode/runtime-confirm'} as const;
 const headers={'Cache-Control':'no-store','Content-Type':'application/json','X-Content-Type-Options':'nosniff'};
 const deny=(status:number)=>new Response(null,{status,headers});
+export type RuntimeOpenTiming={serverMutationMs:number;clientMutationMs:number};
+const defaultTiming=Object.freeze({serverMutationMs:15000,clientMutationMs:14000});
+function timing(value?:RuntimeOpenTiming){
+    if(!value)return defaultTiming;
+    if(!Number.isSafeInteger(value.serverMutationMs)||!Number.isSafeInteger(value.clientMutationMs)||
+       value.serverMutationMs<15000||value.clientMutationMs<value.serverMutationMs+1000||value.clientMutationMs>180000)
+        throw new Error('Runtime open timing invalid');
+    return Object.freeze({...value});
+}
+/** QA WAN timing allows the full chain of repeated independent observations.
+ * Existing defaults stay unchanged outside the explicitly configured harness. */
+export type RuntimeOpenDiagnostic=(event:{kind:keyof typeof paths;outcome:'ok'|'denied'|'aborted';elapsedMs:number})=>void;
 /** Only waiting runtime with exact bound bootstrap token. No DB URL, app
  * login, public health or owner browser can produce launch authorization. */
-export function createRuntimeOpenHandler(coordinator:ReturnType<typeof createRuntimeOpenCoordinator>){
+export function createRuntimeOpenHandler(coordinator:ReturnType<typeof createRuntimeOpenCoordinator>,options?:{timing?:RuntimeOpenTiming;diagnostic?:RuntimeOpenDiagnostic}){
+    const budget=timing(options?.timing);
     return async(request:Request)=>{
         try{
             const url=new URL(request.url);
             if(url.protocol!=='https:'||url.search||request.method!=='POST'||request.headers.get('content-type')!=='application/json')return deny(404);
             const kind=(Object.keys(paths) as Array<keyof typeof paths>).find(k=>paths[k]===url.pathname);
             if(!kind)return deny(404);
-            const signal=AbortSignal.any([request.signal,AbortSignal.timeout(15000)]);
+            const started=Date.now(),signal=AbortSignal.any([request.signal,AbortSignal.timeout(kind==='ready'?15000:budget.serverMutationMs)]);
+            const report=(outcome:'ok'|'denied'|'aborted')=>{try{options?.diagnostic?.({kind,outcome,elapsedMs:Date.now()-started});}catch{/* diagnostics never alter authorization */}};
             const raw=schema.safeParse(await bodyJson(request.body,signal,4096));
             if(!raw.success||signal.aborted)return deny(400);
-            if(kind==='ready')return Response.json({status:await coordinator.ready(raw.data)?'ready':'pending'},{headers});
-            if(kind==='confirm'){
-                return await coordinator.confirm(raw.data)&&!signal.aborted?Response.json({status:'done'},{headers}):deny(503);
+            if(kind==='ready'){
+                const ready=await coordinator.ready(raw.data,signal);
+                report(signal.aborted?'aborted':ready?'ok':'denied');
+                return signal.aborted?deny(503):Response.json({status:ready?'ready':'pending'},{headers});
             }
-            const result=await coordinator[kind](raw.data);
+            if(kind==='confirm'){
+                const confirmed=await coordinator.confirm(raw.data,signal);
+                report(signal.aborted?'aborted':confirmed?'ok':'denied');
+                return confirmed&&!signal.aborted?Response.json({status:'done'},{headers}):deny(503);
+            }
+            const result=await coordinator[kind](raw.data,signal);
+            report(signal.aborted?'aborted':result?'ok':'denied');
             return result&&!signal.aborted?Response.json(result,{headers}):deny(503);
         }catch{return deny(503);}
     };
 }
-export function createRuntimeOpenClient(input:{operatorOrigin:string;fetchImpl?:typeof fetch}){
+export function createRuntimeOpenClient(input:{operatorOrigin:string;fetchImpl?:typeof fetch;timing?:RuntimeOpenTiming}){
     const origin=new URL(input.operatorOrigin);
     if(origin.protocol!=='https:'||origin.origin!==input.operatorOrigin||origin.username||origin.password)throw new Error('Runtime open origin invalid');
-    const fetcher=input.fetchImpl??fetch;
+    const fetcher=input.fetchImpl??fetch,budget=timing(input.timing);
     const permit=z.object({expiresAt:z.number().int().positive(),signature:z.string().regex(/^[A-Za-z0-9+/]{86}==$/)}).strict();
     async function call(kind:keyof typeof paths,waiting:WaitingRuntime,signal:AbortSignal){
         try{
             if(!schema.safeParse(waiting).success||signal.aborted)return null;
-            const deadline=AbortSignal.any([signal,AbortSignal.timeout(14000)]);
+            const deadline=AbortSignal.any([signal,AbortSignal.timeout(kind==='ready'?14000:budget.clientMutationMs)]);
             const response=await fetcher(origin.origin+paths[kind],{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(waiting),redirect:'error',cache:'no-store',signal:deadline});
             if(response.status!==200||deadline.aborted)return null;
-            return bodyJson(response.body,deadline,1024);
+            const value=await bodyJson(response.body,deadline,1024);
+            return deadline.aborted?null:value;
         }catch{return null;}
     }
     return {

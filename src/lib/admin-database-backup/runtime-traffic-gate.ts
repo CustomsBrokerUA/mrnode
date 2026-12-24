@@ -1,5 +1,5 @@
 import 'server-only';
-import { createPublicKey, verify } from 'node:crypto';
+import { createHash, createPublicKey, timingSafeEqual, verify } from 'node:crypto';
 import { createServer, request, type IncomingHttpHeaders, type ClientRequest, type ServerResponse } from 'node:http';
 import type { ChildProcess } from 'node:child_process';
 import type { RecoveryLaunchChallenge, RecoveryLaunchPermit } from './runtime-launch-gate';
@@ -13,7 +13,12 @@ export function recoveryTrafficPermitBytes(challenge:RecoveryLaunchChallenge,exp
         challenge.nonce,challenge.databaseBinding,...(challenge.authSecretFingerprint?[challenge.authSecretFingerprint]:[]),expiresAt]),'utf8');
 }
 
+import { recoveryProofPath, recoveryPrivateReadyPath, validRecoveryProofToken } from './runtime-proof-shared';
 const healthPath='/__mrnode_recovery_health';
+export type RecoveryProofConfig={path:string;authorizationToken:string};
+export function validRecoveryProofConfig(proof:RecoveryProofConfig|undefined):proof is RecoveryProofConfig{
+    return !!proof&&proof.path===recoveryProofPath&&validRecoveryProofToken(proof.authorizationToken);
+}
 const hopHeaders=new Set(['connection','keep-alive','proxy-authenticate','proxy-authorization',
     'te','trailer','transfer-encoding','upgrade','proxy-connection']);
 function cleanHeaders(headers:IncomingHttpHeaders){
@@ -35,9 +40,9 @@ function maintenance(res:ServerResponse){
 /** Opt-in isolated HTTP/1 supervisor, not wired to a public production start
  * command. Its control methods are not HTTP endpoints. The provider health
  * route only proves the supervisor is alive; it is never database readiness.
- * Next must listen exclusively on the given loopback port. No forwarding
- * occurs until a separate short-lived traffic permit and positive private
- * runtime readiness proof. The caller must arrange exclusive deployment/
+ * Next must listen exclusively on loopback. After signed launch and readiness
+ * only a private proof alias is allowed, then final proof after TRAFFIC. No
+ * ordinary ingress until durable confirmation. Caller must arrange exclusive deployment/
  * control authority, trusted ingress host/protocol and worker opening.
  * WebSocket/CONNECT not supported; test real application needs before use. */
 export function createRecoveryTrafficGate(input:{
@@ -48,6 +53,7 @@ export function createRecoveryTrafficGate(input:{
     localPort:number;
     operatorPublicKey:string;
     verifyPrivateReadiness(signal:AbortSignal):Promise<boolean>;
+    preconfirmProof:RecoveryProofConfig;
 }){
     const challenge=Object.freeze({...input.challenge});
     const {publicHost,publicProtocol,localPort}=input;
@@ -55,12 +61,19 @@ export function createRecoveryTrafficGate(input:{
     if(!/^[a-zA-Z0-9.-]+(?::[0-9]{1,5})?$/.test(publicHost) || !/^[a-zA-Z0-9.-]+(?::[0-9]{1,5})?$/.test(healthHost) ||
         !['http','https'].includes(publicProtocol) ||
         !Number.isSafeInteger(localPort)||localPort<1024||localPort>65535)throw new Error('Recovery ingress configuration invalid');
+    const proof=input.preconfirmProof;
+    if(!validRecoveryProofConfig(proof))throw new Error('Recovery confirmation proof configuration invalid');
+    const proofPath=proof.path,proofAuth=createHash('sha256').update('Bearer '+proof.authorizationToken).digest();
+    const proofRequest=(req:import('node:http').IncomingMessage,path:string)=>req.method==='GET'&&!req.headers['transfer-encoding']&&
+        (!req.headers['content-length']||req.headers['content-length']==='0')&&
+        req.url?.startsWith(path+'?nonce=')===true&&/^[a-f0-9]{64}$/.test(req.url.slice(path.length+7))&&
+        typeof req.headers.authorization==='string'&&timingSafeEqual(createHash('sha256').update(req.headers.authorization).digest(),proofAuth);
     const key=createPublicKey(input.operatorPublicKey);
     if(key.asymmetricKeyType!=='ed25519')throw new Error('Recovery ingress configuration invalid');
-    let child:ChildProcess|null=null,opened=false,stopped=false,admitting=false;
+    let child:ChildProcess|null=null,privateReady=false,proofAdmitted=false,publicOpened=false,stopped=false,admitting=false;
     const active=new Set<ClientRequest>();
     function stop(){
-        stopped=true;opened=false;
+        stopped=true;privateReady=false;proofAdmitted=false;publicOpened=false;
         for(const pending of active)pending.destroy();
         active.clear();
     }
@@ -74,14 +87,20 @@ export function createRecoveryTrafficGate(input:{
             res.writeHead(200,{'content-type':'text/plain','cache-control':'no-store'});
             res.end('supervisor alive');return;
         }
-        if(!opened||stopped||!live())return maintenance(res);
+        if(stopped||!live())return maintenance(res);
+        const isPrivate=privateReady&&!proofAdmitted&&!admitting&&!publicOpened&&proofRequest(req,recoveryPrivateReadyPath);
+        const isProof=proofAdmitted&&!publicOpened&&proofRequest(req,proofPath);
+        if(!publicOpened&&!isPrivate&&!isProof)return maintenance(res);
+        if((req.url?.startsWith(proofPath)||req.url?.startsWith(recoveryPrivateReadyPath))&&!isPrivate&&!isProof){
+            res.writeHead(404,{'Cache-Control':'no-store'});res.end();return;
+        }
         if(req.headers.host!==publicHost||!req.url?.startsWith('/')||req.url.startsWith('//')||
             req.url.includes('\\')||req.headers.upgrade||req.method==='CONNECT'){
             res.writeHead(400,{'cache-control':'no-store'});res.end();return;
         }
         const headers=cleanHeaders(req.headers);
         headers.host=publicHost;headers['x-forwarded-host']=publicHost;headers['x-forwarded-proto']=publicProtocol;
-        const upstream=request({hostname:'127.0.0.1',port:localPort,path:req.url,method:req.method,headers},reply=>{
+        const upstream=request({hostname:'127.0.0.1',port:localPort,path:isPrivate?proofPath+req.url!.slice(recoveryPrivateReadyPath.length):req.url,method:req.method,headers},reply=>{
             if(stopped){reply.destroy();res.destroy();return;}
             res.writeHead(reply.statusCode??502,cleanHeaders(reply.headers));
             reply.on('error',()=>res.destroy());
@@ -107,9 +126,14 @@ export function createRecoveryTrafficGate(input:{
             child.once('exit',stop);child.once('error',stop);
             return true;
         },
+        /** Trusted supervisor calls only after signed launch and local readiness. */
+        markPrivateReady():boolean{
+            if(stopped||!live()||privateReady||proofAdmitted||publicOpened)return false;
+            privateReady=true;return true;
+        },
         async admit(permit:RecoveryLaunchPermit):Promise<boolean>{
             const now=Date.now();
-            if(stopped||opened||admitting||!live()||!Number.isSafeInteger(permit?.expiresAt)||
+            if(stopped||!privateReady||proofAdmitted||admitting||!live()||!Number.isSafeInteger(permit?.expiresAt)||
                 permit.expiresAt<=now||permit.expiresAt-now>30_000||
                 typeof permit.signature!=='string'||!/^[A-Za-z0-9+/]{86}==$/.test(permit.signature))return false;
             try{
@@ -131,8 +155,13 @@ export function createRecoveryTrafficGate(input:{
                 }finally{if(timer)clearTimeout(timer);controller.abort();}
                 if(ready!==true || stopped || !live() ||
                     Date.now()>=permit.expiresAt){stop();return false;}
-                opened=true;return true;
+                privateReady=false;proofAdmitted=true;return true;
             }catch{stop();return false;}
+        },
+        /** Trusted supervisor only, after the exact positive durable confirmation. */
+        confirmDurable():boolean{
+            if(stopped||!proofAdmitted||publicOpened||!live())return false;
+            publicOpened=true;return true;
         },
         stop,
     };

@@ -63,18 +63,19 @@ function createRoleGuard(input:RoleInput){
                 return row.canLogin===true && row.sessions===0 && row.prepared===0;
             }catch{return false;}
         },
-        async openAfterAuthorization(authorize:()=>Promise<boolean>,beforeEnableLogin?:()=>Promise<void>):Promise<void>{
+        async openAfterAuthorization(authorize:()=>Promise<boolean>,beforeEnableLogin?:()=>Promise<void>,signal?:AbortSignal):Promise<void>{
             try{
+                requireValue(!signal?.aborted&&closed(await observe()));
+                requireValue(!signal?.aborted&&await authorize()===true);
                 requireValue(closed(await observe()));
-                requireValue(await authorize()===true);
-                requireValue(closed(await observe()));
-                if(beforeEnableLogin){await beforeEnableLogin();requireValue(closed(await observe()));}
+                if(beforeEnableLogin){requireValue(!signal?.aborted);await beforeEnableLogin();requireValue(!signal?.aborted&&closed(await observe()));}
+                requireValue(!signal?.aborted);
                 // Never accept arbitrary roles or SQL. Caller owns the durable
                 // exclusive OPEN claim, has reserved one runtime launch and
                 // guarantees no concurrent provider or role mutation.
                 await control.$executeRawUnsafe('ALTER ROLE "'+runtimeRole+'" LOGIN');
                 const opened=await observe();
-                requireValue(opened.canLogin===true && opened.sessions===0 && opened.prepared===0);
+                requireValue(!signal?.aborted&&opened.canLogin===true && opened.sessions===0 && opened.prepared===0);
             }catch{throw unavailable();}
         },
         async close():Promise<void>{
@@ -115,7 +116,7 @@ export function createPostgresRuntimeFence(input:RoleInput) {
  * Authorization must re-observe the other fenced role, exclusive provider
  * authority and the durable reservation immediately before opening. In-memory
  * one-shot plus durable operator reservation; uncertain effects never retry. */
-export function createPostgresRuntimeOpening(input:RoleInput & {authorizeOpening():Promise<boolean>}) {
+export function createPostgresRuntimeOpening(input:RoleInput & {authorizeOpening():Promise<boolean>;signal?:AbortSignal}) {
     const guard=createRoleGuard(input);
     let attempted=false;
     return {
@@ -123,7 +124,7 @@ export function createPostgresRuntimeOpening(input:RoleInput & {authorizeOpening
         async openOnce() {
             if(attempted)throw unavailable();
             attempted=true;
-            await guard.openAfterAuthorization(input.authorizeOpening);
+            await guard.openAfterAuthorization(input.authorizeOpening,undefined,input.signal);
         },
     };
 }
@@ -133,7 +134,7 @@ export function createPostgresRuntimeOpening(input:RoleInput & {authorizeOpening
  * the dedicated target runtime role after the durable release claim. The
  * restore role and PUBLIC stay closed. A partial effect cannot auto-retry. */
 export function createEmergencyPostgresRuntimeOpening(input:RoleInput&{
-    databaseName:string;restoreRole:string;authorizeOpening():Promise<boolean>;
+    databaseName:string;restoreRole:string;authorizeOpening():Promise<boolean>;signal?:AbortSignal;
 }){
     const {databaseName,restoreRole,runtimeRole,operatorRole,control}=input;
     requireValue(/^mrnode_restore_[a-f0-9]{16}$/.test(databaseName)&&restoreRole==='mrnode_restore_role_'+databaseName.slice('mrnode_restore_'.length)&&
@@ -157,13 +158,13 @@ export function createEmergencyPostgresRuntimeOpening(input:RoleInput&{
         async openOnce(){
             if(attempted)throw unavailable();attempted=true;
             try{
-                requireValue(await network(false)&&await guard.isClosed());
-                await guard.openAfterAuthorization(async()=>await network(false)&&await input.authorizeOpening()===true,async()=>{
-                    requireValue(await network(false));
+                requireValue(!input.signal?.aborted&&await network(false)&&await guard.isClosed()&&!input.signal?.aborted);
+                await guard.openAfterAuthorization(async()=>!input.signal?.aborted&&await network(false)&&await input.authorizeOpening()===true,async()=>{
+                    requireValue(!input.signal?.aborted&&await network(false)&&!input.signal?.aborted);
                     await control.$executeRawUnsafe('GRANT CONNECT ON DATABASE "'+databaseName+'" TO "'+runtimeRole+'"');
-                    requireValue(await network(true));
-                });
-                requireValue(await network(true)&&await guard.isOpenBeforeLaunch());
+                    requireValue(!input.signal?.aborted&&await network(true));
+                },input.signal);
+                requireValue(!input.signal?.aborted&&await network(true)&&await guard.isOpenBeforeLaunch()&&!input.signal?.aborted);
             }catch{throw unavailable();}
         },
     };

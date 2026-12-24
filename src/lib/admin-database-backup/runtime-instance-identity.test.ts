@@ -16,10 +16,11 @@ function fixture(){
     return {request,pending,registry,keys,observation,observe,issue};
 }
 describe('Render Free observed hibernate instance alias',()=>{
-    it('maps only exact service prefix, observed hash widths and five-character pod suffix',()=>{
+    it('maps only exact service prefix, bounded variable hex segment and five-character pod suffix',()=>{
         expect(renderFreeHibernateProviderId(serviceId,runtimeId)).toBe(apiId);
         expect(renderFreeHibernateProviderId(serviceId,serviceId+'-hibernate-c984497bd-lqrn2')).toBe(oldApi);
-        for(const bad of ['srv-other-hibernate-77db67ddf5-zlkxf',serviceId+'-worker-77db67ddf5-zlkxf',serviceId+'-hibernate-77db67dd-zlkxf',serviceId+'-hibernate-77db67ddf5-extra-zlkxf',serviceId+'-hibernate-77db67ddf5-zlkxf-tail',serviceId+'-hibernate-77DB67DDF5-zlkxf',serviceId+'-hibernate-77db67ddf5-ZLKXF',runtimeId+'\n',runtimeId+'\r'])expect(renderFreeHibernateProviderId(serviceId,bad)).toBeNull();
+        for(const hash of ['a','77db67d','77db67dd','77db67ddf','77db67ddf5'])expect(renderFreeHibernateProviderId(serviceId,serviceId+'-hibernate-'+hash+'-zlkxf')).toBe(apiId);
+        for(const bad of ['srv-other-hibernate-77db67ddf5-zlkxf',serviceId+'-worker-77db67ddf5-zlkxf',serviceId+'-hibernate--zlkxf',serviceId+'-hibernate-77db67ddf55-zlkxf',serviceId+'-hibernate-77db67ddf5-extra-zlkxf',serviceId+'-hibernate-77db67ddf5-zlkxf-tail',serviceId+'-hibernate-77DB67DDF5-zlkxf',serviceId+'-hibernate-77db67ddf5-ZLKXF',runtimeId+'\n',runtimeId+'\r'])expect(renderFreeHibernateProviderId(serviceId,bad)).toBeNull();
     });
     it('issues a literal raw-instance signature only after independently verified exact Free alias',async()=>{
         const f=fixture();const result=await f.issue();expect(result?.instanceId).toBe(runtimeId);expect(f.registry.consume).toHaveBeenCalledOnce();

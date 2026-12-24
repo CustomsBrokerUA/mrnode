@@ -13,13 +13,13 @@ type Pending={claim_id:string;operation_id:string;target_id:string;service_id:st
     created_at:Date;expires_at:Date;deployment_id:string|null;instance_id:string|null;verifyRevision:number;authSecretFingerprint?:string};
 const digest=(token:string)=>createHash('sha256').update(token,'utf8').digest('hex');
 /** Live Free QA (22 Dec): Render's API returns service ID + pod suffix,
- * while RENDER_INSTANCE_ID includes the hibernate deployment hash. This is
+ * while RENDER_INSTANCE_ID includes the hibernate deployment hash; observed 7- and 8-hex values show its formatted length varies. Accept a bounded nonempty lowercase hex field, never use it as identity. This is
  * only a narrowly observed alias, not a general suffix/hostname rule. */
 export function renderFreeHibernateProviderId(serviceId:string,runtimeId:string):string|null {
     if(!/^srv-[a-z0-9]+$/.test(serviceId)||serviceId!==serviceId.trim())return null;
     const prefix=serviceId+'-hibernate-';
     if(!runtimeId.startsWith(prefix))return null;
-    const tail=runtimeId.slice(prefix.length),match=/^[a-f0-9]{9,10}-([a-z0-9]{5})$/.exec(tail);
+    const tail=runtimeId.slice(prefix.length),match=/^[a-f0-9]{1,10}-([a-z0-9]{5})$/.exec(tail);
     return match?.[0]===tail?serviceId+'-'+match[1]:null;
 }
 function priorInstanceId(request:BootstrapRequest){

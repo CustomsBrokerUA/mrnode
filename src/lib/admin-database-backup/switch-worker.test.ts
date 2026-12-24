@@ -44,3 +44,10 @@ it('denies original opening without a durable approval and fresh current authori
     expect((await runIndependentSwitchTick(f)).status).toBe('reconcile');
     expect(f.registry.claimSwitchStep).not.toHaveBeenCalled();
 });
+
+it('leaves guarded OPEN to waiting runtime coordinator without a generic claim',async()=>{
+    const f=fixture();
+    f.registry.inspectSwitchStep.mockResolvedValueOnce({operationId:'fixture',state:{...state,phase:'open-target',activeId:'target'},claimed:false,previousDeploymentId:'deploy'});
+    expect((await runIndependentSwitchTick(f)).status).toBe('pending');
+    expect(f.registry.claimSwitchStep).not.toHaveBeenCalled();expect(f.perform).not.toHaveBeenCalled();
+});

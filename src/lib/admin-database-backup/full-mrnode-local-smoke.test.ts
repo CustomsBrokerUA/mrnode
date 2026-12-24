@@ -18,7 +18,7 @@ it.runIf(enabled)('actual built MRNode login and archive through closed then rel
    MRNODE_BACKGROUND_SYNC_ENABLED:'0',MRNODE_ARCHIVE_FORM_ROLLOUT_ENABLED:'1',MRNODE_OVERVIEW_ROLLOUT_ENABLED:'1',
  };
  const launcher=createRecoveryNextLaunchGate({scope:{installationId:'qa',operationId:'actual-application',revision:4,deploymentId:'local-fixture',databaseId:'synthetic'},runtimeEnv,operatorPublicKey:pem,appDirectory:process.cwd(),localPort});
- const traffic=createRecoveryTrafficGate({challenge:launcher.challenge,publicHost:'127.0.0.1:'+pubPort,publicProtocol:'http',localPort,operatorPublicKey:pem,verifyPrivateReadiness:async()=>{
+ const traffic=createRecoveryTrafficGate({challenge:launcher.challenge,publicHost:'127.0.0.1:'+pubPort,publicProtocol:'http',localPort,operatorPublicKey:pem,preconfirmProof:{path:'/api/internal/recovery/runtime-proof',authorizationToken:'p'.repeat(48)},verifyPrivateReadiness:async()=>{
    const db=new PrismaClient({datasources:{db:{url}}});
    try{const check=await db.$queryRaw<Array<{db:string;actor:string}>>`SELECT current_database()::text db,current_user::text actor`;
      const res=await fetch(local+'/login',{redirect:'manual',signal:AbortSignal.timeout(3000)});
@@ -43,10 +43,12 @@ it.runIf(enabled)('actual built MRNode login and archive through closed then rel
    child=launcher.release({expiresAt,signature:sign(null,recoveryLaunchPermitBytes(launcher.challenge,expiresAt),privateKey).toString('base64')});
    expect(child).not.toBeNull();expect(traffic.attachChild(child!)).toBe(true);
    let ready=false;for(let i=0;i<40;i++){try{const res=await fetch(local+'/login',{signal:AbortSignal.timeout(500)});if(res.status===200){ready=true;break;}}catch{}await new Promise(r=>setTimeout(r,250));}
-   expect(ready).toBe(true);
+   expect(ready).toBe(true);expect(traffic.markPrivateReady()).toBe(true);
    expect((await req('/login')).status).toBe(503);
    const trafficExpiresAt=Date.now()+10000;
    expect(await traffic.admit({expiresAt:trafficExpiresAt,signature:sign(null,recoveryTrafficPermitBytes(launcher.challenge,trafficExpiresAt),privateKey).toString('base64')})).toBe(true);
+   expect((await req('/login')).status).toBe(503);
+   expect(traffic.confirmDurable()).toBe(true);
    expect((await req('/login')).status).toBe(200);
    expect((await req('/api/admin/backups/download',{method:'POST',body:'{}',headers:{'Content-Type':'application/json'}})).status).toBe(404);
    for(const path of ['/api/admin/backups/restore/authorize','/api/admin/backups/restore/stage','/api/admin/backups/restore/prepare','/api/admin/backups/restore/verify','/api/admin/backups/switch','/api/admin/backups/manage'])expect((await req(path,{method:'POST',body:'{}',headers:{'Content-Type':'application/json'}})).status).toBe(404);

@@ -397,7 +397,7 @@ it.runIf(enabled)('quarantines, selectively reapproves, reserves and switches an
                     (await activeRuntime.user.count({where:{recoveryLockedAt:{not:null}}}))===1&&(await activeRuntime.company.count({where:{customsToken:{not:null}}}))===0;
             }catch{return false;}
         };
-        trafficGate=createRecoveryTrafficGate({challenge:gate.challenge,publicHost,publicProtocol:'http',localPort,operatorPublicKey:runtimePem,verifyPrivateReadiness:privateReadiness});
+        trafficGate=createRecoveryTrafficGate({challenge:gate.challenge,publicHost,publicProtocol:'http',localPort,operatorPublicKey:runtimePem,verifyPrivateReadiness:privateReadiness,preconfirmProof:{path:'/api/internal/recovery/runtime-proof',authorizationToken:'p'.repeat(48)}});
         trafficGate.server.listen(publicPort,'127.0.0.1');await once(trafficGate.server,'listening');
         expect((await fetch('http://'+publicHost+'/')).status).toBe(503);
         const launch=await issueRuntimeLaunchPermit({registry:switcher,claim:openClaim,installationId,challenge:gate.challenge,expectedRuntimeUrl:runtimeUrl,operatorPrivateKey:runtimePrivate,
@@ -416,6 +416,7 @@ it.runIf(enabled)('quarantines, selectively reapproves, reserves and switches an
         expect(await privateReadiness()).toBe(true);
         for(let n=0;n<(appDir?150:50);n++){try{if((await fetch('http://127.0.0.1:'+localPort+'/',{redirect:'manual'})).status<500)break;}catch{}await new Promise(resolve=>setTimeout(resolve,appDir?100:20));}
         expect((await fetch('http://'+publicHost+'/')).status).toBe(503);
+        expect(trafficGate.markPrivateReady()).toBe(true);
         expect(await trafficGate.admit(launch!)).toBe(false);
         const trafficPermit=await issueRuntimeTrafficPermit({registry:switcher,claim:openClaim,installationId,challenge:gate.challenge,expectedRuntimeUrl:runtimeUrl,operatorPrivateKey:runtimePrivate,
             observe:async()=>{const b=await exactTargetRole();return {deploymentId:deployId,databaseId:reservation.targetEntryId,exclusiveDirectBinding:true,
@@ -423,6 +424,12 @@ it.runIf(enabled)('quarantines, selectively reapproves, reserves and switches an
                 privateRuntimeReady:await privateReadiness(),workerCount:0};}});
         expect(trafficPermit).not.toBeNull();expect(await trafficGate.admit(trafficPermit!)).toBe(true);
         expect(await trafficGate.admit(trafficPermit!)).toBe(false);
+        expect((await fetch('http://'+publicHost+'/')).status).toBe(503);
+        expect((await switcher.read())?.catalog.activeDatabaseId).toBe('source');
+        expect(await sourceFenced()).toBe(true);expect(await privateReadiness()).toBe(true);
+        expect(await switcher.verifyTargetAuthorizationAtOpen(manifest.releaseId,openState.revision)).toBe(true);
+        expect(await switcher.completeRuntimeOpenClaim({claimId:openClaim.claimId,challenge:gate.challenge,bootstrap:correctRequest,proofIssuedAtMs:Date.now()})).toMatchObject({phase:'done',activeId:reservation.targetEntryId});
+        expect(trafficGate.confirmDurable()).toBe(true);
         if(appDir){
             const baseUrl='http://'+publicHost,jar=new Map<string,string>();
             const req=async(path:string,init:RequestInit={})=>{
@@ -456,8 +463,6 @@ it.runIf(enabled)('quarantines, selectively reapproves, reserves and switches an
         }else{
             const live=await fetch('http://'+publicHost+'/');expect(live.status).toBe(200);expect(await live.text()).toBe('synthetic emergency runtime');
         }
-        expect((await switcher.read())?.catalog.activeDatabaseId).toBe('source');
-        expect(await switcher.completeClaimedSwitchStep(manifest.releaseId,openClaim.claimId,{revision:openState.revision,type:'writes-enabled',observedDatabaseId:reservation.targetEntryId,workerCount:0},deployId)).toMatchObject({phase:'done',activeId:reservation.targetEntryId});
         const final=await switcher.read();expect(final?.operation).toBeNull();expect(final?.catalog.activeDatabaseId).toBe(reservation.targetEntryId);
         expect(final?.catalog.entries.find(e=>e.id==='source')).toMatchObject({state:'retired',retentionHold:true});
         expect(await sourceFenced()).toBe(true);expect(await privateReadiness()).toBe(true);

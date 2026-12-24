@@ -14,9 +14,12 @@ type Observation={deploymentId:string;databaseId:string;exclusiveDirectBinding:b
 export async function issueRuntimeTrafficPermit(input:{
     registry:Pick<PostgresControlRegistry,'reserveRuntimeTraffic'>;claim:Claim;installationId:string;
     challenge:RecoveryLaunchChallenge;expectedRuntimeUrl:string;operatorPrivateKey:string;
+    signal?:AbortSignal;
     observe():Promise<Observation|null>;
 }):Promise<RecoveryLaunchPermit|null>{
     try{
+        const canceled=()=>input.signal?.aborted===true;
+        if(canceled())return null;
         const c=Object.freeze({...input.challenge}),{claim}=input,state=claim.state;
         if(state.phase!=='open-target'&&state.phase!=='open-original')return null;
         const expected=state.phase==='open-target'?state.targetId:state.originalId;
@@ -27,9 +30,9 @@ export async function issueRuntimeTrafficPermit(input:{
         if(key.asymmetricKeyType!=='ed25519')return null;
         const valid=(o:Observation|null)=>o?.deploymentId===c.deploymentId&&o.databaseId===expected&&o.exclusiveDirectBinding===true&&
             o.accessVerified===true&&o.oldRuntimeClosed===true&&o.targetRuntimeOpen===true&&o.privateRuntimeReady===true&&o.workerCount===state.expectedWorkerCount;
-        if(!valid(await input.observe()))return null;
-        if(!await input.registry.reserveRuntimeTraffic(claim.claimId,c))return null;
-        if(!valid(await input.observe()))return null;
+        if(!valid(await input.observe())||canceled())return null;
+        if(canceled()||!await input.registry.reserveRuntimeTraffic(claim.claimId,c)||canceled())return null;
+        if(!valid(await input.observe())||canceled())return null;
         const expiresAt=Date.now()+15000;
         return {expiresAt,signature:sign(null,recoveryTrafficPermitBytes(c,expiresAt),key).toString('base64')};
     }catch{return null;}

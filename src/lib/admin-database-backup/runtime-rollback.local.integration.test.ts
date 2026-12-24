@@ -6,6 +6,8 @@ import {PostgresControlRegistry} from './control-registry';
 import {executeSwitchStep} from './switch-operator';
 import {PostgresRuntimeBootstrap,createRenderBootstrapRequest,issueRuntimeBootstrap} from './runtime-bootstrap';
 import {createRuntimeOpenCoordinator} from './runtime-open-coordinator';
+import {createRuntimePrivateReadyObserver,createRuntimeProofObserver} from './runtime-proof-observer';
+import {makeRuntimeProof,type ProofConfig} from './runtime-proof-shared';
 import {createRecoveryLaunchGate,runtimeBindingForNonce} from './runtime-launch-gate';
 import {ALL_RECOVERY_COVERAGE,RECOVERY_COVERAGE_VERSION} from './recovery-coverage';
 const enabled=process.env.MRNODE_LOCAL_DOWNLOAD_LEASE_FIXTURE==='1';
@@ -80,9 +82,20 @@ it.runIf(enabled)('requires exact durable ordinary rollback approval, fresh post
         const trafficObserve=async()=>({deploymentId,databaseId:'source',exclusiveDirectBinding:true,accessVerified:true,oldRuntimeClosed:true,
             targetRuntimeOpen:roleOpen,privateRuntimeReady:privateReady,workerCount:0});
         const openRole=vi.fn(async()=>{roleOpen=true;});
+        const processNonce=randomBytes(32).toString('hex'),signingKey=randomBytes(32).toString('hex'),bearer=randomBytes(32).toString('hex');
+        const config:ProofConfig={authorizationToken:bearer,signingKey,databaseUrl:env.DATABASE_URL!,database:'demo',cluster:'123456789',role:'synthetic',
+            serviceId,instanceId:newId,commit:artifact,databaseId:'source'};
+        const physical={database:config.database,cluster:config.cluster,role:config.role};
+        const observerConfig={origin:'https://fixture.invalid',authorizationToken:bearer,signingKey,
+            observeProvider:async()=>({serviceId,deploymentId,commit:artifact,live:true,noCompetingDeployment:true,checkedAtMs:Date.now(),
+                instances:[{id:newId,ready:true,createdAtMs:0}]}),
+            fetchImpl:async (url:Parameters<typeof fetch>[0])=>Response.json(makeRuntimeProof({config,nonce:new URL(String(url)).searchParams.get('nonce')!,processNonce,now:Date.now(),
+                observed:{...physical,ordinary:true,ssl:true,readOnly:true},
+                databaseBinding:runtimeBindingForNonce(new URL(String(url)).searchParams.get('nonce')!,env.DATABASE_URL!)}))};
         const coordinator=createRuntimeOpenCoordinator({bootstrap,registry,operatorPrivateKey:privateKey,expectedRuntimeUrl:async()=>env.DATABASE_URL!,
             observeBeforeLaunch:gateObserve,openExactRuntimeRole:openRole,observePrivateReady:trafficObserve,
-            observeTrafficAdmitted:async()=>trafficAdmitted?{...await trafficObserve(),trafficAdmitted:true}:null});
+            observeTrafficAdmitted:async()=>trafficAdmitted?{...await trafficObserve(),trafficAdmitted:true}:null,
+            expectedPhysicalIdentity:async()=>physical,observePrivateProof:createRuntimePrivateReadyObserver(observerConfig),observeRuntimeProof:createRuntimeProofObserver(observerConfig)});
         expect(await coordinator.ready(waiting)).toBe(false); // pre-freeze evidence cannot be reused
         await admin.$executeRaw`UPDATE mrnode_control.switch_access_artifact SET checked_at=clock_timestamp() WHERE installation_id=${installationId}::uuid`;
         expect(await coordinator.ready(waiting)).toBe(true);
@@ -96,8 +109,9 @@ it.runIf(enabled)('requires exact durable ordinary rollback approval, fresh post
         const permit=await coordinator.launch(waiting);expect(permit).not.toBeNull();expect(openRole).toHaveBeenCalledOnce();
         expect(await coordinator.launch(waiting)).toBeNull();
         expect(await coordinator.traffic(waiting)).toBeNull();expect(await gate.release(permit!)).toBe(true);privateReady=true;
+        expect(await coordinator.confirm(waiting)).toBe(false);
         const traffic=await coordinator.traffic(waiting);expect(traffic).not.toBeNull();expect(await coordinator.traffic(waiting)).toBeNull();
-        expect(await coordinator.confirm(waiting)).toBe(false);trafficAdmitted=true;
+        trafficAdmitted=true;
         expect(await coordinator.confirm(waiting)).toBe(true);
         const final=await registry.read();
         expect(final).toMatchObject({revision:7,operation:null,catalog:{revision:7,activeDatabaseId:'source'}});

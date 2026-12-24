@@ -8,6 +8,8 @@ import {PostgresRuntimeBootstrap,createRenderBootstrapRequest} from './runtime-b
 import {createRuntimeBootstrapHandler,createRuntimeBootstrapClient} from './runtime-bootstrap-transport';
 import {createRuntimeOpenClient,createRuntimeOpenHandler} from './runtime-open-transport';
 import {createRuntimeOpenCoordinator} from './runtime-open-coordinator';
+import {createRuntimePrivateReadyObserver,createRuntimeProofObserver} from './runtime-proof-observer';
+import {makeRuntimeProof,type ProofConfig} from './runtime-proof-shared';
 import {ALL_RECOVERY_COVERAGE,RECOVERY_COVERAGE_VERSION} from './recovery-coverage';
 import {runtimeBindingForNonce,createRecoveryLaunchGate} from './runtime-launch-gate';
 const enabled=process.env.MRNODE_LOCAL_DOWNLOAD_LEASE_FIXTURE==='1';
@@ -89,9 +91,19 @@ it.runIf(enabled)('bootstrap binds one fresh instance to actual durable provider
         const trafficObserve=async()=>({deploymentId,databaseId:'target',exclusiveDirectBinding:true,accessVerified:true,
             oldRuntimeClosed:true,targetRuntimeOpen:roleOpen,privateRuntimeReady:privateReady,workerCount:0});
         const openExact=vi.fn(async()=>{roleOpen=true;});
+        const processNonce=randomBytes(32).toString('hex'),signingKey=randomBytes(32).toString('hex'),bearer=randomBytes(32).toString('hex');
+        const config:ProofConfig={authorizationToken:bearer,signingKey,databaseUrl:env.DATABASE_URL!,database:'demo',cluster:'123456789',role:'synthetic',
+            serviceId,instanceId:newRuntimeId,commit:artifact,databaseId:'target'};
+        const physical={database:config.database,cluster:config.cluster,role:config.role},createdAtMs=Date.now()-100;
+        const observerConfig={origin:'https://fixture.invalid',authorizationToken:bearer,signingKey,
+            observeProvider:async()=>({serviceId,deploymentId,commit:artifact,live:true,noCompetingDeployment:true,checkedAtMs:Date.now(),
+                instances:[{id:newProviderId,ready:true,createdAtMs}],instanceIdentityMode:'render-free-hibernate' as const}),
+            fetchImpl:async (url:Parameters<typeof fetch>[0])=>Response.json(makeRuntimeProof({config,nonce:new URL(String(url)).searchParams.get('nonce')!,processNonce,now:Date.now(),
+                observed:{...physical,ordinary:true,ssl:true,readOnly:true},databaseBinding:runtimeBindingForNonce(new URL(String(url)).searchParams.get('nonce')!,env.DATABASE_URL!)}))};
         const coordinator=createRuntimeOpenCoordinator({bootstrap,registry,operatorPrivateKey:keys.privateKey.export({type:'pkcs8',format:'pem'}).toString(),
             expectedRuntimeUrl:async()=>env.DATABASE_URL!,observeBeforeLaunch:launchObserve,openExactRuntimeRole:openExact,
-            observePrivateReady:trafficObserve,observeTrafficAdmitted:async()=>trafficAdmitted?{...await trafficObserve(),trafficAdmitted:true}:null});
+            observePrivateReady:trafficObserve,observeTrafficAdmitted:async()=>trafficAdmitted?{...await trafficObserve(),trafficAdmitted:true}:null,
+            expectedPhysicalIdentity:async()=>physical,observePrivateProof:createRuntimePrivateReadyObserver(observerConfig),observeRuntimeProof:createRuntimeProofObserver(observerConfig)});
         const waiting={bootstrap:bootstrapRequest,challenge:gate.challenge};
         // Matching API suffix is never a substitute for the literal bound process.
         expect(await bootstrap.readBound({...bootstrapRequest,instanceId:serviceId+'-hibernate-aaaaaaaaa-zlkxf'})).toBeNull();
@@ -106,9 +118,9 @@ it.runIf(enabled)('bootstrap binds one fresh instance to actual durable provider
         expect(await openClient.launch(waiting,signal)).toBeNull();
         expect(await openClient.traffic(waiting,signal)).toBeNull();
         expect(await gate.release(permit!)).toBe(true);privateReady=true;
+        expect(await openClient.confirm(waiting,signal)).toBe(false);
         const traffic=await openClient.traffic(waiting,signal);expect(traffic).not.toBeNull();
         expect(await openClient.traffic(waiting,signal)).toBeNull();
-        expect(await openClient.confirm(waiting,signal)).toBe(false); // positive independent ingress still absent
         trafficAdmitted=true;
         expect(await openClient.confirm(waiting,signal)).toBe(true);
         expect((await registry.read())?.catalog.activeDatabaseId).toBe('target');

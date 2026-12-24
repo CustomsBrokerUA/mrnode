@@ -32,6 +32,9 @@ jobs:
       - name: Run tests
         run: npx vitest run
 
+      - name: Guarded recovery proof and confirmation (synthetic)
+        run: bash test-support/backup-private/runtime-proof/run-local.sh
+
   postgres-integration:
     name: PostgreSQL integration tests
     # Noble provides the matching PostgreSQL 16 client in its official archive.

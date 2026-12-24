@@ -13,13 +13,13 @@ it('rejects launch permits, foreign and expired traffic grants, and permanently 
         runtimeEnv:{NODE_ENV:'test',DATABASE_URL:'postgresql://fake@target.invalid/demo'},operatorPublicKey:pem,launch:()=>true});
     const check=vi.fn(async()=>false);
     const traffic=createRecoveryTrafficGate({challenge:gate.challenge,publicHost:'localhost:12345',publicProtocol:'http',
-        localPort:12346,operatorPublicKey:pem,verifyPrivateReadiness:check});
+        localPort:12346,operatorPublicKey:pem,verifyPrivateReadiness:check,preconfirmProof:{path:'/api/internal/recovery/runtime-proof',authorizationToken:'p'.repeat(48)}});
     const permit=(expiresAt=Date.now()+10000,challenge=gate.challenge)=>({expiresAt,
         signature:sign(null,recoveryTrafficPermitBytes(challenge,expiresAt),privateKey).toString('base64')});
     expect(await traffic.admit(permit())).toBe(false); // no child yet
     const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});
     try{
-        expect(traffic.attachChild(child)).toBe(true);
+        expect(traffic.attachChild(child)).toBe(true);expect(traffic.markPrivateReady()).toBe(true);
         const expiresAt=Date.now()+10000;
         const launchSignature=sign(null,recoveryLaunchPermitBytes(gate.challenge,expiresAt),privateKey).toString('base64');
         expect(await traffic.admit({expiresAt,signature:launchSignature})).toBe(false);
