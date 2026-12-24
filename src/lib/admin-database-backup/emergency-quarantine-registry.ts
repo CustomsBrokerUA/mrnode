@@ -53,7 +53,7 @@ export class PostgresEmergencyQuarantine {
                 FROM mrnode_control.restore_request WHERE installation_id=${this.installationId}::uuid AND receipt_id=${challenge.receiptId}::uuid
                   AND catalog_revision=${row.revision} AND source_entry_id=${row.catalog.activeDatabaseId}
                   AND owner_id=${'offline:'+proof.key_fingerprint} AND session_version=${challenge.keyGeneration}
-                  AND plan_issued_at IS NOT NULL AND completed_at IS NULL AND emergency_claim_id IS NULL`;
+                  AND plan_issued_at IS NOT NULL AND completed_at IS NULL AND emergency_claim_id IS NULL AND abandoned_at IS NULL`;
             if(!r||row.catalog.entries.some(e=>e.id===r.target_entry_id))return null;
             const claim=emergencyClaimScope({installationId:this.installationId,claimId:randomUUID(),challengeId:challenge.challengeId,
                 restoreId:r.restore_id,receiptId:challenge.receiptId,catalogRevision:row.revision,sourceEntryId:r.source_entry_id,
@@ -63,7 +63,7 @@ export class PostgresEmergencyQuarantine {
             if(!claim)return null;
             const changed=await tx.$executeRaw`UPDATE mrnode_control.restore_request SET emergency_claim_id=${claim.claimId}::uuid,
                 emergency_challenge_id=${claim.challengeId}::uuid,emergency_started_at=clock_timestamp()
-                WHERE restore_id=${claim.restoreId}::uuid AND installation_id=${this.installationId}::uuid AND emergency_claim_id IS NULL AND completed_at IS NULL`;
+                WHERE restore_id=${claim.restoreId}::uuid AND installation_id=${this.installationId}::uuid AND emergency_claim_id IS NULL AND completed_at IS NULL AND abandoned_at IS NULL`;
             return changed===1?claim:null;
         });}catch{return null;}
     }

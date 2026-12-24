@@ -31,7 +31,7 @@ import {requestOfflineRecoveryPlan} from '../../../scripts/mrnode-offline-owner.
 import {createOfflineRecoveryWorkflow} from './offline-recovery-workflow';
 import {collectRecoveryAccessEvidence,compareObservedRecoveryEvidence} from './recovery-access-observer';
 import {readRuntimeRestoreStatus} from './runtime-restore-status';
-import type {AccessSnapshot} from './recovery-access';
+import {bindOrdinaryRestoreObservation,createOrdinaryRestoreCandidateObserver,type RestoreCandidatePhysicalProof} from './restore-candidate-observer';
 
 const enabled=process.env.MRNODE_RUNTIME_DOWNLOAD_ROUTE_FIXTURE==='1';
 const auth=vi.hoisted(()=>vi.fn());
@@ -270,36 +270,78 @@ it.runIf(enabled)('real owner route, HTTPS independent proof, PostgreSQL lease, 
             expect(await db.googleIdentity.count()).toBe(0);expect(await db.companyInvitation.count()).toBe(0);
             expect(await db.syncJob.count()).toBe(0);expect(await db.passwordReset.count()).toBe(0);
         }
-        const snapshot=async(db:PrismaClient):Promise<AccessSnapshot>=>({
-            accounts:(await accounts(db)).map(a=>({subject:a.id,enabled:true,sessionVersion:a.sessionVersion,
-                credentialEpoch:1,administrator:a.role==='ADMIN'})), // known fixed synthetic credential epoch
-            grants:(await db.userCompany.findMany({where:{isActive:true,company:{isActive:true,deletedAt:null}},
-                select:{userId:true,companyId:true,role:true}})).map(g=>({subject:g.userId,company:g.companyId,role:g.role as 'OWNER'|'MEMBER'|'VIEWER'})),
-        });
         const accessKey=randomBytes(32);
         const beforeAccess=await collectRecoveryAccessEvidence(source,accessKey),afterAccess=await collectRecoveryAccessEvidence(restoredDb!,accessKey);
         expect(compareObservedRecoveryEvidence(beforeAccess,afterAccess)).toBe(true);
-        // An actual restored permission/credential mismatch must fail even
-        // when the number of declarations is unchanged.
+        // Actual historical password and revoked membership drift must deny
+        // registration even when declaration/migration counts are unchanged.
         await restoredDb!.userCompany.update({where:{userId_companyId:{userId:viewer.id,companyId:company.id}},data:{isActive:true}});
         expect(compareObservedRecoveryEvidence(beforeAccess,await collectRecoveryAccessEvidence(restoredDb!,accessKey))).toBe(false);
         await restoredDb!.userCompany.update({where:{userId_companyId:{userId:viewer.id,companyId:company.id}},data:{isActive:false}});
+        const former=(await restoredDb!.user.findUniqueOrThrow({where:{id:owner.id}})).passwordHash;
+        await restoredDb!.user.update({where:{id:owner.id},data:{passwordHash:await bcrypt.hash('different-synthetic-password',4)}});
+        const drifted=await collectRecoveryAccessEvidence(restoredDb!,accessKey);
+        expect(compareObservedRecoveryEvidence(beforeAccess,drifted)).toBe(false);
+        await restoredDb!.user.update({where:{id:owner.id},data:{passwordHash:former}});
         expect(compareObservedRecoveryEvidence(beforeAccess,await collectRecoveryAccessEvidence(restoredDb!,accessKey))).toBe(true);
         if(!beforeAccess||!afterAccess)throw new Error('Fixture artifact evidence missing');
         verifiedArtifact={sourceArtifact:beforeAccess.artifactDigest,targetArtifact:afterAccess.artifactDigest,
             sourceMigration:beforeAccess.migrationDigest,targetMigration:afterAccess.migrationDigest};
-        accessKey.fill(0);
-        const sourceAccess=await snapshot(source),restoredAccess=await snapshot(restoredDb!);
+        const authority={snapshot:beforeAccess.snapshot,epoch:1,complete:true,coverageVersion:RECOVERY_COVERAGE_VERSION,coverageMask:ALL_RECOVERY_COVERAGE};
         await control.$executeRaw`INSERT INTO mrnode_control.recovery_authority(installation_id,access_epoch,complete,coverage_version,coverage_mask,snapshot)
-            VALUES(${installation}::uuid,1,true,${RECOVERY_COVERAGE_VERSION},${ALL_RECOVERY_COVERAGE},${JSON.stringify(sourceAccess)}::jsonb)`;
+            VALUES(${installation}::uuid,1,true,${RECOVERY_COVERAGE_VERSION},${ALL_RECOVERY_COVERAGE},${JSON.stringify(authority.snapshot)}::jsonb)`;
         const noLogin=await targetOperator.$queryRaw<Array<{closed:boolean}>>`SELECT NOT rolcanlogin AS closed FROM pg_roles WHERE rolname=${reservation.targetRole}`;
         expect(noLogin[0].closed).toBe(true);
-            return {
-            restoreId:reservation.restoreId,targetResource:'local-physical-restored',targetDatabase:reservation.targetDatabase,
-            ciphertextSha256:reservation.ciphertextSha256,checkedAtMs:Date.now(),separatePhysical:true,integrityVerified:true,
-            schemaCompatible:true,restoreRoleClosed:true,runtimeLoginClosed:true,backgroundSyncDisabled:true,authorizationEpoch:1,
-            candidateSnapshot:restoredAccess,
-            };
+        const targetIdentity=await getIdentity(restoredDb!);
+        expect(targetIdentity).not.toBe(sourceIdentity);
+        const physical:RestoreCandidatePhysicalProof={installationId:r.installationId,restoreId:r.restoreId,receiptId:r.receiptId,
+            catalogRevision:r.catalogRevision,sourceEntryId:r.sourceEntryId,targetEntryId:r.targetEntryId,
+            sourceResource:expected.providerResource,targetResource:target.resource,targetDatabase:target.database,targetRole:target.role,
+            sourceDatabase:"qa_application",sourceObserverRole:"qa_source_fixture_reader",targetObserverRole:"qa_target_fixture_reader",
+            sourceSystemIdentifier:sourceIdentity,targetSystemIdentifier:targetIdentity,ciphertextSha256:r.ciphertextSha256,
+            checkedAtMs:Date.now(),providerIdentityVerified:true,restoreReceiptVerified:true,integrityVerified:true,
+            schemaCompatible:true,restoreRoleClosed:true,runtimeLoginClosed:true,backgroundSyncDisabled:true,
+            sourceObservationReadOnly:true,targetObservationReadOnly:true};
+        // The ordinary adapter cannot register the intentionally stale candidate.
+        const proof={reservation:r,target,sourceResource:expected.providerResource,before:physical,after:physical,
+            sourceAccess:beforeAccess,authority,nowMs:Date.now()};
+        expect(bindOrdinaryRestoreObservation({...proof,candidateAccess:drifted})).toBeNull();
+        // Dedicated synthetic read roles: no runtime/provisioning privilege,
+        // no membership, only the access artifact tables and physical ID.
+        const sourceReaderRole=physical.sourceObserverRole,targetReaderRole=physical.targetObserverRole;
+        const setupReader=async(db:PrismaClient,role:string,database:string)=>{
+            expect([sourceReaderRole,targetReaderRole]).toContain(role);
+            expect(["qa_application",r.targetDatabase]).toContain(database);
+            await db.$executeRawUnsafe(`CREATE ROLE "${role}" LOGIN NOINHERIT NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS PASSWORD 'fixture-local-only'`);
+            await db.$executeRawUnsafe('GRANT CONNECT ON DATABASE "'+database+'" TO "'+role+'"');
+            await db.$executeRawUnsafe('GRANT USAGE ON SCHEMA public TO "'+role+'"');
+            await db.$executeRawUnsafe('GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO "'+role+'"');
+            await db.$executeRawUnsafe('GRANT SELECT ON TABLE public."User",public."Company",public."UserCompany",public."GoogleIdentity",public."PasswordReset",public."CompanyInvitation",public."RegistrationChallenge",public."RegistrationMailBudget",public."_prisma_migrations",public."SyncJob",public."DeclarationRestoreJob",public."OperationLock" TO "'+role+'"');
+        };
+        await setupReader(source,sourceReaderRole,"qa_application");
+        await setupReader(restoredDb!,targetReaderRole,r.targetDatabase);
+        const sourceReader=new PrismaClient({datasources:{db:{url:make(sourceReaderRole,'source')}}});
+        const targetReaderUrl=new URL(targetUrl(r.targetDatabase));targetReaderUrl.username=targetReaderRole;
+        const targetReader=new PrismaClient({datasources:{db:{url:targetReaderUrl.toString()}}});
+        try{
+            const setup={sourceResource:expected.providerResource,sourceDatabase:physical.sourceDatabase,sourceObserverRole:sourceReaderRole,
+                targetObserverRole:targetReaderRole,source:sourceReader,accessKey,
+                targetClient:async()=>targetReader,readAuthority:async()=>authority,
+                attest:async()=>({...physical,checkedAtMs:Date.now(),sourceSystemIdentifier:await getIdentity(source),
+                    targetSystemIdentifier:await getIdentity(restoredDb!)}),};
+            const observer=createOrdinaryRestoreCandidateObserver(setup);
+            // Accidentally wiring both observations to the source fails before reading candidate accounts.
+            expect(await createOrdinaryRestoreCandidateObserver({...setup,targetClient:async()=>sourceReader})(target,r,signal)).toBeNull();
+            await restoredDb!.user.update({where:{id:owner.id},data:{passwordHash:await bcrypt.hash('stale-synthetic-password',4)}});
+            expect(await observer(target,r,signal)).toBeNull();
+            await restoredDb!.user.update({where:{id:owner.id},data:{passwordHash:former}});
+            return await observer(target,r,signal);
+        }finally{
+            accessKey.fill(0);
+            await Promise.allSettled([sourceReader.$disconnect(),targetReader.$disconnect()]);
+            await source.$executeRawUnsafe('ALTER ROLE "'+sourceReaderRole+'" NOLOGIN PASSWORD NULL');
+            await targetOperator.$executeRawUnsafe('ALTER ROLE "'+targetReaderRole+'" NOLOGIN PASSWORD NULL');
+        }
         };
         const {POST:verify}=await import('@/app/api/admin/backups/restore/verify/route');
         const verified=await verify(new Request('https://app.fixture.invalid/api/admin/backups/restore/verify',{

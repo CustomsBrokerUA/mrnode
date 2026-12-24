@@ -35,7 +35,7 @@ export class PostgresRestoreRequests{
             const row=await lockBackupRegistryView(tx,this.installationId);
             if(!row||row.operation||row.catalog.revision!==row.revision||row.revision!==catalogRevision||
                 row.catalog.entries.some(entry=>entry.id===generated.targetEntryId||entry.state==='deleting'||entry.state==='restoring'))return null;
-            const [pending]=await tx.$queryRaw<Array<{n:number}>>`SELECT count(*)::int n FROM mrnode_control.restore_request WHERE installation_id=${this.installationId}::uuid AND completed_at IS NULL AND emergency_promoted_at IS NULL`;
+            const [pending]=await tx.$queryRaw<Array<{n:number}>>`SELECT count(*)::int n FROM mrnode_control.restore_request WHERE installation_id=${this.installationId}::uuid AND completed_at IS NULL AND emergency_promoted_at IS NULL AND abandoned_at IS NULL`;
             if(pending?.n!==0)return null;
             const [ticket]=await tx.$queryRaw<Array<{digest:string}>>`
                 SELECT ciphertext_sha256 AS digest FROM mrnode_control.restore_upload_ticket
@@ -67,7 +67,7 @@ export class PostgresRestoreRequests{
                 UPDATE mrnode_control.restore_request SET provision_started_at=clock_timestamp()
                 WHERE restore_id=${r.restoreId}::uuid AND receipt_id=${r.receiptId}::uuid AND installation_id=${this.installationId}::uuid
                   AND catalog_revision=${r.catalogRevision} AND source_entry_id=${r.sourceEntryId} AND target_entry_id=${r.targetEntryId}
-                  AND ciphertext_sha256=${r.ciphertextSha256} AND provision_started_at IS NULL AND plan_issued_at IS NULL
+                  AND ciphertext_sha256=${r.ciphertextSha256} AND provision_started_at IS NULL AND plan_issued_at IS NULL AND abandoned_at IS NULL
             `;
             return changed===1;
         });}catch{return false;}
@@ -90,7 +90,7 @@ export class PostgresRestoreRequests{
                     plan_expires_at=${expiresAt},plan_issued_at=clock_timestamp()
                 WHERE restore_id=${r.restoreId}::uuid AND receipt_id=${r.receiptId}::uuid AND installation_id=${this.installationId}::uuid
                   AND catalog_revision=${r.catalogRevision} AND source_entry_id=${r.sourceEntryId} AND target_entry_id=${r.targetEntryId}
-                  AND ciphertext_sha256=${r.ciphertextSha256} AND provision_started_at IS NOT NULL AND plan_issued_at IS NULL
+                  AND ciphertext_sha256=${r.ciphertextSha256} AND provision_started_at IS NOT NULL AND plan_issued_at IS NULL AND abandoned_at IS NULL
             `;
             return changed===1;
         });}catch{return false;}
@@ -108,7 +108,7 @@ export class PostgresRestoreRequests{
                 SELECT restore_id::text,receipt_id::text,source_entry_id,target_entry_id,ciphertext_sha256,target_database
                 FROM mrnode_control.restore_request WHERE installation_id=${this.installationId}::uuid
                 AND catalog_revision=${row.revision} AND owner_id=${input.owner.id} AND session_version=${input.owner.sessionVersion}
-                AND completed_at IS NULL AND plan_issued_at IS NOT NULL AND emergency_claim_id IS NULL
+                AND completed_at IS NULL AND plan_issued_at IS NOT NULL AND emergency_claim_id IS NULL AND abandoned_at IS NULL
             `;
             if(records.length!==1)return null;
             const x=records[0],generated=names(x.restore_id);
@@ -132,7 +132,7 @@ export class PostgresRestoreRequests{
                 SELECT target_resource,target_database FROM mrnode_control.restore_request
                 WHERE restore_id=${r.restoreId}::uuid AND receipt_id=${r.receiptId}::uuid AND installation_id=${this.installationId}::uuid
                 AND catalog_revision=${r.catalogRevision} AND source_entry_id=${r.sourceEntryId} AND target_entry_id=${r.targetEntryId}
-                AND ciphertext_sha256=${r.ciphertextSha256} AND completed_at IS NULL AND plan_issued_at IS NOT NULL AND emergency_claim_id IS NULL
+                AND ciphertext_sha256=${r.ciphertextSha256} AND completed_at IS NULL AND plan_issued_at IS NOT NULL AND emergency_claim_id IS NULL AND abandoned_at IS NULL
             `;
             return record&&isRecoveryProviderResource(record.target_resource)&&record.target_database===r.targetDatabase?
                 {resource:record.target_resource,database:record.target_database,role:r.targetRole}:null;
@@ -162,7 +162,7 @@ export class PostgresRestoreRequests{
                 FROM mrnode_control.restore_request
                 WHERE restore_id=${r.restoreId}::uuid AND receipt_id=${r.receiptId}::uuid AND installation_id=${this.installationId}::uuid
                   AND catalog_revision=${r.catalogRevision} AND source_entry_id=${r.sourceEntryId} AND target_entry_id=${r.targetEntryId}
-                  AND ciphertext_sha256=${r.ciphertextSha256} AND emergency_claim_id IS NULL
+                  AND ciphertext_sha256=${r.ciphertextSha256} AND emergency_claim_id IS NULL AND abandoned_at IS NULL
             `;
             if(!record?.issued||record.done||record.target_resource!==o.targetResource||record.target_database!==o.targetDatabase||!record.plan_issued_at||o.checkedAtMs<record.plan_issued_at.getTime())return null;
             // Same registry -> advisory lock order as existing independent
@@ -194,7 +194,7 @@ export class PostgresRestoreRequests{
                 UPDATE mrnode_control.restore_request SET completed_at=clock_timestamp(),candidate_revision=${nextRevision},
                     verification_epoch=${o.authorizationEpoch},verified_at=${new Date(o.checkedAtMs)},candidate_snapshot=${JSON.stringify(snapshot)}::jsonb
                 WHERE restore_id=${r.restoreId}::uuid AND installation_id=${this.installationId}::uuid
-                    AND completed_at IS NULL AND plan_issued_at IS NOT NULL AND emergency_claim_id IS NULL
+                    AND completed_at IS NULL AND plan_issued_at IS NOT NULL AND emergency_claim_id IS NULL AND abandoned_at IS NULL
             `;
             if(marked!==1)throw new Error('Restore registration unavailable');
             return catalog;

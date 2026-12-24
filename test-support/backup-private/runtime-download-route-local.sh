@@ -41,6 +41,8 @@ sed '/^[[:space:]]*$/d' ops/database-control/002_reauth_window.sql | run control
 sed '/^[[:space:]]*$/d' ops/database-control/008_restore_upload_tickets.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/009_restore_requests.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/010_restore_status.sql | run control qa_control
+sed '/^[[:space:]]*$/d' ops/database-control/019_restore_abandonment.sql | run control qa_control
+sed '/^[[:space:]]*$/d' ops/database-control/020_ordinary_rollback_approval.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/004_recovery_authority.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/011_switch_preflight.sql | run control qa_control
 sed '/^[[:space:]]*$/d' ops/database-control/015_switch_access_artifact.sql | run control qa_control

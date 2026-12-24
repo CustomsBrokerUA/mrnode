@@ -9,12 +9,12 @@ function fixture(){
     const read=vi.fn(async()=>({revision:3,operation:{id:operationId,state},catalog:{revision:0,activeDatabaseId:'source',entries:[]}}));
     const claimSwitchStep=vi.fn(async()=>({claimId,state,previousDeploymentId}));
     const completeClaimedSwitchStep=vi.fn(async()=>({...state,phase:'open-target' as const,revision:4,activeId:'target'}));
-    const verifyTargetAuthorizationAtOpen=vi.fn(async()=>true);
+    const verifyTargetAuthorizationAtOpen=vi.fn(async()=>true),verifyOriginalAuthorizationAtOpen=vi.fn(async()=>true),verifyOrdinaryRollbackApproval=vi.fn(async()=>true);
     const checkBeforeClaim=vi.fn(async()=> 'ready' as const);
     const verifyBeforeOpen=vi.fn(async()=>null);
     const perform=vi.fn(async()=>({operationId,claimId,revision:3,phase:state.phase,outcome:'verified' as const,observedDatabaseId:'target',deploymentId:previousDeploymentId,
         originalWritesClosed:true,targetWritesClosed:true,workerCount:0}));
-    const registry={read,claimSwitchStep,completeClaimedSwitchStep,inspectSwitchStep,verifyTargetAuthorizationAtOpen};
+    const registry={read,claimSwitchStep,completeClaimedSwitchStep,inspectSwitchStep,verifyTargetAuthorizationAtOpen,verifyOriginalAuthorizationAtOpen,verifyOrdinaryRollbackApproval};
     return {registry,checkBeforeClaim,verifyBeforeOpen,perform,rollbackAuthorized:false};
 }
 it('waits for the provider without taking the irreversible verify claim; uncertain claims never retry',async()=>{
@@ -31,4 +31,16 @@ it('requires fresh authorization before target opening and separate approval for
     expect((await runIndependentSwitchTick(f)).status).toBe('reconcile');expect(f.registry.claimSwitchStep).not.toHaveBeenCalled();
     f.registry.inspectSwitchStep.mockResolvedValueOnce({operationId:'fixture',state:{...state,phase:'rollback'},claimed:false,previousDeploymentId:'deploy'});
     expect((await runIndependentSwitchTick(f)).status).toBe('rollback-approval-required');expect(f.registry.claimSwitchStep).not.toHaveBeenCalled();
+});
+
+it('denies original opening without a durable approval and fresh current authority',async()=>{
+    const f=fixture();f.rollbackAuthorized=true;
+    const rollbackState={...state,phase:'open-original' as const,activeId:'source'};
+    f.registry.inspectSwitchStep.mockResolvedValueOnce({operationId:'fixture',state:rollbackState,claimed:false,previousDeploymentId:'old-deploy'});
+    f.registry.verifyOrdinaryRollbackApproval.mockResolvedValueOnce(false);
+    expect((await runIndependentSwitchTick(f)).status).toBe('rollback-approval-required');
+    f.registry.inspectSwitchStep.mockResolvedValueOnce({operationId:'fixture',state:rollbackState,claimed:false,previousDeploymentId:'old-deploy'});
+    f.registry.verifyOriginalAuthorizationAtOpen.mockResolvedValueOnce(false);
+    expect((await runIndependentSwitchTick(f)).status).toBe('reconcile');
+    expect(f.registry.claimSwitchStep).not.toHaveBeenCalled();
 });

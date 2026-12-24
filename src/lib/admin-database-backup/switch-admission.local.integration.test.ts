@@ -61,6 +61,8 @@ it.runIf(enabled)('admits actual exact switch only with independent current back
         expect((await tick()).phase).toBe('open-target');
         const open=await registry.inspectSwitchStep();
         expect(open?.claimed).toBe(false);
+        expect(await registry.verifyTargetAuthorizationAtOpen(open!.operationId,open!.state.revision)).toBe(false); // pre-freeze proof cannot open writes
+        await provision.$executeRaw`UPDATE mrnode_control.switch_access_artifact SET checked_at=clock_timestamp() WHERE installation_id=${id}::uuid`;
         expect(await registry.verifyTargetAuthorizationAtOpen(open!.operationId,open!.state.revision)).toBe(true);
         await provision.$executeRaw`UPDATE mrnode_control.recovery_authority SET access_epoch=2 WHERE installation_id=${id}::uuid`;
         expect(await registry.verifyTargetAuthorizationAtOpen(open!.operationId,open!.state.revision)).toBe(false);

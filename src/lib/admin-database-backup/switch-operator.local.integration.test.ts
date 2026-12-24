@@ -94,10 +94,21 @@ it.runIf(enabled)('claims exact switch steps durably and stops on stale or unkno
         await failed.step(1); await failed.step(2);
         expect(await failed.step(3,{perform:async c=>receipt(c,{outcome:'definitive-failure'})})).toMatchObject({status:'advanced',state:{phase:'rollback'}});
         expect(await failed.step(4)).toEqual({status:'rollback-approval-required'});
+        expect(await failed.step(4,{rollbackAuthorized:true})).toEqual({status:'not-claimed'});
+        const approver=client('qa_rollback_approver');
+        try{
+            const exactApproval={operationId:failed.start.operationId,revision:4,catalogRevision:0,originalId:'old',targetId:'new',confirmation:'old',
+                actorId:'fixture-owner',authorizedOwner:true,reauthenticated:true,sourceFenced:true,targetFenced:true,workerCount:0,
+                fencesCheckedAtMs:Date.now()};
+            expect(await failed.a.approveOrdinaryRollback(exactApproval)).toBe(false); // worker cannot approve itself
+            await new Promise(resolve=>setTimeout(resolve,10));
+            expect(await new PostgresControlRegistry(approver,failed.id).approveOrdinaryRollback({...exactApproval,fencesCheckedAtMs:Date.now()})).toBe(true);
+        }finally{await approver.$disconnect();}
         expect(await failed.step(4,{rollbackAuthorized:true})).toMatchObject({status:'advanced',state:{phase:'verify-original'}});
         await failed.step(5,{rollbackAuthorized:true});
         expect(await failed.step(6,{rollbackAuthorized:true})).toMatchObject({status:'advanced',state:{phase:'rolled-back'}});
         expect((await failed.a.read())?.catalog.activeDatabaseId).toBe('old');
+        const returned=await failed.a.read();expect(returned?.catalog.revision).toBe(returned?.revision);
 
         const lostFence=await fixture();
         await lostFence.step(1); await lostFence.step(2); await lostFence.step(3);

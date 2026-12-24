@@ -4,6 +4,7 @@ import {z} from 'zod';
 import type {PrismaClient,Prisma} from '@prisma/client';
 import {runtimeBindingForNonce,recoveryAuthSecretFingerprint} from './runtime-launch-gate';
 import {lockBackupRegistryView} from './control-registry';
+import {hasOrdinaryRollbackApproval} from './rollback-approval';
 const uuid=z.string().uuid(),id=z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),hex=z.string().regex(/^[a-f0-9]{64}$/),deploy=z.string().regex(/^dep-[a-z0-9]+$/);
 const requestSchema=z.object({installationId:uuid,operationId:uuid.nullable(),serviceId:z.string().regex(/^srv-[a-z0-9]+$/),
     instanceId:id,artifact:z.string().regex(/^[a-f0-9]{40}$|^sha256:[a-f0-9]{64}$/),token:hex,nonce:hex,databaseBinding:hex,authSecretFingerprint:hex.optional()}).strict();
@@ -48,6 +49,7 @@ export class PostgresRuntimeBootstrap{
             if(!row?.operation||row.operation.id!==operationId)return false;
             const state=row.operation.state;
             if(!['activate-target','rollback'].includes(state.phase)||targetId!==(state.phase==='rollback'?state.originalId:state.targetId))return false;
+            if(state.phase==='rollback'&&!await hasOrdinaryRollbackApproval(tx,this.installationId,row))return false;
             const n=await tx.$executeRaw`INSERT INTO mrnode_control.runtime_bootstrap(claim_id,installation_id,operation_id,target_id,token_digest,service_id,expected_artifact,prior_instances,expires_at)
                 SELECT claim_id,${this.installationId}::uuid,${operationId}::uuid,${targetId},${digest(token)},${serviceId},${artifact},${JSON.stringify(priorInstances)}::jsonb,clock_timestamp()+interval '15 minutes'
                 FROM mrnode_control.switch_step_claim WHERE claim_id=${claimId}::uuid AND installation_id=${this.installationId}::uuid AND operation_id=${operationId}::uuid
@@ -61,6 +63,7 @@ export class PostgresRuntimeBootstrap{
         try{return await this.control.$transaction(async tx=>{
             const row=await lockBackupRegistryView(tx,this.installationId);
             if(!row?.operation||row.operation.id!==operationId||!['activate-target','rollback'].includes(row.operation.state.phase))return false;
+            if(row.operation.state.phase==='rollback'&&!await hasOrdinaryRollbackApproval(tx,this.installationId,row))return false;
             return await tx.$executeRaw`UPDATE mrnode_control.runtime_bootstrap SET deployment_id=${deploymentId}
                 WHERE claim_id=${claimId}::uuid AND installation_id=${this.installationId}::uuid AND operation_id=${operationId}::uuid
                 AND deployment_id IS NULL AND expires_at>clock_timestamp()`===1;
@@ -72,6 +75,7 @@ export class PostgresRuntimeBootstrap{
         try{return await this.control.$transaction(async tx=>{
             const row=await lockBackupRegistryView(tx,this.installationId);
             if(!row?.operation||(request.operationId!==null&&row.operation.id!==request.operationId)||!['verify-target','verify-original'].includes(row.operation.state.phase))return null;
+            if(row.operation.state.phase==='verify-original'&&!await hasOrdinaryRollbackApproval(tx,this.installationId,row))return null;
             const authSecretFingerprint=row.operation.state.emergencyReleaseId?await this.expectedEmergencyFingerprint(tx,row.operation.id):undefined;
             if(row.operation.state.emergencyReleaseId&&(!authSecretFingerprint||r.data.authSecretFingerprint!==authSecretFingerprint))return null;
             const [p]=await tx.$queryRaw<Omit<Pending,'verifyRevision'>[]>`SELECT claim_id::text,operation_id::text,target_id,service_id,expected_artifact,prior_instances,created_at,expires_at,deployment_id,instance_id
@@ -91,8 +95,9 @@ export class PostgresRuntimeBootstrap{
         if(!requestSchema.safeParse(request).success||request.installationId!==this.installationId)return null;
         try{return await this.control.$transaction(async tx=>{
             const row=await lockBackupRegistryView(tx,this.installationId);
-            if(!row?.operation||row.operation.state.phase!=='open-target'||
+            if(!row?.operation||!['open-target','open-original'].includes(row.operation.state.phase)||
                 (request.operationId!==null&&request.operationId!==row.operation.id))return null;
+            if(row.operation.state.phase==='open-original'&&!await hasOrdinaryRollbackApproval(tx,this.installationId,row))return null;
             const authSecretFingerprint=row.operation.state.emergencyReleaseId?await this.expectedEmergencyFingerprint(tx,row.operation.id):undefined;
             if(row.operation.state.emergencyReleaseId&&(!authSecretFingerprint||request.authSecretFingerprint!==authSecretFingerprint))return null;
             const [p]=await tx.$queryRaw<Array<{deployment_id:string;target_id:string;instance_id:string;operation_id:string}>>`
@@ -103,7 +108,7 @@ export class PostgresRuntimeBootstrap{
                   AND b.instance_id=${request.instanceId} AND b.nonce=${request.nonce} AND b.bound_at IS NOT NULL
                   AND b.expires_at>clock_timestamp() AND s.completed_at IS NOT NULL AND s.revision=${row.revision-2}
             `;
-            return p&&p.target_id===row.operation.state.targetId?{deploymentId:p.deployment_id,databaseId:p.target_id,
+            return p&&p.target_id===row.operation.state.activeId?{deploymentId:p.deployment_id,databaseId:p.target_id,phase:row.operation.state.phase as 'open-target'|'open-original',
                 instanceId:p.instance_id,operationId:p.operation_id,revision:row.revision,...(authSecretFingerprint?{authSecretFingerprint}:{})}:null;
         });}catch{return null;}
     }
@@ -114,6 +119,7 @@ export class PostgresRuntimeBootstrap{
         try{return await this.control.$transaction(async tx=>{
             const row=await lockBackupRegistryView(tx,this.installationId);
             if(!row?.operation||row.operation.id!==p.operation_id||row.revision!==p.verifyRevision||!['verify-target','verify-original'].includes(row.operation.state.phase))return false;
+            if(row.operation.state.phase==='verify-original'&&!await hasOrdinaryRollbackApproval(tx,this.installationId,row))return false;
             if(row.operation.state.emergencyReleaseId){
                 const expected=await this.expectedEmergencyFingerprint(tx,row.operation.id);
                 if(!expected||p.authSecretFingerprint!==expected||request.authSecretFingerprint!==expected)return false;

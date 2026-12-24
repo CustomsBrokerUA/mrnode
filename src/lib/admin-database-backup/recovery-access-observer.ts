@@ -13,6 +13,7 @@ function canonical(value:unknown):unknown{
     return value;
 }
 function digest(key:Buffer,domain:string,value:unknown){return createHmac('sha256',key).update(domain+'\0').update(JSON.stringify(canonical(value)),'utf8').digest('hex');}
+export type ExpectedRecoveryReadIdentity={database:string;systemIdentifier:string;role:string};
 export type ObservedAccessEvidence={snapshot:AccessSnapshot;artifactDigest:string;migrationDigest:string;quiescent:boolean};
 function equalDigest(a:string,b:string){
     return /^[a-f0-9]{64}$/.test(a)&&/^[a-f0-9]{64}$/.test(b)&&timingSafeEqual(Buffer.from(a,'hex'),Buffer.from(b,'hex'));
@@ -22,9 +23,23 @@ function equalDigest(a:string,b:string){
  * read declaration contents. HMAC key belongs only to independent operator.
  * NOT a complete authority decision: provider fences, writes and exact deployment
  * still must be proven, and evidence is valid only for that observed instant. */
-export async function collectRecoveryAccessEvidence(db:Pick<PrismaClient,'$transaction'>,key:Buffer):Promise<ObservedAccessEvidence|null>{
-    if(!Buffer.isBuffer(key)||key.length<32)return null;
+export async function collectRecoveryAccessEvidence(db:Pick<PrismaClient,'$transaction'>,key:Buffer,expected?:ExpectedRecoveryReadIdentity):Promise<ObservedAccessEvidence|null>{
+    if(!Buffer.isBuffer(key)||key.length<32||expected&&(!/^[A-Za-z0-9_][A-Za-z0-9_-]{0,62}$/.test(expected.database)||
+        !/^[0-9]{1,20}$/.test(expected.systemIdentifier)||!/^[a-z][a-z0-9_]{2,62}$/.test(expected.role)))return null;
     try{return await db.$transaction(async tx=>{
+        // Prove a read-only transaction even if fixture/operator privileges
+        // are accidentally broader. Exact provider/role binding is separate.
+        await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+        if(expected){
+            const [actual]=await tx.$queryRaw<Array<{database:string;cluster:string;role:string;readOnly:boolean;ordinary:boolean}>>`
+                SELECT current_database() AS database,(SELECT system_identifier::text FROM pg_catalog.pg_control_system()) AS cluster,
+                    current_user::text AS role,current_setting('transaction_read_only')='on' AS "readOnly",
+                    NOT(r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls)
+                    AND NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid) AS ordinary
+                FROM pg_roles r WHERE r.rolname=current_user`;
+            if(!actual||actual.database!==expected.database||actual.cluster!==expected.systemIdentifier||
+                actual.role!==expected.role||actual.readOnly!==true||actual.ordinary!==true)return null;
+        }
         const accounts=await tx.user.findMany({orderBy:{id:'asc'},select:{id:true,email:true,passwordHash:true,sessionVersion:true,role:true,companyId:true,activeCompanyId:true}});
         const companies=await tx.company.findMany({orderBy:{id:'asc'},select:{id:true,edrpou:true,isActive:true,deletedAt:true,customsToken:true,syncSettings:true}});
         const memberships=await tx.userCompany.findMany({orderBy:[{userId:'asc'},{companyId:'asc'}],select:{userId:true,companyId:true,role:true,isActive:true}});
