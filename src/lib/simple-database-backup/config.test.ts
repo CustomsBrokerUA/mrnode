@@ -23,4 +23,17 @@ describe('fixed-source backup configuration',()=>{
     it.each([source.replace('require','disable'),source.replace('require','prefer'),source.replace('strict','accept_invalid_certs'),source+'&options=evil',source+'&sslmode=require',source.replace('postgres.example','postgres-pooler.example'),source.replace('/mrnode','/mrnode/other')])('rejects unsafe or ambiguous direct source',url=>expect(staticBackupConfig({...env,DATABASE_URL:url},url)).toBeNull());
     it('rejects missing owner and recipient',()=>{expect(staticBackupConfig({...env,MRNODE_SIMPLE_BACKUP_OWNER_ID:''},source)).toBeNull();expect(staticBackupConfig({...env,MRNODE_SIMPLE_BACKUP_AGE_RECIPIENT:''},source)).toBeNull();});
     it('rejects untrusted origin and broken signer',()=>{expect(staticBackupConfig({...env,MRNODE_SIMPLE_BACKUP_ORIGIN:'http://example.invalid'},source)).toBeNull();expect(staticBackupConfig({...env,MRNODE_SIMPLE_BACKUP_SIGNER_PRIVATE_KEY:'not a key'},source)).toBeNull();});
+
+    it('allows the strict direct external database source with a mounted CA, never the old Render override', () => {
+        const ca='/etc/secrets/aiven-ca.pem';
+        const destination=new URL(source.replace('postgres.example.invalid','synthetic.aivencloud.invalid'));
+        destination.port='12350';
+        destination.searchParams.set('sslcert',ca);
+        const uri=destination.toString();
+        const external=staticBackupConfig({...env,DATABASE_URL:uri,MRNODE_SIMPLE_BACKUP_CA_FILE:ca},uri);
+        expect(external?.exportConfig.databaseUrl).toBe('postgresql://fake_user:fake_password@synthetic.aivencloud.invalid:12350/mrnode?sslmode=verify-full');
+        expect(external?.exportConfig.databaseCaFile).toBe(ca);
+        expect(staticBackupConfig({...env,DATABASE_URL:uri,MRNODE_SIMPLE_BACKUP_CA_FILE:ca,MRNODE_SIMPLE_BACKUP_RENDER_TLS_HOST:'dpg-synthetic-a.virginia-postgres.render.com'},uri)).toBeNull();
+        expect(staticBackupConfig({...env,DATABASE_URL:uri,MRNODE_SIMPLE_BACKUP_CA_FILE:'/tmp/wrong.pem'},uri)).toBeNull();
+    });
 });
