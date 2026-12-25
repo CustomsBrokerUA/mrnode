@@ -16,6 +16,8 @@ export async function register() {
     }
     const { getBackgroundSyncCompanyWhere } = await import('./lib/background-sync-config');
     if (!getBackgroundSyncCompanyWhere()) return;
+    const { isOnlineOnlyBackgroundSync } = await import('./lib/background-sync-mode');
+    if (isOnlineOnlyBackgroundSync()) return;
     const { startBackgroundSyncWorker } = await import('./lib/background-sync-worker');
     startBackgroundSyncWorker();
 }

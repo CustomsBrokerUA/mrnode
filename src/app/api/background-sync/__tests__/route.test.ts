@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ identity: vi.fn(), access: vi.fn(), selectedAccess: vi.fn(), find: vi.fn(), count: vi.fn(), record: vi.fn(), status: vi.fn(), start: vi.fn() }));
+const mocks = vi.hoisted(() => ({ identity: vi.fn(), access: vi.fn(), selectedAccess: vi.fn(), find: vi.fn(), count: vi.fn(), record: vi.fn(), status: vi.fn(), start: vi.fn(), tick: vi.fn() }));
 vi.mock('server-only', () => ({}));
 vi.mock('@/auth', () => ({ auth: mocks.identity }));
 vi.mock('@/lib/db', () => ({ db: { company: { findFirst: mocks.find, count: mocks.count } } }));
@@ -9,6 +9,7 @@ vi.mock('@/lib/background-sync-worker', () => ({
     getBackgroundSyncStatus: mocks.status,
     recordBackgroundSyncPresence: mocks.record,
     startBackgroundSyncWorker: mocks.start,
+    runBackgroundSyncTick: mocks.tick,
 }));
 import { register } from '@/instrumentation';
 import { GET, POST } from '../route';
@@ -25,6 +26,7 @@ beforeEach(() => {
     vi.resetAllMocks();
     mocks.identity.mockResolvedValue({ user: { email: 'synthetic@example.invalid' } });
     vi.stubEnv('MRNODE_BACKGROUND_SYNC_ENABLED', '1');
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_ONLINE_ONLY', undefined);
     vi.stubEnv('MRNODE_BACKGROUND_SYNC_ALL_WITH_TOKEN', undefined);
     vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_IDS', ' , session-company, session-company, ,');
     vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_CODES', undefined);
@@ -358,4 +360,78 @@ it('validates the exact selected company before returning reserve mode', async (
     });
     expect(mocks.access).not.toHaveBeenCalled();
     expect(mocks.record).not.toHaveBeenCalled();
+});
+
+
+function enableOnlineMode(role = 'OWNER') {
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_ALL_WITH_TOKEN', '1');
+    vi.stubEnv('MRNODE_BACKGROUND_SYNC_ONLINE_ONLY', '1');
+    mocks.selectedAccess.mockResolvedValue({ success: true, companyId: company.id, role });
+    return (signal?: AbortSignal) => new Request(endpoint + '?companyId=' + company.id, {
+        method: 'POST', headers: { origin: 'https://example.invalid', 'sec-fetch-site': 'same-origin' }, signal,
+    });
+}
+
+it('online-only never starts the periodic worker in production runtime', async () => {
+    enableOnlineMode();
+    vi.stubEnv('NEXT_RUNTIME', 'nodejs');
+    vi.stubEnv('NEXT_PHASE', 'phase-production-server');
+    await register();
+    expect(mocks.start).not.toHaveBeenCalled();
+});
+
+it.each(['OWNER', 'MEMBER'])('online-only awaits one exact-company tick for %s', async role => {
+    const request = enableOnlineMode(role);
+    let finish!: () => void;
+    const running = new Promise<void>(resolve => { finish = resolve; });
+    mocks.tick.mockReturnValueOnce(running);
+    let completed = false;
+    const response = POST(request()).then(result => { completed = true; return result; });
+    await vi.waitFor(() => expect(mocks.tick).toHaveBeenCalledTimes(1));
+    expect(completed).toBe(false);
+    expect(mocks.tick.mock.calls[0][0].companyId).toBe(company.id);
+    expect(mocks.record).toHaveBeenCalledExactlyOnceWith(company.id, 'test-only');
+    expect(await mocks.tick.mock.calls[0][0].stillAuthorized()).toBe(true);
+    expect(mocks.access).not.toHaveBeenCalled();
+    finish();
+    expect((await response).status).toBe(200);
+});
+
+it('online-only GET, viewer, demo, missing origin and unscoped POST do not run Customs', async () => {
+    const request = enableOnlineMode('VIEWER');
+    expect((await GET(new Request(endpoint + '?companyId=' + company.id))).status).toBe(200);
+    const viewer = await POST(request());
+    expect(viewer.status).toBe(200);
+    expect(await viewer.json()).toMatchObject({onlineDriver:false});
+    enableOnlineMode();
+    expect((await POST(new Request(endpoint, {method:'POST', headers:{origin:'https://example.invalid'}}))).status).toBe(400);
+    expect((await POST(new Request(endpoint + '?companyId=' + company.id, {method:'POST'}))).status).toBe(400);
+    mocks.identity.mockResolvedValue({ user:{email:'test@gmail.com'} });
+    expect((await POST(request())).status).toBe(200);
+    expect(mocks.record).not.toHaveBeenCalled();
+    expect(mocks.tick).not.toHaveBeenCalled();
+});
+
+it('online-only checks revocation and cancellation again just before transport', async () => {
+    const request = enableOnlineMode();
+    const controller = new AbortController();
+    mocks.tick.mockImplementationOnce(async permit => {
+        expect(await permit.stillAuthorized()).toBe(true);
+        mocks.selectedAccess.mockResolvedValue({ success:false });
+        expect(await permit.stillAuthorized()).toBe(false);
+        mocks.selectedAccess.mockResolvedValue({ success:true, companyId:company.id, role:'OWNER' });
+        controller.abort();
+        expect(await permit.stillAuthorized()).toBe(false);
+    });
+    await POST(request(controller.signal));
+    expect(mocks.tick).toHaveBeenCalledTimes(1);
+});
+
+it('online-only does not register presence for an aborted request', async () => {
+    const request = enableOnlineMode();
+    const controller = new AbortController();
+    controller.abort();
+    expect((await POST(request(controller.signal))).status).toBe(403);
+    expect(mocks.record).not.toHaveBeenCalled();
+    expect(mocks.tick).not.toHaveBeenCalled();
 });

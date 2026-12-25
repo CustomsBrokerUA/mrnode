@@ -2,8 +2,8 @@ import { auth } from '@/auth';
 import { checkCompanyAccess, getActiveCompanyWithAccess } from '@/lib/company-access';
 import { db } from '@/lib/db';
 import { getBackgroundSyncStatusCompanyWhere } from '@/lib/background-sync-config';
-import { isTokenBasedBackgroundSync } from '@/lib/background-sync-mode';
-import { getBackgroundSyncStatus, recordBackgroundSyncPresence } from '@/lib/background-sync-worker';
+import { isOnlineOnlyBackgroundSync, isTokenBasedBackgroundSync } from '@/lib/background-sync-mode';
+import { getBackgroundSyncStatus, recordBackgroundSyncPresence, runBackgroundSyncTick } from '@/lib/background-sync-worker';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -13,7 +13,7 @@ const MRNODE_PUBLIC_ORIGIN = 'https://mrnode.brokerua.com';
 const respond = (data: unknown, status = 200) =>
     Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 
-async function handle(announcePresence: boolean, selectedCompanyId?: string) {
+async function handle(announcePresence: boolean, selectedCompanyId?: string, signal?: AbortSignal) {
     const scope = getBackgroundSyncStatusCompanyWhere();
     if (!scope && !selectedCompanyId) return respond({ enabled: false });
     const access = selectedCompanyId
@@ -48,7 +48,23 @@ async function handle(announcePresence: boolean, selectedCompanyId?: string) {
                 return respond({ enabled: true, status: 'idle' }, 403);
             }
         }
-        await recordBackgroundSyncPresence(companyId, company.customsToken);
+        if (isOnlineOnlyBackgroundSync()) {
+            // Each new provider operation requires a current first-party request.
+            // Access can be revoked between the initial lookup and the transport.
+            const stillAuthorized = async () => {
+                if (signal?.aborted || !selectedCompanyId || !isOnlineOnlyBackgroundSync()) return false;
+                const session = await auth();
+                if (!session?.user || session.user.email === 'test@gmail.com') return false;
+                const latest = await checkCompanyAccess(companyId);
+                return !signal?.aborted && latest.success && latest.companyId === companyId
+                    && (latest.role === 'OWNER' || latest.role === 'MEMBER');
+            };
+            if (!await stillAuthorized()) return respond({ enabled: true, status: 'idle' }, 403);
+            await recordBackgroundSyncPresence(companyId, company.customsToken);
+            await runBackgroundSyncTick({ companyId, stillAuthorized });
+        } else {
+            await recordBackgroundSyncPresence(companyId, company.customsToken);
+        }
     }
     if (!announcePresence || (isTokenBasedBackgroundSync() && !canAnnounce)) {
         const [status, tokenCount] = await Promise.all([
@@ -64,7 +80,9 @@ async function handle(announcePresence: boolean, selectedCompanyId?: string) {
             return respond({ enabled: true, status: 'idle' }, 403);
         }
         if (!tokenCount && isTokenBasedBackgroundSync()) return respond({ enabled: true, status: 'blocked' });
-        return respond(status.enabled && !tokenCount ? { ...status, status: 'blocked' } : status);
+        const snapshot = status.enabled && !tokenCount ? { ...status, status: 'blocked' } : status;
+        return respond(isOnlineOnlyBackgroundSync() && announcePresence
+            ? { ...snapshot, onlineDriver: false } : snapshot);
     }
     const status = await getBackgroundSyncStatus(companyId);
     if (selectedCompanyId && !(await checkCompanyAccess(companyId)).success) {
@@ -108,5 +126,10 @@ export async function POST(request: Request) {
         return respond({ enabled: true, status: 'idle' }, 403);
     }
     const companyId = readCompany(request);
-    return companyId === null ? respond({ enabled: true, status: 'idle' }, 400) : handle(true, companyId);
+    if (companyId === null) return respond({ enabled: true, status: 'idle' }, 400);
+    // No fallback to a header company in request-driven mode; GET stays read-only.
+    if (isOnlineOnlyBackgroundSync() && (!companyId || !origin)) {
+        return respond({ enabled: true, status: 'idle' }, 400);
+    }
+    return handle(true, companyId, request.signal);
 }

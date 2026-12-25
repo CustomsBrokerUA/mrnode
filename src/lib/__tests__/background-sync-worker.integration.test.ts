@@ -38,6 +38,7 @@ describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
     beforeEach(async () => {
         vi.useRealTimers();
         vi.stubEnv('MRNODE_BACKGROUND_SYNC_ENABLED', '1');
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_ONLINE_ONLY', undefined);
         vi.stubEnv('MRNODE_BACKGROUND_SYNC_ALL_WITH_TOKEN', undefined);
         vi.stubEnv('MRNODE_BACKGROUND_SYNC_ALL_OPTED_IN', undefined);
         vi.stubEnv('MRNODE_BACKGROUND_SYNC_COMPANY_IDS', companyId);
@@ -797,5 +798,100 @@ describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
         expect(gateway.list).toHaveBeenCalledTimes(1);
         expect((await worker.getBackgroundSyncStatus(companyId)).status).toBe('blocked');
         expect(await db.declaration.count({ where: { companyId, mrn: 'SYNTH-OLD' } })).toBe(1);
+    });
+
+    it('online-only keeps queued work dormant across silence and checks only the exact company on return', async () => {
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_ALL_WITH_TOKEN', '1');
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_ONLINE_ONLY', '1');
+        await db.company.create({data:{id:otherCompanyId, name:'Synthetic other', edrpou:'90012100', customsToken:fakeToken}});
+        const old = new Date('2026-12-06T11:40:00Z');
+        await worker.recordBackgroundSyncPresence(otherCompanyId,fakeToken,old);
+        await worker.recordBackgroundSyncPresence(companyId,fakeToken,old);
+        gateway.list.mockResolvedValue({ok:true,guids:[],counts:zeroCounts});
+        const before = await db.backgroundSyncState.findUniqueOrThrow({where:{companyId}});
+        await worker.runBackgroundSyncTick();
+        worker.startBackgroundSyncWorker();
+        expect(gateway.list).not.toHaveBeenCalled();
+        expect(await db.backgroundSyncState.findUniqueOrThrow({where:{companyId}})).toEqual(before);
+        await db.backgroundSyncState.update({where:{companyId},data:{nextRunAt:new Date('2026-12-06T18:00:00Z')}});
+        await worker.recordBackgroundSyncPresence(companyId,fakeToken);
+        const permit = {companyId, stillAuthorized: async()=>true};
+        await worker.runBackgroundSyncTick(permit);
+        expect(gateway.list).toHaveBeenCalledTimes(1);
+        expect(gateway.list.mock.calls[0][0]).toBe(companyId);
+        expect(await db.backgroundSyncActivity.count({where:{companyId}})).toBe(1);
+        expect(await db.backgroundSyncActivity.count({where:{companyId:otherCompanyId}})).toBe(0);
+        expect((await db.backgroundSyncState.findUniqueOrThrow({where:{companyId}})).nextListAt).toEqual(new Date('2026-12-06T12:15:00Z'));
+        vi.setSystemTime(new Date('2026-12-06T12:01:00Z'));
+        await worker.runBackgroundSyncTick();
+        expect(gateway.list).toHaveBeenCalledTimes(1);
+    });
+
+    it('online-only serializes two tabs and leaves the second company untouched even if due', async () => {
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_ALL_WITH_TOKEN', '1');
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_ONLINE_ONLY', '1');
+        await db.company.create({data:{id:otherCompanyId, name:'Synthetic other', edrpou:'90012100', customsToken:fakeToken}});
+        await worker.recordBackgroundSyncPresence(companyId,fakeToken);
+        await worker.recordBackgroundSyncPresence(otherCompanyId,fakeToken);
+        let release!: (value: unknown) => void;
+        gateway.list.mockReturnValueOnce(new Promise(resolve => {release=resolve;}));
+        const first=worker.runBackgroundSyncTick({companyId,stillAuthorized:async()=>true});
+        await vi.waitFor(()=>expect(gateway.list).toHaveBeenCalledTimes(1));
+        await Promise.all([worker.runBackgroundSyncTick({companyId,stillAuthorized:async()=>true}),
+            worker.runBackgroundSyncTick({companyId:otherCompanyId,stillAuthorized:async()=>true})]);
+        expect(gateway.list).toHaveBeenCalledTimes(1);
+        release({ok:true,guids:[],counts:zeroCounts});
+        await first;
+        expect(await db.backgroundSyncActivity.count({where:{companyId:otherCompanyId}})).toBe(0);
+    });
+
+    it('online-only does not consume queue items when authorization ends before transport', async () => {
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_ALL_WITH_TOKEN', '1');
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_ONLINE_ONLY', '1');
+        await worker.recordBackgroundSyncPresence(companyId,fakeToken);
+        const permit = {companyId,stillAuthorized:vi.fn()
+            .mockResolvedValueOnce(true).mockResolvedValueOnce(false)};
+        await worker.runBackgroundSyncTick(permit);
+        expect(gateway.list).not.toHaveBeenCalled();
+        expect(gateway.detail).not.toHaveBeenCalled();
+        expect((await db.backgroundSyncState.findUniqueOrThrow({where:{companyId}})).nextListAt).toBeNull();
+        expect((await db.backgroundSyncGate.findUniqueOrThrow({where:{id:'customs'}})).leaseId).toBeNull();
+    });
+
+    it('real POST path resumes persisted details only for an active authorized owner', async () => {
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_ALL_WITH_TOKEN', '1');
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_ONLINE_ONLY', '1');
+        const userId = 'synthetic-online-owner';
+        await db.user.create({data:{id:userId,email:'online-owner@invalid.example'}});
+        try {
+            await db.userCompany.create({data:{userId,companyId,role:'OWNER'}});
+            gateway.auth.mockResolvedValue({user:{id:userId,email:'online-owner@invalid.example'}});
+            await storeGuids(['synthetic-online-guid']);
+            gateway.list.mockResolvedValue({ok:true,guids:['synthetic-online-guid'],counts:zeroCounts});
+            gateway.detail.mockResolvedValue({ok:true,outcome:'stored'});
+            const {POST}=await import('@/app/api/background-sync/route');
+            const request=()=>new Request('https://example.invalid/api/background-sync?companyId='+companyId,{
+                method:'POST',headers:{origin:'https://example.invalid','sec-fetch-site':'same-origin'},
+            });
+            expect((await POST(request())).status).toBe(200);
+            expect(gateway.list).toHaveBeenCalledTimes(1);
+            expect(await db.backgroundSyncDetail.count({where:{companyId}})).toBe(1);
+            vi.setSystemTime(new Date('2026-12-06T12:05:00Z'));
+            await worker.runBackgroundSyncTick();
+            expect(gateway.detail).not.toHaveBeenCalled();
+            expect(await db.backgroundSyncDetail.count({where:{companyId}})).toBe(1);
+            await db.userCompany.update({where:{userId_companyId:{userId,companyId}},data:{isActive:false}});
+            expect((await POST(request())).status).toBe(403);
+            expect(gateway.detail).not.toHaveBeenCalled();
+            await db.userCompany.update({where:{userId_companyId:{userId,companyId}},data:{isActive:true}});
+            expect((await POST(request())).status).toBe(200);
+            expect(gateway.detail).toHaveBeenCalledTimes(1);
+            expect(gateway.detail.mock.calls[0].slice(0,2)).toEqual([companyId,'synthetic-online-guid']);
+            expect(await db.backgroundSyncDetail.count({where:{companyId}})).toBe(0);
+            expect(gateway.list).toHaveBeenCalledTimes(1);
+        } finally {
+            await db.userCompany.deleteMany({where:{userId}});
+            await db.user.delete({where:{id:userId}});
+        }
     });
 });

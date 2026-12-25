@@ -94,7 +94,7 @@ async function getService(companyId: string, manual?: ManualDetailProof): Promis
 }
 
 // Civil ranges contain no timezone-dependent instants on the wire.
-export async function loadBackgroundSyncList(companyId: string, fromDay: string, toDay: string, noticeDays: readonly string[] = []): Promise<ListResult> {
+export async function loadBackgroundSyncList(companyId: string, fromDay: string, toDay: string, noticeDays: readonly string[] = [], canContactCustoms?: () => Promise<boolean>): Promise<ListResult> {
     const dateFrom = dayDate(fromDay);
     const dateTo = dayDate(toDay);
     if (!dateFrom || !dateTo || fromDay > toDay || dateTo.getTime() - dateFrom.getTime() >= 45 * 86_400_000) {
@@ -103,6 +103,7 @@ export async function loadBackgroundSyncList(companyId: string, fromDay: string,
     try {
         const credentials = await getService(companyId);
         if (!credentials.ok) return credentials;
+        if (canContactCustoms && !await canContactCustoms()) return fail('ONLINE_INACTIVE', 'company-access');
         const response = await credentials.service.getDeclarationsList(dateFrom, dateTo, { fromDay, toDay });
         if (!response.success) return { ok: false, failure: response.failure ?? { code: 'INVALID_RESPONSE', origin: 'response-format' } };
         if (!Array.isArray(response.data?.md)) return fail('INVALID_RESPONSE', 'response-format');
@@ -264,7 +265,7 @@ async function projectStoredDetail(
     return true;
 }
 
-export async function loadBackgroundSyncDetail(companyId: string, guid: string, manual?: ManualDetailProof): Promise<DetailResult> {
+export async function loadBackgroundSyncDetail(companyId: string, guid: string, manual?: ManualDetailProof, canContactCustoms?: () => Promise<boolean>): Promise<DetailResult> {
     if (!/^[\w.:/\-]{1,128}$/.test(guid)) return fail('INVALID_REQUEST', 'validation');
     try {
         const declaration = await db.declaration.findFirst({
@@ -298,6 +299,7 @@ export async function loadBackgroundSyncDetail(companyId: string, guid: string, 
         // A revoked manual request may not block the whole company's scheduler.
         if (!credentials.ok && manual && credentials.failure.code === 'ACCESS_DENIED') return { ok:true, outcome:'not-found' };
         if (!credentials.ok) return credentials;
+        if (canContactCustoms && !await canContactCustoms()) return fail('ONLINE_INACTIVE', 'company-access');
         const response = await credentials.service.getDeclarationDetails(guid);
         if (!response.success) return { ok: false, failure: response.failure ?? { code: 'INVALID_RESPONSE', origin: 'response-format' } };
         const xml = response.data?.xml;

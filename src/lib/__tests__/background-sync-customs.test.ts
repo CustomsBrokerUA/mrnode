@@ -324,3 +324,14 @@ describe('Customs adapter (fake gateway and database)', () => {
         }
     });
 });
+
+
+it('online-only authorization denies both list and detail immediately before network transport', async () => {
+    const permit = vi.fn().mockResolvedValue(false);
+    mocks.findDeclaration.mockResolvedValue({id:'row-1',mrn:'SYNTH-1',xmlData:'{"data60_1":{}}'});
+    expect(await loadBackgroundSyncList(companyId, fromDay, toDay, [], permit)).toMatchObject({ok:false,failure:{code:'ONLINE_INACTIVE'}});
+    expect(await loadBackgroundSyncDetail(companyId,'synthetic-guid',undefined,permit)).toMatchObject({ok:false,failure:{code:'ONLINE_INACTIVE'}});
+    expect(permit).toHaveBeenCalledTimes(2);
+    expect(post).not.toHaveBeenCalled();
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+});
