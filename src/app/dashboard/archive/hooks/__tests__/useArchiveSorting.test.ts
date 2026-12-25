@@ -160,7 +160,7 @@ describe('useArchiveSorting', () => {
                 sortDirection: 'asc'
             }));
 
-            const sorted = result.current.sortedDocs;
+            const sorted = result.current.sortedDocs as (DeclarationWithRawData & { mappedData: { header: { consignor?: string; invoiceValue?: number; totalItems?: number } } })[];
             expect(sorted[0].mappedData.header.consignor).toBe('Відправник А');
             expect(sorted[1].mappedData.header.consignor).toBe('Відправник Б');
             expect(sorted[2].mappedData.header.consignor).toBe('Відправник В');
@@ -180,7 +180,7 @@ describe('useArchiveSorting', () => {
                 sortDirection: 'desc'
             }));
 
-            const sorted = result.current.sortedDocs;
+            const sorted = result.current.sortedDocs as (DeclarationWithRawData & { mappedData: { header: { consignor?: string; invoiceValue?: number; totalItems?: number } } })[];
             expect(sorted[0].mappedData.header.invoiceValue).toBe(2000);
             expect(sorted[1].mappedData.header.invoiceValue).toBe(1000);
             expect(sorted[2].mappedData.header.invoiceValue).toBe(500);
@@ -203,7 +203,7 @@ describe('useArchiveSorting', () => {
                 sortDirection: 'asc'
             }));
 
-            const sorted = result.current.sortedDocs;
+            const sorted = result.current.sortedDocs as (DeclarationWithRawData & { mappedData: { header: { consignor?: string; invoiceValue?: number; totalItems?: number } } })[];
             expect(sorted[0].mappedData.header.totalItems).toBe(1);
             expect(sorted[1].mappedData.header.totalItems).toBe(2);
             expect(sorted[2].mappedData.header.totalItems).toBe(3);
@@ -223,7 +223,7 @@ describe('useArchiveSorting', () => {
                 sortDirection: 'asc'
             }));
 
-            const sorted = result.current.sortedDocs;
+            const sorted = result.current.sortedDocs as (DeclarationWithRawData & { mappedData: { header: { consignor?: string } } })[];
             // Empty string sorts first in ascending order (before any non-empty string)
             expect(sorted[0].mappedData.header.consignor).toBe('');
             expect(sorted[1].mappedData.header.consignor).toBe('Відправник А');
@@ -244,7 +244,7 @@ describe('useArchiveSorting', () => {
                 sortDirection: 'asc'
             }));
 
-            const sorted = result.current.sortedDocs;
+            const sorted = result.current.sortedDocs as (DeclarationWithRawData & { mappedData: { header: { consignor?: string; invoiceValue?: number; totalItems?: number } } })[];
             expect(sorted[0].mappedData.header.invoiceValue).toBe(50);
             expect(sorted[1].mappedData.header.invoiceValue).toBe(100);
             expect(sorted[2].mappedData.header.invoiceValue).toBe(2000);

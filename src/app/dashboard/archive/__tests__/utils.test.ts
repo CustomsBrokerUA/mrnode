@@ -7,6 +7,7 @@ describe('Archive Utils', () => {
     it('should return rawData from declaration', () => {
       const doc: DeclarationWithRawData = {
         id: '1',
+    companyId: 'synthetic-company',
         customsId: 'test',
         mrn: 'MRN123',
         status: 'CLEARED',

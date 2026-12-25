@@ -5,6 +5,7 @@ import { DeclarationWithRawData } from '../types';
 describe('Filter Utils', () => {
   const createMockDeclaration = (overrides: Partial<DeclarationWithRawData> = {}): DeclarationWithRawData => ({
     id: '1',
+    companyId: 'synthetic-company',
     customsId: 'customs1',
     mrn: 'MRN123',
     status: 'CLEARED',
