@@ -23,17 +23,28 @@ old draft together with this stage: the routes have overlapping purposes.
    an untrusted backup. Do not log or commit actual keys.
 4. Configure the exact owner account ID (not merely admin role) and exact
    HTTPS origin; the app database URL already in use is the sole backup
-   source. No user-provided DSN or provider access is accepted. The direct
-   endpoint must support strict, verified TLS. The app can use Prisma
+   source. No user-provided DSN or provider access is accepted. The direct endpoint must support strict verified TLS. On native Render, the
+   private endpoint may use a self-signed certificate. Only the external
+   Virginia TLS hostname with the exact same Render service ID is accepted
+   via `MRNODE_SIMPLE_BACKUP_RENDER_TLS_HOST`; immediately before dumping, use
+   strict TLS with the existing app credentials and independently compare DB
+   name, role, OID, PostgreSQL process start and server version to app
+   metadata. No extra database user, provider API or access-list change. The app can use Prisma
    `sslmode=require&sslaccept=strict`, but pg_dump always uses `verify-full`
    and the trusted system root or a separately provisioned absolute CA bundle.
    Private endpoint, pooler, missing certificate, missing binary, unsupported
    MAJOR client, insufficient DB permissions, or a failed dump must block
    backup. Do not relax TLS or create broader DB access just to pass.
 5. Confirm `/usr/bin/pg_dump` is not older than the source PostgreSQL major;
-   confirm `/usr/bin/age` (or use protected absolute paths to verified installed binaries). A native Render service may not contain these
-   binaries; verify on an isolated host first. A deployment/runtime change
-   is a separate release decision, NOT implied by this patch.
+   confirm `/usr/bin/age` (or use protected absolute paths to verified installed binaries). The native Render build can install age 1.1.1 from the exact Debian Bookworm package hash
+   pinned from the signed repository index: set `MRNODE_SIMPLE_BACKUP_INSTALL_TOOLS=1`
+   and point `MRNODE_SIMPLE_BACKUP_AGE` at `.mrnode-backup-tools/age` using its
+   absolute build/runtime path. The prebuild installer verifies hash and
+   version; failure stops build. No root privileges, new service, or provider API.
+   Before release verify that pg_dump and pg_restore major versions match the
+   actual recovery scenario and the age binary is usable. Render preflight detected
+   pg_dump/pg_restore 19, source PostgreSQL 18; use pg_restore 19 for this custom
+   archive (a separate PG18 destination was verified in the synthetic rehearsal).
 6. Test exact synthetic route: owner and matching password can download, other
    users/passwords/origins cannot; current access is checked again before
    export and before file delivery. Eight attempts/10 min using existing app

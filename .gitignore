@@ -43,3 +43,7 @@ yarn-error.log*
 next-env.d.ts
 
 /src/generated/prisma
+
+# Verified runtime-local backup binaries, never committed.
+/.mrnode-backup-tools/
+/.mrnode-backup-install-*/

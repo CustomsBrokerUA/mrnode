@@ -21,9 +21,13 @@ export function staticBackupConfig(env: NodeJS.ProcessEnv, startupDatabaseUrl: s
         const caFile = env.MRNODE_SIMPLE_BACKUP_CA_FILE || undefined;
         if (caFile && (!isAbsolute(caFile) || caFile.includes('\x00'))) return null;
         if (url.searchParams.has('sslcert') && url.searchParams.get('sslcert') !== caFile) return null;
+        const renderTlsHost = env.MRNODE_SIMPLE_BACKUP_RENDER_TLS_HOST?.trim() || undefined;
+        if (renderTlsHost && (!/^dpg-[a-z0-9]+-a$/.test(url.hostname) ||
+            renderTlsHost !== url.hostname + '.virginia-postgres.render.com')) return null;
         const pgDumpExecutable = env.MRNODE_SIMPLE_BACKUP_PG_DUMP || undefined;
+        const psqlExecutable = env.MRNODE_SIMPLE_BACKUP_PSQL || undefined;
         const ageExecutable = env.MRNODE_SIMPLE_BACKUP_AGE || undefined;
-        if ([pgDumpExecutable, ageExecutable].some(p => p && (!isAbsolute(p) || p.includes('\x00')))) return null;
+        if ([pgDumpExecutable, ageExecutable, psqlExecutable].some(p => p && (!isAbsolute(p) || p.includes('\x00')))) return null;
         const origin = new URL(env.MRNODE_SIMPLE_BACKUP_ORIGIN ?? '');
         if (origin.protocol !== 'https:' || origin.origin !== env.MRNODE_SIMPLE_BACKUP_ORIGIN) return null;
         const ownerId = env.MRNODE_SIMPLE_BACKUP_OWNER_ID?.trim();
@@ -32,9 +36,10 @@ export function staticBackupConfig(env: NodeJS.ProcessEnv, startupDatabaseUrl: s
         if (!ownerId || !/^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$/.test(ageRecipient) || signerPem.length > 4096) return null;
         const signingKey = createPrivateKey(signerPem);
         if (signingKey.asymmetricKeyType !== 'ed25519') return null;
+        if (renderTlsHost) url.hostname = renderTlsHost;
         url.search = '?sslmode=verify-full';
-        return { origin: origin.origin, ownerId, sourceRole, database, exportConfig: {
-            databaseUrl: url.toString(), databaseCaFile: caFile, pgDumpExecutable, ageExecutable,
+        return { origin: origin.origin, ownerId, sourceRole, database, renderTlsHost, exportConfig: {
+            databaseUrl: url.toString(), databaseCaFile: caFile, pgDumpExecutable, ageExecutable, psqlExecutable,
             ageRecipient, signingKey
         }};
     } catch { return null; }

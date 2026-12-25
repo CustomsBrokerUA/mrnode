@@ -5,7 +5,7 @@ import { db } from '@/lib/db';
 import { ADMIN_EMAIL } from '@/lib/admin-company-access';
 import { staticBackupConfig } from './config';
 import { createSimpleBackupController } from './controller';
-import { createEncryptedDatabaseBackup } from './export';
+import { BACKUP_IDENTITY_SQL, createEncryptedDatabaseBackup, readBackupDatabaseIdentity, sameBackupDatabaseIdentity } from './export';
 
 const startupDatabaseUrl = process.env.DATABASE_URL;
 const scopeKey = 'owner-database-backup-download';
@@ -57,6 +57,13 @@ export async function handleSimpleBackupDownload(request: Request) {
             const actual = await db.$queryRaw<Array<{database:string;role:string}>>`SELECT current_database() AS database, current_user AS role`;
             if (actual.length !== 1 || actual[0].database !== config.database || actual[0].role !== config.sourceRole ||
                 process.env.DATABASE_URL !== startupDatabaseUrl) throw new Error('Backup source not verified');
+            if (config.renderTlsHost) {
+                // Static SQL, never request or provider-supplied. Same DB role,
+                // name, OID, PostgreSQL process start and server version.
+                const internal = await db.$queryRawUnsafe<Array<{identity:string}>>(BACKUP_IDENTITY_SQL);
+                const external = await readBackupDatabaseIdentity(config.exportConfig, signal);
+                if (internal.length!==1 || !sameBackupDatabaseIdentity(internal[0].identity, external)) throw new Error('Backup source not verified');
+            }
             return createEncryptedDatabaseBackup(config.exportConfig, signal);
         },
     });

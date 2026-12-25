@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import bcrypt from 'bcryptjs';
+import { BACKUP_IDENTITY_SQL, readBackupDatabaseIdentity, sameBackupDatabaseIdentity } from './export';
 import { stageVerifiedDatabaseBackup } from './envelope-validator.mjs';
 const mock=vi.hoisted(()=>({ user:null as null|{id:string;email:string} }));
 vi.mock('server-only',()=>({}));
@@ -58,6 +59,14 @@ describe.skipIf(!enabled)('actual isolated PostgreSQL backup and restore',()=>{
         let verified:Awaited<ReturnType<typeof stageVerifiedDatabaseBackup>>|undefined;
         try{
             expect(await sourceDb.user.count()).toBe(0);expect(await tables(targetDb)).toEqual([]);
+            // Exact same-source metadata via the actual strict-TLS libpq client,
+            // and refusal of a separate physical database, without hosted credentials.
+            const libpq=(url:URL)=>{const u=new URL(url);u.search='?sslmode=verify-full';return {databaseUrl:u.toString(),databaseCaFile:caFile,ageRecipient:'age1'+'q'.repeat(58),signingKey:signer.privateKey,psqlExecutable:process.env.MRNODE_SIMPLE_BACKUP_LOCAL_PSQL};};
+            const internal=(await sourceDb.$queryRawUnsafe<Array<{identity:string}>>(BACKUP_IDENTITY_SQL))[0].identity;
+            const same=await readBackupDatabaseIdentity(libpq(source),new AbortController().signal);
+            const different=await readBackupDatabaseIdentity(libpq(target),new AbortController().signal);
+            expect(sameBackupDatabaseIdentity(internal,same)).toBe(true);
+            expect(sameBackupDatabaseIdentity(internal,different)).toBe(false);
             await sourceDb.user.createMany({data:[{...owner,passwordHash:await bcrypt.hash(secret,12)},{...member,passwordHash:null}]});
             await sourceDb.company.create({data:{id:'qa-company',name:'Synthetic test company',edrpou:'00000001'}});
             await sourceDb.userCompany.createMany({data:[{userId:owner.id,companyId:'qa-company',role:'OWNER'},{userId:member.id,companyId:'qa-company',role:'VIEWER',isActive:false}]});

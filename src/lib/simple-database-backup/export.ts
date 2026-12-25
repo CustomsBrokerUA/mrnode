@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { createHash, sign, type KeyObject } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -36,6 +36,7 @@ export type DatabaseBackupConfig = {
     signingKey: KeyObject;
     /** Fixed operator-provisioned absolute binary paths; never request fields. */
     pgDumpExecutable?: string;
+    psqlExecutable?: string;
     ageExecutable?: string;
 };
 
@@ -81,6 +82,41 @@ function postgresEnvironment(connection: string, caFile?: string): NodeJS.Proces
     } catch {
         throw new DatabaseBackupError('configuration');
     }
+}
+
+/** Fixed non-sensitive read-only metadata. No row data, secrets or request SQL.
+ * A provider-confirmed external Render address is admitted only when the exact
+ * internal app connection returns the same identity immediately before export. */
+export const BACKUP_IDENTITY_SQL = `SELECT json_build_array(current_database(), current_user,
+    (SELECT oid::text FROM pg_database WHERE datname=current_database()),
+    extract(epoch from pg_postmaster_start_time())::text,
+    current_setting('server_version_num'))::text AS identity`;
+
+export async function readBackupDatabaseIdentity(config: DatabaseBackupConfig, signal: AbortSignal): Promise<string> {
+    const executable = config.psqlExecutable ?? '/usr/bin/psql';
+    if (!isAbsolute(executable) || executable.includes('\x00') || signal.aborted) throw new DatabaseBackupError('configuration');
+    const env = postgresEnvironment(config.databaseUrl, config.databaseCaFile);
+    return new Promise((resolve, reject) => {
+        execFile(executable, ['-XAt', '--no-password', '--set=ON_ERROR_STOP=1', '--command', BACKUP_IDENTITY_SQL],
+            { env, timeout: 10000, maxBuffer: 4096, signal }, (error, stdout) => {
+                const output = stdout.trim();
+                if (error || signal.aborted || !output || output.includes('\n')) return reject(new DatabaseBackupError('unavailable'));
+                try {
+                    const identity=JSON.parse(output);
+                    if (!Array.isArray(identity) || identity.length!==5 || identity.some(x=>typeof x!=='string')) throw new Error();
+                    resolve(output);
+                } catch { reject(new DatabaseBackupError('unavailable')); }
+            });
+    });
+}
+
+export function sameBackupDatabaseIdentity(internalIdentity: string, externalIdentity: string) {
+    // Parse exact metadata because serialization whitespace can vary.
+    try {
+        const a=JSON.parse(internalIdentity),b=JSON.parse(externalIdentity);
+        return Array.isArray(a)&&Array.isArray(b)&&a.length===5&&b.length===5&&
+            a.every((x,i)=>typeof x==='string'&&x===b[i]);
+    } catch { return false; }
 }
 
 /** Report only the exact server endpoint parsed for pg_dump, without credentials. */
