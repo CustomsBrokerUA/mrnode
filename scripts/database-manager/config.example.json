@@ -1,0 +1,41 @@
+{
+  "origin": "https://your-mrnode-domain.example",
+  "ownerId": "EXACT_MRNODE_OWNER_ID",
+  "ownerEmail": "owner@example.invalid",
+  "initialRuntimeRole": "mrnode_runtime_role",
+  "registryPath": "C:\\Users\\OWNER\\MRNode-private\\registry.json",
+  "archiveSignerPath": "C:\\Users\\OWNER\\MRNode-private\\archive-public.pem",
+  "ageIdentityFile": "C:\\Users\\OWNER\\MRNode-private\\recovery-key.txt",
+  "recoveryArchiveDirectory": "C:\\Users\\OWNER\\MRNode-private\\archives",
+  "postgres": {
+    "host": "your-service.aivencloud.com",
+    "port": 12345,
+    "storageBudgetBytes": 1000000000,
+    "adminUser": "avnadmin",
+    "controlDatabase": "defaultdb",
+    "initialDatabaseName": "mrnode_initial",
+    "initialDatabaseOid": "12345",
+    "caFile": "C:\\Users\\OWNER\\MRNode-private\\aiven-ca.pem",
+    "psql": "C:\\tools\\pgsql\\bin\\psql.exe",
+    "pgRestore": "C:\\tools\\pgsql\\bin\\pg_restore.exe",
+    "age": "C:\\tools\\age\\age.exe"
+  },
+  "localRecovery": {
+    "workRoot": "C:\\Users\\OWNER\\MRNode-private\\verification",
+    "initdb": "C:\\tools\\pgsql\\bin\\initdb.exe",
+    "pgCtl": "C:\\tools\\pgsql\\bin\\pg_ctl.exe",
+    "psql": "C:\\tools\\pgsql\\bin\\psql.exe",
+    "pgRestore": "C:\\tools\\pgsql\\bin\\pg_restore.exe",
+    "age": "C:\\tools\\age\\age.exe"
+  },
+  "render": {
+    "serviceId": "srv-exact",
+    "ownerId": "tea-exact",
+    "environmentId": "evm-exact",
+    "serviceName": "mrnode",
+    "repository": "https://github.com/example/mrnode",
+    "branch": "main",
+    "commit": "0000000000000000000000000000000000000000",
+    "webCaFile": "/etc/secrets/aiven-ca.pem"
+  }
+}

@@ -1,6 +1,8 @@
 'use client';
 
 import {useRef,useState,type FormEvent} from 'react';
+import {Download,ShieldCheck} from 'lucide-react';
+import {Button,Card,Input} from '@/components/ui';
 
 const expectedName='mrnode-backup.mrnode';
 type SaveHandle={createWritable():Promise<WritableStream<Uint8Array>>};
@@ -65,18 +67,18 @@ export function DownloadPanel(){
         }catch{setError(true);setStatus('Збереження не завершено. Перевір доступне місце та повтори.');}
         finally{running.current=false;setBusy(false);}
     }
-    return <section className="space-y-3 rounded-lg border p-4" aria-labelledby="runtime-download-title">
-        <h2 id="runtime-download-title" className="text-lg font-semibold">Зберегти зашифровану копію</h2>
+    return <Card className="min-w-0 space-y-4 p-4 sm:p-6" aria-labelledby="runtime-download-title">
+        <h2 id="runtime-download-title" className="flex items-center gap-2 text-lg font-semibold"><ShieldCheck className="h-5 w-5 text-brand-teal"/>Зберегти зашифровану копію</h2>
         <p className="text-sm text-slate-600 dark:text-slate-300">Копія містить робочу базу та зашифрована твоїм ключем відновлення. Пароль потрібен для підтвердження дії; він не є ключем файла.</p>
         <p className="text-sm">Копію можна перевірити та відновити окремо. Збереження не перемикає робочу базу.</p>
         <form onSubmit={submit} className="space-y-2">
             <label htmlFor="runtime-backup-password" className="block text-sm font-medium">Пароль MRNode</label>
-            <input id="runtime-backup-password" name="password" type="password" autoComplete="current-password" required disabled={busy}
-                className="min-h-11 w-full max-w-sm rounded-md border px-3 py-2"/>
-            <button type="submit" disabled={busy} className="block min-h-11 rounded-md border px-3 py-2 focus-visible:ring-2 disabled:opacity-60">
+            <Input id="runtime-backup-password" name="password" type="password" autoComplete="current-password" required disabled={busy}
+                className="min-h-11 w-full max-w-sm"/>
+            <Button type="submit" disabled={busy} className="min-h-11 w-full sm:w-auto gap-2"><Download className="h-4 w-4" aria-hidden="true"/>
                 {busy?'Готуємо копію…':'Зберегти зашифровану копію'}
-            </button>
+            </Button>
         </form>
         {status&&<p role={error?'alert':'status'} className="text-sm">{status}</p>}
-    </section>;
+    </Card>;
 }
