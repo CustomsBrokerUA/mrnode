@@ -1,5 +1,6 @@
 // Explicit isolated integration smoke. Never connects outside 127.0.0.1.
-import {spawnSync} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
+import {once} from 'node:events';
 import {generateKeyPairSync,createHash,sign} from 'node:crypto';
 import {createReadStream} from 'node:fs';
 import {writeFile,mkdir,readFile} from 'node:fs/promises';
@@ -82,6 +83,27 @@ const emergencyCheck=spawnSync(config.psql,['-X','-qAt','-c',`SELECT count(*) FR
 if(emergencyCheck.status!==0||emergencyCheck.stdout.trim()!=='1\n0\n0\n0\n0')throw Error('emergency quarantine failed');
 remote.fence(emergency.target);remote.drop(emergency.target,initial);
 console.log('EMERGENCY_QUARANTINE_PASS');
+// An actual independently held source connection survives a refused switch.
+// Verify the exact source service resumes and the target remains fenced.
+const held=spawn(config.psql,['-X','-qAt','--no-password','-v','ON_ERROR_STOP=1'],{env:{...process.env,PGHOST:'127.0.0.1',PGPORT:String(port),PGDATABASE:initial.name,PGUSER:'synthetic_admin',PGSSLMODE:'disable'},stdio:['pipe','pipe','ignore']});
+const heldClosed=once(held,'close');
+try{
+ const ready=new Promise((resolve,reject)=>{
+   const timer=setTimeout(()=>reject(Error('held connection not ready')),5000);
+   let output='';
+   held.stdout.on('data',chunk=>{output+=chunk.toString();if(output.includes('HELD_READY')){clearTimeout(timer);resolve();}});
+   held.once('error',e=>{clearTimeout(timer);reject(e);});
+   held.once('close',()=>{clearTimeout(timer);reject(Error('held connection closed early'));});
+ });
+ held.stdin.write("SELECT 'HELD_READY';\n");await ready;
+ if(remote.sessions(initial)<1)throw Error('test session not held');
+ const catalogBefore=await registry.read();
+ try{await request('switch',copy.id);throw Error('held-session switch permitted');}catch(e){if(e.code!=='source_has_sessions')throw e;}
+ const unchanged=await registry.read();
+ await provider.assertActive(initial);
+ if(unchanged.pending||unchanged.revision!==catalogBefore.revision||unchanged.activeDatabaseId!=='initial'||unchanged.primaryDatabaseId!=='initial'||remote.sessions(initial)<1||!remote.exact(initial).enabled||remote.exact(unchanged.entries.find(e=>e.id===copy.id)).enabled)throw Error('held-session refusal did not preserve original database');
+ console.log('SOURCE_SESSION_REFUSED_RESUME_PASS');
+}finally{held.stdin.end();await heldClosed;}
 const switched=await request('switch',copy.id);
 if(switched.result.catalog.activeDatabaseId!==copy.id||switched.result.catalog.primaryDatabaseId!=='initial'||remote.exact(initial).enabled)throw Error('source fence/switch failed');
 console.log('SWITCH_RUNTIME_AND_FENCE_PASS');

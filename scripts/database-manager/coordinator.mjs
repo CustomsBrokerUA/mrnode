@@ -68,7 +68,18 @@ export function createCoordinator({registry,remote,withRecoveryLocal,archiveStor
                     await provider.assertActive(active);
                     r.pending.phase='stopping';await save(r);
                     await provider.stop(active);
-                    if(remote.sessions(active)!==0)throw fail('source_has_sessions');
+                    if(remote.sessions(active)!==0){
+                        // Nothing has been unfenced, provisioned or switched yet. Do not terminate
+                        // residual sessions; prove the provider still points to the exact original
+                        // database and that the target remains isolated before resuming.
+                        await provider.assertStopped(active);
+                        if(!remote.exact(active).enabled||remote.exact(target).enabled||remote.sessions(target)!==0)throw fail('source_resume_unconfirmed');
+                        r.pending.phase='resuming_unchanged';await save(r);
+                        await provider.resumeUnchanged(active);
+                        await provider.assertActive(active);
+                        r.pending.phase='safe_refusal';await save(r);
+                        throw fail('source_has_sessions');
+                    }
                     // A local copy was verified before switching. Do not accept a stale snapshot.
                     if(remote.dataFingerprint(active)!==r.recovery.data||remote.accessFingerprint(active)!==r.recovery.access){
                         await provider.resumeUnchanged(active);

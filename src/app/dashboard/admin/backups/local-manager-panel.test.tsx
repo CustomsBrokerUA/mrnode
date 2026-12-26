@@ -30,6 +30,21 @@ describe('owner-local backup panel',()=>{
   expect(fetch.mock.calls[2][0]).toBe('http://127.0.0.1:17654/execute');
   expect(JSON.stringify(fetch.mock.calls[2][1])).not.toContain('synthetic-password');
  });
+ it('explains a verified return to the old database and does not repeat the switch automatically',async()=>{
+  const fetch=vi.fn().mockResolvedValueOnce(response(catalog)).mockResolvedValueOnce(response({ticket:{fictional:true},signature:'synthetic'})).mockResolvedValueOnce(new Response(JSON.stringify({code:'source_has_sessions'}),{status:409}));
+  vi.stubGlobal('fetch',fetch);
+  render(<LocalManagerPanel enabled signerSpki={null}/>);
+  fireEvent.change(screen.getByLabelText('Код підключення'),{target:{value:'synthetic'}});
+  fireEvent.click(screen.getByRole('button',{name:'Підключити'}));
+  await waitFor(()=>expect(screen.getByRole('heading',{name:'Копія'})).toBeTruthy());
+  fireEvent.click(within(screen.getByRole('heading',{name:'Копія'}).closest('li')!).getByRole('button',{name:'Перемкнутися'}));
+  fireEvent.click(screen.getByRole('checkbox'));
+  fireEvent.change(screen.getByLabelText('Пароль MRNode для підтвердження дії'),{target:{value:'synthetic-password'}});
+  fireEvent.click(screen.getByRole('button',{name:'Підтвердити'}));
+  await waitFor(()=>expect(screen.getByRole('alert').textContent).toContain('Роботу попередньої бази підтверджено'));
+  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(screen.queryByRole('button',{name:'Перемкнутися'})).toBeNull();
+ });
  it('notifies if loopback could not be reached',async()=>{
   vi.stubGlobal('fetch',vi.fn().mockRejectedValue(Error('refused')));
   render(<LocalManagerPanel enabled signerSpki={null}/>);
