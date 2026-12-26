@@ -141,4 +141,52 @@ describe('BackgroundSyncIndicator', () => {
         expect(screen.queryByRole('status')).toBeNull();
         expect(onDisabled).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
     });
+
+    it('online-only sends bounded exact-company POSTs only while visible and does not parallelize a slow provider', async () => {
+        let finishFirst!: (value: Response) => void;
+        fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { finishFirst = resolve; }));
+        fetchMock.mockImplementation(async () => reply({enabled:true,status:'waiting'}));
+        render(<BackgroundSyncIndicator companyId="scope-1" onlineOnly onDataReady={vi.fn()} />);
+        await settle();
+        expect(methods()).toEqual(['POST']);
+        expect(fetchMock.mock.calls[0][0]).toBe('/api/background-sync?companyId=scope-1');
+        await advance(90_000);
+        expect(methods()).toEqual(['POST']);
+        expect(fetchMock.mock.calls[0][1].signal.aborted).toBe(false);
+        await act(async () => finishFirst(reply({enabled:true,status:'waiting'})));
+        await advance(10_000);
+        expect(methods()).toEqual(['POST','POST']);
+        visibility = 'hidden';
+        document.dispatchEvent(new Event('visibilitychange'));
+        await advance(5*60_000);
+        expect(methods()).toEqual(['POST','POST']);
+        visibility = 'visible';
+        document.dispatchEvent(new Event('visibilitychange'));
+        await settle();
+        expect(methods()).toEqual(['POST','POST','POST']);
+        online = false;
+        window.dispatchEvent(new Event('offline'));
+        await advance(60_000);
+        expect(methods()).toEqual(['POST','POST','POST']);
+    });
+
+    it('online-only respects server next-check time and does not keep checking protected work early', async () => {
+        fetchMock.mockImplementation(async () => reply({enabled:true,status:'waiting',
+            nextCheckNotBefore:new Date('2026-12-06T12:00:40Z').toISOString()}));
+        render(<BackgroundSyncIndicator companyId="scope-1" onlineOnly onDataReady={vi.fn()} />);
+        await settle();
+        await advance(39_000);
+        expect(methods()).toEqual(['POST']);
+        await advance(1_000);
+        expect(methods()).toEqual(['POST','POST']);
+    });
+
+    it('online-only viewer does not repeatedly attempt to drive pending work', async () => {
+        fetchMock.mockImplementation(async () => reply({enabled:true,status:'waiting',onlineDriver:false}));
+        render(<BackgroundSyncIndicator companyId="scope-1" onlineOnly onDataReady={vi.fn()} />);
+        await settle();
+        await advance(60_000);
+        expect(methods()).toEqual(['POST']);
+        expect(screen.getByRole('status')).toHaveTextContent('Очікуємо оновлення від власника або учасника.');
+    });
 });

@@ -8,6 +8,8 @@ const PRESENCE_INTERVAL_MS = 5 * 60 * 1000;
 const PROGRESS_INTERVAL_MS = 10 * 1000;
 const WAKE_COALESCE_MS = 1_000;
 const REQUEST_TIMEOUT_MS = 15_000;
+// Customs' single list request can take up to 90 seconds. Await its checkpoint.
+const ONLINE_POST_TIMEOUT_MS = 120_000;
 const DATA_REFRESH_INTERVAL_MS = 60_000;
 
 type SyncSnapshot = {
@@ -16,6 +18,8 @@ type SyncSnapshot = {
     lastCompletedAt?: string | null;
     pendingDays?: number;
     pendingDetails?: number;
+    nextCheckNotBefore?: string | null;
+    onlineDriver?: boolean;
 };
 
 type Props = {
@@ -23,6 +27,7 @@ type Props = {
     companyId?: string;
     companyName?: string;
     hideStatus?: boolean;
+    onlineOnly?: boolean;
     onDisabled?: () => void;
 };
 
@@ -60,7 +65,7 @@ export default function BackgroundSyncIndicator(props: Props) {
     return <SyncIndicator key={props.companyId ?? 'legacy'} {...props} />;
 }
 
-function SyncIndicator({ onDataReady, onDisabled, companyId, companyName, hideStatus }: Props) {
+function SyncIndicator({ onDataReady, onDisabled, companyId, companyName, hideStatus, onlineOnly = false }: Props) {
     const [snapshot, setSnapshot] = useState<SyncSnapshot | null>(null);
     const [unreachable, setUnreachable] = useState(false);
     const callbacks = useRef({ onDataReady, onDisabled });
@@ -112,7 +117,7 @@ function SyncIndicator({ onDataReady, onDisabled, companyId, companyName, hideSt
         async function request(method: 'GET' | 'POST', force = false) {
             if (!canRequest() || (method === 'POST' && !force && Date.now() - lastPostAt < WAKE_COALESCE_MS)) return;
             if (inFlight) {
-                if (method === 'POST') queuedPresence = true;
+                if (method === 'POST' && !onlineOnly) queuedPresence = true;
                 return;
             }
 
@@ -120,7 +125,7 @@ function SyncIndicator({ onDataReady, onDisabled, companyId, companyName, hideSt
             const controller = new AbortController();
             const requestGeneration = generation;
             inFlight = controller;
-            const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+            const timeout = window.setTimeout(() => controller.abort(), onlineOnly && method === 'POST' ? ONLINE_POST_TIMEOUT_MS : REQUEST_TIMEOUT_MS);
             const isCurrent = () => active && generation === requestGeneration && !companySwitching;
             try {
                 const response = await fetch(endpoint, {
@@ -179,6 +184,7 @@ function SyncIndicator({ onDataReady, onDisabled, companyId, companyName, hideSt
         const presence = () => { void request('POST'); };
         const handleVisibility = () => {
             lastPostAt = -Infinity;
+            if (onlineOnly && document.visibilityState !== 'visible') inFlight?.abort();
             presence();
             flushDataRefresh();
         };
@@ -186,7 +192,10 @@ function SyncIndicator({ onDataReady, onDisabled, companyId, companyName, hideSt
             presence();
             flushDataRefresh();
         };
-        const handleOffline = () => { lastPostAt = -Infinity; };
+        const handleOffline = () => {
+            lastPostAt = -Infinity;
+            if (onlineOnly) inFlight?.abort();
+        };
         const handleSwitchStart = () => {
             companySwitching = true;
             generation++;
@@ -216,7 +225,13 @@ function SyncIndicator({ onDataReady, onDisabled, companyId, companyName, hideSt
         }
         const heartbeat = window.setInterval(presence, PRESENCE_INTERVAL_MS);
         const progress = window.setInterval(() => {
-            if (current?.status === 'syncing' || current?.status === 'waiting') void request('GET');
+            if (onlineOnly) {
+                // A visible tab drives a single scoped step; wait until the
+                // next provider budget permits it. No parallel or hidden POSTs.
+                const due = current?.nextCheckNotBefore ? Date.parse(current.nextCheckNotBefore) : NaN;
+                if (current?.onlineDriver !== false && (!current || current.status === 'syncing' || current.status === 'waiting')
+                    && (!Number.isFinite(due) || due <= Date.now())) void request('POST');
+            } else if (current?.status === 'syncing' || current?.status === 'waiting') void request('GET');
         }, PROGRESS_INTERVAL_MS);
         presence();
         return () => {
@@ -231,7 +246,7 @@ function SyncIndicator({ onDataReady, onDisabled, companyId, companyName, hideSt
             window.clearInterval(progress);
             if (refreshTimer !== undefined) window.clearTimeout(refreshTimer);
         };
-    }, [companyId]);
+    }, [companyId, onlineOnly]);
 
     if (hideStatus || !snapshot?.enabled || snapshot.status === 'idle') return null;
 
@@ -241,7 +256,10 @@ function SyncIndicator({ onDataReady, onDisabled, companyId, companyName, hideSt
         Number.isInteger(snapshot.pendingDetails) && (snapshot.pendingDetails ?? 0) > 0 ? `Декларацій без деталей: ${snapshot.pendingDetails}.` : null,
         lastCheck ? `Останнє успішне оновлення: ${lastCheck}.` : null,
     ].filter(Boolean).join(' ');
-    const notice = unreachable ? 'Не вдалося оновити статус синхронізації.' : statusText[snapshot.status];
+    const notice = unreachable ? 'Не вдалося оновити статус синхронізації.'
+        : onlineOnly && snapshot.status === 'waiting'
+            ? (snapshot.onlineDriver === false ? 'Очікуємо оновлення від власника або учасника.' : 'Довантажимо дані, поки відкрито кабінет.')
+            : statusText[snapshot.status];
     const tone = unreachable || snapshot.status === 'blocked'
         ? 'border-amber-200 bg-amber-50 text-amber-900'
         : 'border-slate-200 bg-slate-50 text-slate-700';

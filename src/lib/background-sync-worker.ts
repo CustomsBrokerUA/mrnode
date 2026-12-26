@@ -9,6 +9,7 @@ import {
     type BackgroundSyncAttemptKind, type BackgroundSyncAttemptResult,
 } from './background-sync-diagnostics';
 import { getBackgroundSyncCompanyWhere } from './background-sync-config';
+import { isOnlineOnlyBackgroundSync } from './background-sync-mode';
 import { getRecentNoticeDays } from './new-declaration-notices';
 import { readManualDetailProof } from './manual-background-detail';
 import { countUnverifiedDays, getBackgroundSyncRecheckState, rememberBackgroundSyncListKind, selectBackgroundSyncList } from './background-sync-planner';
@@ -51,7 +52,10 @@ export async function recordBackgroundSyncPresence(companyId: string, token: str
     await db.backgroundSyncState.updateMany({
         where: {
             companyId, credentialVersion: version, blockedReason: null, pausedAt: null,
-            lastSeenAt: { lte: new Date(now.getTime() - BACKGROUND_SYNC_PRESENCE_TTL_MS) },
+            // A returning visitor on a sleeping host may still have a legacy
+            // 30-minute presence stamp. Re-evaluate after a minute of silence,
+            // without altering the independent provider budgets.
+            lastSeenAt: { lte: new Date(now.getTime() - (isOnlineOnlyBackgroundSync() ? MINUTE_MS : BACKGROUND_SYNC_PRESENCE_TTL_MS)) },
             nextRunAt: { gt: now },
         },
         data: { lastSeenAt: now, nextRunAt: now },
@@ -111,9 +115,10 @@ export async function getBackgroundSyncStatus(companyId: string, now = new Date(
         (!state.lastRecentAt || now.getTime() - state.lastRecentAt.getTime() >= 2 * BACKGROUND_SYNC_POLL_INTERVAL_MS);
     const hasWork = pendingDays > 0 || details > 0 || freshnessDue ||
         recheck.retryingDays > 0 || (!!recheck.nextAt && recheck.nextAt <= now);
+    const onlineOnly = isOnlineOnlyBackgroundSync();
     const status = state.pausedAt ? 'paused' : state.blockedReason ? 'blocked'
         : active ? 'syncing'
-        : hasWork ? (state.nextRunAt && state.nextRunAt <= now && (!gate?.nextRequestAt || gate.nextRequestAt <= now) ? 'syncing' : 'waiting')
+        : hasWork ? (!onlineOnly && state.nextRunAt && state.nextRunAt <= now && (!gate?.nextRequestAt || gate.nextRequestAt <= now) ? 'syncing' : 'waiting')
         : 'up-to-date';
     const lastAttempt = state.lastAttemptAt && isBackgroundSyncAttemptKind(state.lastAttemptKind)
         && isBackgroundSyncAttemptResult(state.lastAttemptResult)
@@ -233,12 +238,18 @@ function attemptData(kind: BackgroundSyncAttemptKind, result: BackgroundSyncAtte
         lastAttemptOrigin: origin, lastAttemptHttpStatus: httpStatus };
 }
 
-export async function runBackgroundSyncTick() {
+// Only the authenticated, exact-company POST can supply this permit. Never
+// use a persisted lastSeenAt as authority to run work after a restart.
+type OnlineSyncPermit = { companyId: string; stillAuthorized: () => Promise<boolean> };
+
+export async function runBackgroundSyncTick(online?: OnlineSyncPermit) {
+    if (isOnlineOnlyBackgroundSync() !== !!online) return;
+    if (online && !await online.stillAuthorized()) return;
     const started = new Date();
     const scope = getBackgroundSyncCompanyWhere(started);
     if (!scope) return;
     const state = await db.backgroundSyncState.findFirst({
-        where: { company: scope, nextRunAt: { lte: started }, blockedReason: null, pausedAt: null },
+        where: { company: scope, ...(online ? { companyId: online.companyId } : {}), nextRunAt: { lte: started }, blockedReason: null, pausedAt: null },
         orderBy: [{ nextRunAt: 'asc' }, { companyId: 'asc' }],
         select: { companyId: true },
     });
@@ -277,7 +288,7 @@ export async function runBackgroundSyncTick() {
 
     try {
         const activeScope = getBackgroundSyncCompanyWhere();
-        if (!activeScope) return;
+        if (!activeScope || (online && !await online.stillAuthorized())) return;
         const run = await db.backgroundSyncState.findFirst({
             where: { companyId, company: activeScope },
             include: { company: { select: { customsToken: true, syncSettings: true } } },
@@ -346,6 +357,7 @@ export async function runBackgroundSyncTick() {
         const nextListAt = run.nextListAt ?? started;
 
         if (list && nextListAt <= started) {
+            if (online && !await online.stillAuthorized()) return;
             // Persist the per-company request budget before contacting Customs; restart must not reset it.
             const budget = await checkpoint((tx) => tx.backgroundSyncState.update({
                 where: { companyId }, data: {
@@ -359,7 +371,10 @@ export async function runBackgroundSyncTick() {
             const { loadBackgroundSyncList } = await import('./background-sync-customs');
             if (!await isBackgroundSyncCompanyEnabled(companyId)) return;
             const noticeDays = getRecentNoticeDays(list.kind, today, run.lastRecentAt, days);
-            const result = await loadBackgroundSyncList(companyId, dateFrom, dateTo, noticeDays);
+            const result = online
+                ? await loadBackgroundSyncList(companyId, dateFrom, dateTo, noticeDays, online.stillAuthorized)
+                : await loadBackgroundSyncList(companyId, dateFrom, dateTo, noticeDays);
+            if (!result.ok && result.failure.code === 'ONLINE_INACTIVE') return;
             const finished = new Date();
             if (result.ok) {
                 await checkpoint(async (tx) => {
@@ -396,6 +411,7 @@ export async function runBackgroundSyncTick() {
             return;
         }
         if (nextDetail) {
+            if (online && !await online.stillAuthorized()) return;
             const { loadBackgroundSyncDetail } = await import('./background-sync-customs');
             if (!await isBackgroundSyncCompanyEnabled(companyId)) return;
             const requestedBy = nextDetail.requestedBy;
@@ -404,9 +420,12 @@ export async function runBackgroundSyncTick() {
                 await checkpoint(tx => tx.backgroundSyncDetail.deleteMany({where:{companyId,guid:nextDetail.guid,requestedBy}}));
                 return;
             }
-            const result = proof
+            const result = online
+                ? await loadBackgroundSyncDetail(companyId, nextDetail.guid, proof ?? undefined, online.stillAuthorized)
+                : proof
                 ? await loadBackgroundSyncDetail(companyId, nextDetail.guid, proof)
                 : await loadBackgroundSyncDetail(companyId, nextDetail.guid);
+            if (!result.ok && result.failure.code === 'ONLINE_INACTIVE') return;
             const finished = new Date();
             if (result.ok) {
                 await checkpoint(async (tx) => {
@@ -472,7 +491,7 @@ export async function runBackgroundSyncTick() {
 type ProcessState = { timer?: ReturnType<typeof setInterval>; running?: boolean };
 const processState = globalThis as typeof globalThis & { mrnodeBackgroundSync?: ProcessState };
 export function startBackgroundSyncWorker() {
-    if (!getBackgroundSyncCompanyWhere()) return;
+    if (isOnlineOnlyBackgroundSync() || !getBackgroundSyncCompanyWhere()) return;
     const state = processState.mrnodeBackgroundSync ??= {};
     if (state.timer) return;
     const run = () => {

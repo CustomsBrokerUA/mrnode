@@ -19,7 +19,7 @@ import {
 import { Button } from "@/components/ui";
 import ExchangeRatesModal from "@/components/exchange-rates-modal";
 import BackgroundSyncIndicator, { BACKGROUND_SYNC_UPDATED_EVENT } from "@/components/background-sync-indicator";
-import { ScopedBackgroundSync } from "@/components/company-background-sync";
+import { OnlineOnlyBackgroundSync, ScopedBackgroundSync } from "@/components/company-background-sync";
 import CompanySelector from "@/components/company-selector";
 import CompanySwitchingLoader from "@/components/company-switching-loader";
 import NotificationsPopover from "@/components/notifications-popover";
@@ -51,6 +51,7 @@ export default function DashboardLayoutClient({
     mobilePilotCompanyId,
     mobileCabinetRollout = false,
     automaticSyncOnly = false,
+    onlineOnlySync = false,
     showHeaderCompanyPicker = true,
 }: {
     children: React.ReactNode;
@@ -58,6 +59,7 @@ export default function DashboardLayoutClient({
     mobilePilotCompanyId?: string;
     mobileCabinetRollout?: boolean;
     automaticSyncOnly?: boolean;
+    onlineOnlySync?: boolean;
     showHeaderCompanyPicker?: boolean;
 }) {
     const [isSidebarOpen, setIsSidebarOpen] = useState(true);
@@ -489,8 +491,8 @@ export default function DashboardLayoutClient({
                             <div className="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 p-6 h-64 animate-pulse opacity-50"></div>
                         </div>
                     ) : (
-                        <ScopedBackgroundSync.Provider value={automaticSyncOnly && userProfile && userProfile.email !== 'test@gmail.com'
-                            ? (showHeaderCompanyPicker ? selectedCompanyId : null) : undefined}>{children}</ScopedBackgroundSync.Provider>
+                        <OnlineOnlyBackgroundSync.Provider value={onlineOnlySync}><ScopedBackgroundSync.Provider value={automaticSyncOnly && userProfile && userProfile.email !== 'test@gmail.com'
+                            ? (showHeaderCompanyPicker ? selectedCompanyId : null) : undefined}>{children}</ScopedBackgroundSync.Provider></OnlineOnlyBackgroundSync.Provider>
                     )}
                 </main>
             </div>

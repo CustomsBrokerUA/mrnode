@@ -1,5 +1,5 @@
 import { getUserProfile } from "@/actions/user";
-import { isTokenBasedBackgroundSync } from "@/lib/background-sync-mode";
+import { isOnlineOnlyBackgroundSync, isTokenBasedBackgroundSync } from "@/lib/background-sync-mode";
 import { isMobileCabinetRolloutEnabled } from "@/lib/mobile-cabinet-rollout";
 import DashboardLayoutClient from "./layout-client";
 import { isArchiveFormRolloutEnabled } from "@/lib/archive-form-pilot";
@@ -52,6 +52,7 @@ export default async function DashboardLayout({
     return (
         <DashboardLayoutClient userProfile={userProfile} mobilePilotCompanyId={mobilePilotCompanyId}
             mobileCabinetRollout={mobileCabinetRollout} automaticSyncOnly={automaticSyncOnly}
+            onlineOnlySync={isOnlineOnlyBackgroundSync()}
             showHeaderCompanyPicker={showHeaderCompanyPicker}>
             {mailAdmin && <AdminInviteMailBanner initial={await getInviteMailBanner()} />}
             {children}
