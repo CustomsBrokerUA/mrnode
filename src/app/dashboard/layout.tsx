@@ -6,6 +6,7 @@ import { isArchiveFormRolloutEnabled } from "@/lib/archive-form-pilot";
 import { getArchiveFormPilotContext } from "@/lib/archive-form-pilot-access";
 
 import { AdminInviteMailBanner } from "@/components/admin-invite-mail-banner";
+import { WakeScreenRegistration } from "@/components/wake-screen-registration";
 import { INVITE_MAIL_ADMIN_EMAIL, isInviteMailMonitorOperator } from "@/lib/invitation-mail-monitor-access";
 import { getInviteMailBanner } from "./admin/mail-check/actions";
 
@@ -54,6 +55,7 @@ export default async function DashboardLayout({
             mobileCabinetRollout={mobileCabinetRollout} automaticSyncOnly={automaticSyncOnly}
             onlineOnlySync={isOnlineOnlyBackgroundSync()}
             showHeaderCompanyPicker={showHeaderCompanyPicker}>
+            {userProfile && <WakeScreenRegistration enabled={process.env.MRNODE_WAKE_SCREEN_ENABLED === "1"} />}
             {mailAdmin && <AdminInviteMailBanner initial={await getInviteMailBanner()} />}
             {children}
         </DashboardLayoutClient>
