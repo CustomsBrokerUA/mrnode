@@ -49,7 +49,7 @@ old draft together with this stage: the routes have overlapping purposes.
    users/passwords/origins cannot; current access is checked again before
    export and before file delivery. Eight attempts/10 min using existing app
    tables, one cross-process preparation lock, two-minute generation cap.
-   No new migration. Browser supports a file picker or bounded normal download.
+   No new migration. Same-origin native POST form hands the attachment directly to the browser download manager; no page-owned writer and no Blob accumulation. Each native response suggests a unique timestamped name. Keep the browser and page open until the download manager confirms completion; background tabs are supported by the browser, but browser shutdown, navigation or OS policies may interrupt the request. An incomplete or zero-byte file is never a valid backup. Verify signature and restore separately; the UI does not claim persistence merely because the request was submitted.
    The app never persists plaintext dump data; a temporary owner-private
    encrypted file expires in five minutes.
 

@@ -1,5 +1,5 @@
 import { Readable } from 'node:stream';
-import { z } from 'zod';
+import { randomBytes } from 'node:crypto';
 import type { EncryptedDatabaseBackup } from './export';
 
 type Owner = { id: string; email: string; sessionVersion: number };
@@ -14,7 +14,20 @@ type Dependencies = {
 };
 const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 const deny = (status: number) => new Response(null, { status, headers });
-const inputSchema = z.object({ password: z.string().min(1).max(72).refine(v => Buffer.byteLength(v, 'utf8') <= 72) }).strict();
+const FORM_TYPE = 'application/x-www-form-urlencoded';
+function mediaType(request: Request) {
+    return request.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+}
+export function isNativeBackupForm(request: Request) {
+    return mediaType(request) === FORM_TYPE;
+}
+function validPassword(password: unknown): password is string {
+    return typeof password === 'string' && password.length > 0 && Buffer.byteLength(password, 'utf8') <= 72;
+}
+function newAttachmentName() {
+    const time = new Date().toISOString().replace(/[:.]/g, '-');
+    return `mrnode-backup-${time}-${randomBytes(8).toString('hex')}.mrnode`;
+}
 const LIMIT = 1024;
 const MAX_ARCHIVE = 256 * 1024 * 1024;
 function sameOwner(a: Owner, b: Owner | null) {
@@ -22,7 +35,8 @@ function sameOwner(a: Owner, b: Owner | null) {
 }
 async function passwordFrom(request: Request) {
     const length = request.headers.get('content-length');
-    if (!request.body || request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json'
+    const form = isNativeBackupForm(request);
+    if (!request.body || (!form && mediaType(request) !== 'application/json')
         || length && (!/^\d{1,4}$/.test(length) || Number(length) > LIMIT)) return null;
     const reader = request.body.getReader();
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(8000)]);
@@ -41,8 +55,19 @@ async function passwordFrom(request: Request) {
             chunks.push(chunk.value);
         }
         if (length !== null && bytes !== Number(length)) return null;
-        const parsed = inputSchema.safeParse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))));
-        return parsed.success ? parsed.data.password : null;
+        const raw = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
+        if (form) {
+            // Reject malformed percent escapes and invalid encoded UTF-8 instead of accepting replacement characters.
+            const parts = raw.split('&');
+            if (parts.length !== 1 || !parts[0].startsWith('password=')) return null;
+            const password = decodeURIComponent(parts[0].slice('password='.length).replace(/\+/g, ' '));
+            return validPassword(password) ? password : null;
+        }
+        const parsed: unknown = JSON.parse(raw);
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed) || Object.keys(parsed).length !== 1 ||
+            !Object.prototype.hasOwnProperty.call(parsed, 'password')) return null;
+        const password = (parsed as { password: unknown }).password;
+        return validPassword(password) ? password : null;
     } catch { stop(); return null; }
     finally { signal.removeEventListener('abort', stop); reader.releaseLock(); }
 }
@@ -71,12 +96,13 @@ export function createSimpleBackupController(deps: Dependencies) {
             if (!sameOwner(owner, await deps.owner()) || request.signal.aborted) return deny(403);
             if (!Number.isSafeInteger(archive.contentLength) || archive.contentLength <= 72 || archive.contentLength > MAX_ARCHIVE) return deny(503);
             const stream = archive.openDownload();
-            const abort = () => { stream.destroy(); };
+            const webStream = Readable.toWeb(stream) as ReadableStream<Uint8Array>;
+            const abort = () => { stream.destroy(new DOMException('Download aborted', 'AbortError')); };
             request.signal.addEventListener('abort', abort, { once: true });
             stream.once('close', () => request.signal.removeEventListener('abort', abort));
             if (request.signal.aborted) { abort(); return deny(499); }
-            const response = new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, { headers: {
-                ...headers, 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="mrnode-backup.mrnode"',
+            const response = new Response(webStream, { headers: {
+                ...headers, 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename="${isNativeBackupForm(request) ? newAttachmentName() : 'mrnode-backup.mrnode'}"`,
                 'Content-Length': String(archive.contentLength),
             } });
             transferred = true;
