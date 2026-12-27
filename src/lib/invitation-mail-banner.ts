@@ -15,6 +15,7 @@ export function inviteMailBannerNotice(health: {
     status: string;
     observedAt: Date;
     lastDeliveredAt: Date | null;
+    probeAcceptedAt?: Date | null;
 } | null, now = new Date()): InviteMailBannerNotice | null {
     if (health?.incident && Object.hasOwn(incidentMessages, health.incident)) {
         return { level: health.incident === "check-unavailable" ? "warning" : "alert", text: incidentMessages[health.incident] };
@@ -31,7 +32,7 @@ export function inviteMailBannerNotice(health: {
 type BannerHealth = NonNullable<Parameters<typeof inviteMailBannerNotice>[0]>;
 
 export function combinedMailBannerNotice(manual: BannerHealth | null, automatic: BannerHealth | null,
-    bridgeEnabled: boolean, now = new Date(), sleepAware = false): InviteMailBannerNotice | null {
+    bridgeEnabled: boolean, now = new Date(), sleepAware = false, activeOnly = false): InviteMailBannerNotice | null {
     if (!bridgeEnabled) return inviteMailBannerNotice(manual, now);
     const stale = !automatic || now.getTime() - automatic.observedAt.getTime() > MAX_AGE_MS;
     // Starting a manual check is not a new verdict.
@@ -43,6 +44,13 @@ export function combinedMailBannerNotice(manual: BannerHealth | null, automatic:
             if (notice) return notice;
         }
     }
+    if (activeOnly && (!automatic || !automatic.probeAcceptedAt) &&
+        (!automatic?.incident || (automatic.incident === 'not-delivered' && automatic.status === 'not-delivered'))) return null;
+    if (activeOnly && automatic && ['waiting','sending'].includes(automatic.status))
+        return automatic.incident ? inviteMailBannerNotice(automatic, now) : null;
+    if (activeOnly && stale && automatic?.status === 'delivered') return null;
+    if (activeOnly && automatic?.status === 'not-delivered' && automatic.probeAcceptedAt)
+        return { level:'alert', text: 'Resend прийняв контрольний лист, але Gmail його не знайшов після підтвердженої відправки.' };
     if (stale) return { level: 'warning', text: 'Давно немає результату автоматичної перевірки Gmail. Це не підтверджує збій доставки.' };
     if (automatic.status === 'not-delivered') {
         if (sleepAware) return { level: "warning", text: "Автоматичний контрольний лист не знайдено; відправлення не підтверджено. Сервер міг спати. Це не підтверджує збій доставки." };

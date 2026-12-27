@@ -1,6 +1,8 @@
 // Replace the existing watchMail handler; keep its trigger, Gmail alert helpers,
 // OWNER, CANARY_FROM, STATE, and ALERT. No mail content is sent to MRNode.
 function watchMail() {
+  // Active-only mode must not wake MRNode via the old scheduled push.
+  if (PropertiesService.getScriptProperties().getProperty('MRNODE_MAIL_ACTIVE_ONLY') === '1') return;
   const now = new Date();
   if (now.getUTCMinutes() < 16 || now.getUTCHours() % 2 !== 0) return;
   const hour = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), now.getUTCHours());
@@ -100,4 +102,35 @@ function findAutomaticProbe_(hour, slot) {
   }
   if (result.nextPageToken) return { mailbox: 'unavailable' };
   return spam || { mailbox: 'missing' };
+}
+
+// Optional deployed Web App (execute as owner). No deployment or permission change
+// is performed by this file. Only fixed canary metadata is returned; no mailbox search
+// terms, messages, IDs, personal data, or Gmail tokens are supplied to callers.
+function doPost(e) {
+  const json = v => ContentService.createTextOutput(JSON.stringify(v)).setMimeType(ContentService.MimeType.JSON);
+  const fail = () => json({marker:'mrnode-mail-pull-v1', mailbox:'unavailable'});
+  try {
+    const props = PropertiesService.getScriptProperties();
+    if (props.getProperty('MRNODE_MAIL_ACTIVE_ONLY') !== '1') return fail();
+    const key=props.getProperty('MRNODE_MAIL_OBSERVER_KEY');
+    const raw=e && e.postData && e.postData.contents;
+    if (!raw || raw.length>512 || !/^[a-f0-9]{64}$/.test(key||'')) return fail();
+    const input=JSON.parse(raw);
+    if (!input || Object.keys(input).sort().join(',')!=='acceptedAt,key,slot,startedAt' ||
+        !/^[a-f0-9]{64}$/.test(input.key||'') || !/^\d{4}-\d{2}-\d{2}T\d{2}Z$/.test(input.slot||'')) return fail();
+    let mismatch=0; for(let i=0;i<64;i++) mismatch |= key.charCodeAt(i)^input.key.charCodeAt(i);
+    if(mismatch!==0)return fail();
+    const slot=input.slot, hour=Date.parse(slot.slice(0,-1)+':00:00.000Z');
+    const started=Date.parse(input.startedAt), accepted=Date.parse(input.acceptedAt), now=Date.now();
+    if(!Number.isFinite(hour)||new Date(hour).toISOString().slice(0,13)+'Z'!==slot||
+       !Number.isFinite(started)||!Number.isFinite(accepted)||started<hour||started>=hour+2*3600000||
+       accepted<started||now-accepted<10*60000||now-accepted>=2*3600000) return fail();
+    verifyMailboxConnection();
+    const found=findAutomaticProbe_(hour,slot);
+    if(found.receivedAt && (Date.parse(found.receivedAt)<started || Date.parse(found.receivedAt)>now))return fail();
+    const result={marker:'mrnode-mail-pull-v1',slot,mailbox:found.mailbox};
+    if(found.mailbox==='inbox'||found.mailbox==='spam')result.receivedAt=found.receivedAt;
+    return json(result);
+  } catch (_) { return fail(); }
 }
