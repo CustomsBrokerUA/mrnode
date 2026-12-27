@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { getUSDExchangeRate, getUSDExchangeRateForDate, formatDateToYYYYMMDD, getAllExchangeRates } from '../nbu-api';
 
+// Keep unit tests independent of database connectivity. Integration tests cover persistence separately.
+vi.mock('@/actions/exchange-rates', () => ({ getExchangeRateForCurrency: vi.fn(async () => null) }));
+
 // Mock fetch globally
 global.fetch = vi.fn();
 
@@ -159,8 +162,8 @@ describe('NBU API', () => {
             const rate = await getUSDExchangeRateForDate(date);
             
             // Function should eventually call API (after trying DB/server action)
-            // Just verify it doesn't throw and returns a value
-            expect(rate).toBeDefined();
+            // Verify the exact mocked rate without making real database calls.
+            expect(rate).toBe(36.5686);
         });
 
         it('should call getUSDExchangeRate for null input (fallback to current date)', async () => {
@@ -182,7 +185,7 @@ describe('NBU API', () => {
             const rate = await getUSDExchangeRateForDate(null);
             
             // Should call getUSDExchangeRate with current date
-            expect(rate).toBeDefined();
+            expect(rate).toBe(36.5686);
         });
 
         it('should handle different date formats', async () => {
@@ -206,10 +209,10 @@ describe('NBU API', () => {
             const rate2 = await getUSDExchangeRateForDate('16.01.2025');
             const rate3 = await getUSDExchangeRateForDate('20250116');
             
-            // All should eventually return a rate (or null)
-            expect(rate1).toBeDefined();
-            expect(rate2).toBeDefined();
-            expect(rate3).toBeDefined();
+            // All formats must resolve to the same mocked rate.
+            expect(rate1).toBe(36.5686);
+            expect(rate2).toBe(36.5686);
+            expect(rate3).toBe(36.5686);
         });
     });
 
