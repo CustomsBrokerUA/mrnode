@@ -31,16 +31,21 @@ export function inviteMailBannerNotice(health: {
 type BannerHealth = NonNullable<Parameters<typeof inviteMailBannerNotice>[0]>;
 
 export function combinedMailBannerNotice(manual: BannerHealth | null, automatic: BannerHealth | null,
-    bridgeEnabled: boolean, now = new Date()): InviteMailBannerNotice | null {
+    bridgeEnabled: boolean, now = new Date(), sleepAware = false): InviteMailBannerNotice | null {
     if (!bridgeEnabled) return inviteMailBannerNotice(manual, now);
     const stale = !automatic || now.getTime() - automatic.observedAt.getTime() > MAX_AGE_MS;
     // Starting a manual check is not a new verdict.
     if (manual && manual.status !== 'waiting' && (!automatic || manual.observedAt > automatic.observedAt)) {
         const notice = inviteMailBannerNotice(manual, now);
-        if (notice && manual.observedAt.getTime() + MAX_AGE_MS >= now.getTime()) return notice;
+        if (manual.observedAt.getTime() + MAX_AGE_MS >= now.getTime()) {
+            if (manual.status === "delivered" && !notice && manual.lastDeliveredAt &&
+                (!automatic || manual.lastDeliveredAt > automatic.observedAt)) return null;
+            if (notice) return notice;
+        }
     }
     if (stale) return { level: 'warning', text: 'Давно немає результату автоматичної перевірки Gmail. Це не підтверджує збій доставки.' };
     if (automatic.status === 'not-delivered') {
+        if (sleepAware) return { level: "warning", text: "Автоматичний контрольний лист не знайдено; відправлення не підтверджено. Сервер міг спати. Це не підтверджує збій доставки." };
         return { level: 'alert', text: 'Gmail не знайшов очікуваного контрольного листа. Причину доставки ще не встановлено.' };
     }
     if (automatic.status === 'delivered') return null;
