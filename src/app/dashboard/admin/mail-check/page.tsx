@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { isInviteMailMonitorOperator } from '@/lib/invitation-mail-monitor-access';
 import { readAutomaticMailHealth, readMailHealth } from '@/lib/invitation-mail-health-store';
 import { MailCheck } from './mail-check';
+import { isOnlineOnlyBackgroundSync } from '@/lib/background-sync-mode';
 
 export default async function MailCheckPage() {
     if (!(await isInviteMailMonitorOperator())) notFound();
@@ -12,7 +13,7 @@ export default async function MailCheckPage() {
     const labels: Record<string, string> = {
         delivered: 'Лист знайдено у вхідних',
         spam: 'Лист потрапив у спам',
-        'not-delivered': 'Контрольний лист не знайдено',
+        'not-delivered': isOnlineOnlyBackgroundSync() ? 'Автоматичний лист не знайдено; відправлення не підтверджено' : 'Контрольний лист не знайдено',
         'check-unavailable': 'Не вдалося перевірити Gmail',
     };
     const checkedAt = automatic && new Intl.DateTimeFormat('uk-UA', {
