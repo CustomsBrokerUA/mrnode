@@ -47,6 +47,7 @@ function match(row: any, w: any): boolean {
         if (k === 'gte') return +row >= +v;
         if (k === 'lte') return +row <= +v;
         if (k === 'in') return v.includes(row);
+        if (k === 'some') return Array.isArray(row) && row.some(entry=>match(entry,v));
         if (k === 'mode') return true;
         if (k === 'contains') return String(row).toLowerCase().includes(v.toLowerCase());
         return match(row[k],v);
@@ -56,6 +57,7 @@ function match(row: any, w: any): boolean {
 function row(id: string, day: number, curr: string, invoice: number, parts: number[] | null) {
     const date = new Date(Date.UTC(2026,10,day,12)), rate = curr === 'USD' ? 40 : 47;
     return { id, mrn: id, customsId: id, companyId: 'test-company', status: 'CLEARED', date,
+        company: { deletedAt: null, userCompanies: [{ isActive: true, user: { email: 'test@example.invalid' } }] },
         summary: { registeredDate: date as Date | null, declarationType: 'ЕК 10 АА', invoiceCurrency: curr, currency: curr,
             invoiceValueUah: invoice * rate, customsValue: 0, totalItems: parts?.length || 0 },
         xmlData: parts && `<ccd><ccd_22_01>${curr}</ccd_22_01><ccd_22_02>${invoice}</ccd_22_02><ccd_23_01>${rate}</ccd_23_01>${parts.map((v,i)=>`<ccd_goods><ccd_32_01>${i+1}</ccd_32_01><ccd_42_01>${v}</ccd_42_01></ccd_goods>`).join('')}</ccd>`,
