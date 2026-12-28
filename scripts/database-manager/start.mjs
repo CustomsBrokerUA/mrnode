@@ -57,7 +57,7 @@ async function main(path,mode,emergencyFile){
                 if(r.pending||!r.schemaManifest)throw Error('offline manifest unavailable; reconcile first');
                 remote.checkRestoreHeadroom(null,staged.bytes);
                 r.pending={kind:'emergency-restore',phase:'provisioning'};await save(r);
-                const outcome=await remote.restore({archiveStream:createReadStream(staged.path),signer,ageIdentityFile:c.ageIdentityFile,expectedHash:staged.ciphertextSha256,expectedBytes:staged.bytes,expectedManifest:r.schemaManifest,allocated:async(a)=>{r.pending.allocated=a;await save(r);},prepared:async(target)=>{r.pending.prepared={name:target.name,oid:target.oid};await save(r);}});
+                const outcome=await remote.restore({archiveStream:createReadStream(staged.path),signer,ageIdentityFile:c.ageIdentityFile,expectedHash:staged.ciphertextSha256,expectedBytes:staged.bytes,expectedManifest:r.schemaManifest,capacitySource:null,allocated:async(a)=>{r.pending.allocated=a;await save(r);},prepared:async(target)=>{r.pending.prepared={name:target.name,oid:target.oid};await save(r);}});
                 remote.quarantineEmergency(outcome.target);
                 r.entries.push({id:'emergency_'+randomBytes(8).toString('hex'),label:'Аварійна копія — доступи заблоковано',name:outcome.target.name,oid:outcome.target.oid,ownerRole:outcome.target.ownerRole,role:null,state:'restored',revision:r.revision+1,managed:false,retentionHold:true,emergency:true});
                 r.revision++;r.pending=null;await save(r);

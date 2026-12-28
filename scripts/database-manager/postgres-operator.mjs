@@ -16,17 +16,31 @@ const count=v=>{if(!/^\d+$/.test(v))throw fail('database_query_uncertain');retur
 const accessTables=['User','UserCompany','Company','GoogleIdentity','CompanyInvitation','PasswordReset','RegistrationChallenge'];
 const cleanEnv=()=>({PATH:process.env.PATH,HOME:process.env.HOME,SystemRoot:process.env.SystemRoot,LANG:'C',LD_LIBRARY_PATH:process.env.LD_LIBRARY_PATH});
 const finish=c=>new Promise((resolve,reject)=>{c.once('error',()=>reject(fail('restore_tool_failed')));c.once('close',(code,signal)=>code===0&&!signal?resolve():reject(fail('restore_tool_failed')));});
-export function createPostgresOperator(c) {
+// The only cross-database capacity query is a fixed, read-only local control
+// query. It returns aggregate metadata, never database names or business rows.
+export const CAPACITY_SQL=`WITH db_sizes AS MATERIALIZED (
+    SELECT pg_database_size(oid) AS bytes FROM pg_database WHERE NOT datistemplate
+) SELECT json_build_object('database',current_database(),'user',current_user,
+    'tls',(SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()),
+    'readOnly',current_setting('transaction_read_only')='on',
+    'count',count(*),'observed',count(bytes),'totalBytes',coalesce(sum(bytes),0)::text)::text AS snapshot FROM db_sizes`;
+const validCapacitySource=source=>source===null||!!source&&typeof source==='object'&&!Array.isArray(source)&&typeof source.name==='string'&&/^[a-z][a-z0-9_]{0,62}$/.test(source.name)&&typeof source.oid==='string'&&/^\d{1,10}$/.test(source.oid);
+export function createPostgresOperator(c,{capacityCredentials}={}) {
     if(!isAbsolute(c.age??''))throw fail('local_tools_missing');
     const pgCommand=createPgCommandFactory(c);
     const local=c.localOnly===true, prefix=local?'mrnode_qa_':'mrnode_restore_';
+    // An optional separate owner credential is only accepted by trusted local
+    // code (not public config or a browser request). Same endpoint and CA,
+    // fixed avnadmin/defaultdb, read-only SELECT only, never used by mutations.
+    if(capacityCredentials!==undefined&&(local||!capacityCredentials||typeof capacityCredentials!=='object'||Array.isArray(capacityCredentials)||Object.keys(capacityCredentials).sort().join(',')!=='password,user'||capacityCredentials.user!=='avnadmin'||typeof capacityCredentials.password!=='string'||!capacityCredentials.password||capacityCredentials.password.length>4096||capacityCredentials.password.includes('\0')))throw fail('capacity_reader_invalid');
+    const capacityReader=capacityCredentials?{user:capacityCredentials.user,password:capacityCredentials.password}:{user:c.adminUser,password:c.adminPassword};
     if(!Number.isInteger(c.port)||c.port<1||c.port>65535||typeof c.host!=='string'||!/^[\w.-]+$/.test(c.host))throw fail('invalid_endpoint');
     if(local?c.host!=='127.0.0.1':!c.host.endsWith('.aivencloud.com')||!isAbsolute(c.caFile??'')||!c.adminPassword)throw fail('strict_tls_required');
     ident(c.adminUser);
     if(c.controlDatabase!==(local?'postgres':'defaultdb'))throw fail('invalid_control_database');
     const name=v=>{ident(v);if(['postgres','defaultdb','template0','template1'].includes(v)||(local&&!v.startsWith(prefix)))throw fail('protected_database');return v;};
     const env=(database,user=c.adminUser,password=c.adminPassword??'')=>({...cleanEnv(),PGHOST:c.host,PGPORT:String(c.port),PGDATABASE:database,PGUSER:user,PGPASSWORD:password,PGSSLMODE:local?'disable':'verify-full',...(local?{}:{PGSSLROOTCERT:c.caFile}),PGCONNECT_TIMEOUT:'8',PGAPPNAME:'mrnode-owner-local',PGOPTIONS:'-c lock_timeout=5000 -c statement_timeout=60000'});
-    const sql=(database,query,user,password)=>{const command=pgCommand('psql',['-X','-qAt','--no-password','-v','ON_ERROR_STOP=1'],env(database,user,password));const result=spawnSync(command.executable,command.args,{env:command.env,input:query,timeout:65000,maxBuffer:16*1024*1024,stdio:['pipe','pipe','ignore'],windowsHide:true});if(result.status!==0||result.error)throw fail('database_query_failed');return result.stdout.toString('utf8').trim();};
+    const sql=(database,query,user,password,readOnly=false)=>{const e=env(database,user,password);if(readOnly)e.PGOPTIONS+=' -c default_transaction_read_only=on';const command=pgCommand('psql',['-X','-qAt','--no-password','-v','ON_ERROR_STOP=1'],e);const result=spawnSync(command.executable,command.args,{env:command.env,input:query,timeout:65000,maxBuffer:16*1024*1024,stdio:['pipe','pipe','ignore'],windowsHide:true});if(result.status!==0||result.error)throw fail('database_query_failed');return result.stdout.toString('utf8').trim();};
     const ctl=q=>sql(c.controlDatabase,q);
     function identity(n){
         name(n);const r=ctl('SELECT oid::text,datname,datallowconn::text FROM pg_database WHERE datname='+lit(n));if(!r)return null;
@@ -59,17 +73,29 @@ export function createPostgresOperator(c) {
         const result=sql(source.name,'SELECT count(*) FROM "User" WHERE id='+lit(userId)+' AND email='+lit(email)+' AND "sessionVersion"='+String(sessionVersion)+" AND role='ADMIN' AND \"passwordHash\" IS NOT NULL");
         if(result!=='1')throw fail('owner_mismatch');
     }
+    function readCapacitySnapshot(){
+        let raw;
+        try{raw=sql('defaultdb',CAPACITY_SQL,capacityReader.user,capacityReader.password,true);}
+        catch{throw fail('capacity_query_unavailable');}
+        let snapshot;try{snapshot=JSON.parse(raw);}catch{throw fail('capacity_snapshot_unconfirmed');}
+        const total=typeof snapshot?.totalBytes==='string'&&/^\d+$/.test(snapshot.totalBytes)?Number(snapshot.totalBytes):NaN;
+        if(snapshot?.database!=='defaultdb'||snapshot.user!==capacityReader.user||snapshot.tls!==true||snapshot.readOnly!==true||!Number.isSafeInteger(snapshot.count)||snapshot.count<1||snapshot.observed!==snapshot.count||!Number.isSafeInteger(total)||total<=0)throw fail('capacity_snapshot_unconfirmed');
+        return total;
+    }
     function checkRestoreHeadroom(source, archiveBytes){
         if(local)return;
+        if(!validCapacitySource(source))throw fail('restore_capacity_scope_required');
         const budget=c.storageBudgetBytes;
         if(!Number.isSafeInteger(budget)||budget<=0||budget>1_000_000_000||!Number.isSafeInteger(archiveBytes)||archiveBytes<=0)throw fail('storage_budget_unconfigured');
-        const total=count(ctl("SELECT COALESCE(sum(pg_database_size(datname)),0)::text FROM pg_database WHERE NOT datistemplate"));
-        const sourceBytes=source?count(ctl("SELECT pg_database_size("+lit(exact(source).name)+")::text")):0;
+        const total=readCapacitySnapshot();
+        const sourceBytes=source?count(sql('defaultdb',"SELECT pg_database_size("+lit(exact(source).name)+")::text",c.adminUser,c.adminPassword,true)):0;
+        if(source&&(!Number.isSafeInteger(sourceBytes)||sourceBytes<=0||sourceBytes>total))throw fail('capacity_snapshot_unconfirmed');
         // Reserve an additional copy for transient WAL/index growth; conservative estimate, not a provider quota guarantee.
         const estimate=Math.max(sourceBytes,archiveBytes*(source?4:6));
-        if(total+2*estimate>Math.floor(budget*.75))throw fail('insufficient_restore_headroom');
+        if(!Number.isSafeInteger(estimate)||!Number.isSafeInteger(total+2*estimate)||total+2*estimate>Math.floor(budget*.75))throw fail('insufficient_restore_headroom');
     }
-    async function restore({archiveStream,signer,ageIdentityFile,expectedHash,expectedBytes,expectedManifest,prepared,allocated}){
+    async function restore({archiveStream,signer,ageIdentityFile,expectedHash,expectedBytes,expectedManifest,capacitySource,prepared,allocated}){
+        if(!local&&!validCapacitySource(capacitySource))throw fail('restore_capacity_scope_required');
         if(typeof prepared!=='function'||(!local&&typeof allocated!=='function')||!expectedManifest||!isAbsolute(ageIdentityFile))throw fail('registry_required');
         const key=signer?.type==='public'?signer:createPublicKey(signer);
         await assertOwnerPrivateFile(ageIdentityFile);
@@ -80,6 +106,9 @@ export function createPostgresOperator(c) {
         let target,restoreRole,roleCreated=false;
         try{
             if(staged.ciphertextSha256!==expectedHash||staged.bytes!==expectedBytes)throw fail('archive_identity_mismatch');
+            // Staging/owner confirmation may take time. Re-read full capacity
+            // before choosing an allocation or creating even a temporary role.
+            if(!local)checkRestoreHeadroom(capacitySource,staged.bytes);
             const n=prefix+randomBytes(12).toString('hex');if(identity(n))throw fail('database_already_exists');
             restoreRole='mrnode_restore_owner_'+randomBytes(10).toString('hex');
             const restorePassword=randomBytes(32).toString('base64url');

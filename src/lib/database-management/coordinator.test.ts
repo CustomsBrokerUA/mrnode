@@ -78,3 +78,22 @@ describe('local database manager held source session safety', () => {
         await expect(f.coordinator.execute(f.ticket)).rejects.toMatchObject({ code: 'operation_pending_or_replayed' });
     });
 });
+
+describe('remote restore capacity source binding',()=>{
+    it('passes the verified active database to the allocation-time capacity recheck',async()=>{
+        const initial={version:1,revision:0,activeDatabaseId:source.id,primaryDatabaseId:source.id,entries:[structuredClone(source)],pending:null,recovery:null,usedNonces:[]};
+        let saved=structuredClone(initial);
+        const registry={read:async()=>structuredClone(saved),exclusive:async <T,>(fn:(r:typeof initial,save:(next:typeof initial)=>Promise<void>)=>Promise<T>)=>fn(structuredClone(saved),async next=>{saved=structuredClone(next);})};
+        const backup={fileHash:'b'.repeat(64),fileBytes:1000};
+        const remote={exact:vi.fn(()=>({enabled:true})),assertCurrentOwner:vi.fn(),checkRestoreHeadroom:vi.fn(),manifest:vi.fn(()=>({tables:['fixture']})),accessFingerprint:vi.fn(()=> 'fixture-access'),dataFingerprint:vi.fn(()=> 'fixture-data'),restore:vi.fn(async()=>{throw Error('insufficient_restore_headroom');})};
+        const coordinator=createCoordinator({registry,remote,provider:{},signer:publicKey,ownerId:owner.id,ownerEmail:'example@example.invalid',ageIdentityFile:'fixture',confirmLocal:async()=>true,now:()=>now,archiveStore:{},withRecoveryLocal:undefined});
+        const ticket=issueTicket({intent:{kind:'restore',activeDatabaseId:source.id,activeRevision:0,catalogRevision:0,...backup},owner,source:{name:source.name,oid:source.oid,role:source.role},key:privateKey,now});
+        const stream={} as NodeJS.ReadableStream;
+        await expect(coordinator.execute(ticket,stream)).rejects.toThrow();
+        expect(remote.checkRestoreHeadroom).toHaveBeenCalledWith(expect.objectContaining({name:source.name,oid:source.oid}),backup.fileBytes);
+        expect(remote.restore).toHaveBeenCalledWith(expect.objectContaining({capacitySource:expect.objectContaining({name:source.name,oid:source.oid}),expectedBytes:backup.fileBytes}));
+        // Uncertain operations stay locked; never auto-retry a write.
+        expect((await registry.read()).pending).not.toBeNull();
+        expect((await registry.read()).entries).toHaveLength(1);
+    });
+});

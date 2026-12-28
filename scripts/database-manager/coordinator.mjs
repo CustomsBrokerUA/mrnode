@@ -45,7 +45,7 @@ export function createCoordinator({registry,remote,withRecoveryLocal,archiveStor
                     const retained=i.kind==='verify'?await archiveStore.retain(archiveStream,i.fileHash,i.fileBytes):null;
                     const perform=async op=>{
                         r.pending.phase='provisioning';await save(r);
-                        const restored=await op.restore({archiveStream:retained?createReadStream(retained.filename):archiveStream,signer,ageIdentityFile,expectedHash:i.fileHash,expectedBytes:i.fileBytes,expectedManifest:schema,allocated:async(a)=>{r.pending.allocated=a;await save(r);},prepared:async(e)=>{
+                        const restored=await op.restore({archiveStream:retained?createReadStream(retained.filename):archiveStream,signer,ageIdentityFile,expectedHash:i.fileHash,expectedBytes:i.fileBytes,expectedManifest:schema,capacitySource:i.kind==='restore'?active:null,allocated:async(a)=>{r.pending.allocated=a;await save(r);},prepared:async(e)=>{
                             r.pending={...r.pending,phase:'restoring',prepared:{name:e.name,oid:e.oid,ownerRole:e.ownerRole},local:i.kind==='verify'};await save(r);
                         }});
                         if(i.kind==='verify'){
