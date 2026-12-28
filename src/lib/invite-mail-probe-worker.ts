@@ -1,5 +1,6 @@
 import 'server-only';
 import { runInvitationMailProbe } from './invitation-email';
+import { activeMailMonitorEnabled } from './active-mail-monitor';
 import { automaticMailProbeCadence } from './invite-mail-observer';
 
 const TICK_MS = 60_000;
@@ -38,10 +39,11 @@ const runtime = globalThis as typeof globalThis & { mrnodeInviteMailProbeTimer?:
 
 export function startInviteMailProbeWorker() {
     const cadence = automaticMailProbeCadence(process.env.MRNODE_INVITE_MONITOR_AUTO_HOURS);
-    if (cadence === null || runtime.mrnodeInviteMailProbeTimer) return;
+    if (activeMailMonitorEnabled() || cadence === null || runtime.mrnodeInviteMailProbeTimer) return;
 
     const tick = createInviteMailProbeTick(cadence);
     const run = () => {
+        if (activeMailMonitorEnabled()) return;
         const now = new Date();
         void tick(now).then(result => {
             if (!result) return;
