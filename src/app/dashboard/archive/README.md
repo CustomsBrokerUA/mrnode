@@ -10,15 +10,13 @@
 src/app/dashboard/archive/
 ├── __tests__/                    # Тести
 │   ├── utils.test.ts            # Тести утиліт
-│   ├── filter-utils.test.ts      # Тести фільтрації
-│   └── export-utils.test.ts      # Тести експорту
+│   └── filter-utils.test.ts      # Тести фільтрації
 ├── components/
 │   └── archive-statistics.tsx    # Компонент статистики
 ├── types.ts                      # TypeScript типи
 ├── constants.ts                  # Константи (статуси, налаштування)
 ├── utils.ts                      # Helper-функції
 ├── filter-utils.ts               # Логіка фільтрації
-├── export-utils.ts               # Функції експорту в Excel
 ├── page-client.tsx               # Основний компонент (UI + логіка)
 └── page.tsx                      # Server component (завантаження даних)
 ```
@@ -63,19 +61,8 @@ Helper-функції для роботи з даними декларацій.
 
 **Детальніше**: Див. JSDoc коментарі в файлі.
 
-### `export-utils.ts`
-Функції експорту декларацій в Excel.
-
-**Функції**:
-- `exportToExcel()` - базовий експорт (один рядок на декларацію)
-- `exportExtendedToExcel()` - розширений експорт (один рядок на товар)
-
-**Формати**:
-- **list60**: 7 колонок (базові дані)
-- **list61**: 13 колонок (детальні дані)
-- **Розширений**: Динамічні колонки, розрахунки в UAH/USD
-
-**Детальніше**: Див. JSDoc коментарі в файлі.
+### Експорт Excel
+У всіх режимах архіву клієнт передає вибрані фільтри й колонки до `/api/archive/export-extended`; сервер формує потік XLSX через ExcelJS. Підтверджений експорт використовує той самий запит, що й попередній перегляд.
 
 ### `page-client.tsx`
 Основний компонент з UI та бізнес-логікою.
@@ -174,15 +161,7 @@ const filtered = filterDeclarations60(declarations, {
 ```
 
 ### Експорт
-```ts
-import { exportToExcel, exportExtendedToExcel } from './export-utils';
-
-// Базовий експорт
-await exportToExcel(sortedDocs, 'list60');
-
-// Розширений експорт
-await exportExtendedToExcel(sortedDocs, 'list61', exportColumns);
-```
+Кнопка розширеного експорту на вкладці деталей запускає серверний маршрут, зберігаючи поточний вибір компаній та фільтри.
 
 ### Утиліти
 ```ts
@@ -200,7 +179,7 @@ const mdNumber = getMDNumber(rawData, declaration.mrn);
 Всі критичні функції покриті тестами:
 - `utils.test.ts` - 18 тестів
 - `filter-utils.test.ts` - 13 тестів
-- `export-utils.test.ts` - 4 тести
+- `archive-return-flow.test.tsx` та `src/app/api/archive/export-extended/__tests__/` - активний експорт і звірка з архівом
 
 **Запуск тестів**:
 ```bash
@@ -214,7 +193,7 @@ npm test
 Для детальної інформації про функції див. JSDoc коментарі в коді:
 - `utils.ts` - детальні описи helper-функцій
 - `filter-utils.ts` - опис логіки фільтрації
-- `export-utils.ts` - опис форматів експорту
+- `src/app/api/archive/export-extended/route.ts` - формування XLSX
 - `page-client.tsx` - опис useMemo хуків та логіки
 
 ---

@@ -244,9 +244,11 @@ describe('Sync page', () => {
         fireEvent.change(screen.getByRole('combobox', {name:'Компанія для перегляду синхронізації'}), {target:{value:'b'}});
         expect(await screen.findByText(manualTitle)).toBeVisible();
         expect(screen.getByText(/Резервна ручна синхронізація:/)).toHaveTextContent('Тест Б');
-        expect(legacy.history).toHaveBeenCalledExactlyOnceWith(4, 'b');
-        expect(legacy.missing).toHaveBeenCalledExactlyOnceWith('b');
-        expect(legacy.job).toHaveBeenCalledExactlyOnceWith('b');
+        await waitFor(() => {
+            expect(legacy.history).toHaveBeenCalledExactlyOnceWith(4, 'b');
+            expect(legacy.missing).toHaveBeenCalledExactlyOnceWith('b');
+            expect(legacy.job).toHaveBeenCalledExactlyOnceWith('b');
+        });
         fetchStatus.mockClear();
         act(() => {
             window.dispatchEvent(new Event('companySwitchStart'));
@@ -280,7 +282,7 @@ describe('Sync page', () => {
         expect(await screen.findByText(/Для цієї ролі доступний лише перегляд/)).toBeVisible();
         expect(screen.queryByRole('combobox', {name:'Компанія для перегляду синхронізації'})).not.toBeInTheDocument();
         expect(screen.getByRole('button', {name:/Завантажити список декларацій/})).toBeDisabled();
-        expect(legacy.history).toHaveBeenCalledExactlyOnceWith(4, 'a');
+        await waitFor(() => expect(legacy.history).toHaveBeenCalledExactlyOnceWith(4, 'a'));
     });
 
     it('does not expose the reserve controls in automatic-only mode', async () => {
