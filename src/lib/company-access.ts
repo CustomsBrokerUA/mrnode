@@ -100,6 +100,7 @@ export async function getActiveCompanyWithAccess(): Promise<CompanyAccessResult>
         where: {
           userId: userId,
           isActive: true,
+          company: { deletedAt: null },
         },
         include: {
           company: {
@@ -149,6 +150,7 @@ export async function getActiveCompanyWithAccess(): Promise<CompanyAccessResult>
         where: {
           userId: userId,
           isActive: true,
+          company: { deletedAt: null },
           companyId: { not: activeCompanyId },
         },
         include: {

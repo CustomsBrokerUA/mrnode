@@ -14,6 +14,20 @@ import { getInvitationMailer, secureInvitationCodeHash, isInvitationCodeValid, n
   INVITE_EMAIL_CODE_MS, INVITE_EMAIL_RESEND_MS } from "@/lib/invitation-email";
 import { EMAIL_CODE_MAX_ATTEMPTS, EMAIL_CODE_MAX_SENDS, hasEmailCodeSecret } from "@/lib/email-verification-code";
 
+// Request-time role checks are not enough when another session revokes access.
+// Keep the caller's active membership in the same exact-company SQL query.
+const companyReadRoles = ['OWNER', 'MEMBER', 'VIEWER'] as const;
+const companyOperationRoles = ['OWNER', 'MEMBER'] as const;
+const companyOwnerRoles = ['OWNER'] as const;
+
+function companyMembershipScope(userId: string, roles: readonly string[]) {
+  return { deletedAt: null, userCompanies: { some: { userId, isActive: true, role: { in: [...roles] } } } };
+}
+
+function hasReadRole(access: { success: boolean; role?: string }, roles: readonly string[]) {
+  return access.success && !!access.role && roles.includes(access.role);
+}
+
 /**
  * Отримати всі компанії користувача
  */
@@ -423,7 +437,7 @@ export async function deleteCompany(companyId: string) {
 
     // М'яке видалення
     await db.company.update({
-      where: { id: companyId },
+      where: { id: companyId, ...companyMembershipScope(session.user.id, companyOwnerRoles) },
       data: {
         deletedAt: new Date(),
         isActive: false,
@@ -517,7 +531,7 @@ export async function restoreCompany(companyId: string) {
 
     // Відновити компанію
     await db.company.update({
-      where: { id: companyId },
+      where: { id: companyId, ...companyMembershipScope(session.user.id, companyOwnerRoles), deletedAt: company.deletedAt },
       data: {
         deletedAt: null,
         isActive: true,
@@ -565,11 +579,6 @@ export async function inviteUser(companyId: string, email: string, role: 'MEMBER
     if (access.role !== 'OWNER') {
       return { error: "Тільки власник може надсилати запрошення" };
     }
-
-    const company = await db.company.findUnique({
-      where: { id: companyId },
-      select: { name: true }
-    });
 
     if (typeof email !== 'string' || (role !== 'MEMBER' && role !== 'VIEWER')) {
       return { error: "Невірна адреса або роль" };
@@ -621,6 +630,11 @@ export async function inviteUser(companyId: string, email: string, role: 'MEMBER
 
     // Транзакція створення
     const result = await db.$transaction(async (tx) => {
+      const company = await tx.company.findFirst({
+        where: { id: companyId, ...companyMembershipScope(userId, companyOwnerRoles) },
+        select: { name: true },
+      });
+      if (!company) return null;
       const invitation = await tx.companyInvitation.create({
         data: invitationData
       });
@@ -659,7 +673,8 @@ export async function inviteUser(companyId: string, email: string, role: 'MEMBER
       });
 
       return invitation;
-    });
+    }, { isolationLevel: 'Serializable' });
+    if (!result) return { error: "Доступ власника змінився. Оновіть список." };
 
     revalidatePath("/dashboard/companies");
 
@@ -691,17 +706,21 @@ export async function getInvitations(companyId: string) {
 
     const { checkCompanyAccess } = await import("@/lib/company-access");
     const access = await checkCompanyAccess(companyId);
-    if (!access.success || access.role !== 'OWNER') {
+    if (!hasReadRole(access, companyOwnerRoles)) {
       return { error: "Доступ заборонено. Тільки власник може переглядати запрошення." };
     }
 
     const now = new Date();
     // Keep active entries visible regardless of historical volume. No writes on reads.
     const pending = { status: "PENDING", expiresAt: { gt: now } };
+    const company = companyMembershipScope(session.user.id, companyOwnerRoles);
     const [active, history] = await Promise.all([
-      db.companyInvitation.findMany({ where: { companyId, ...pending }, orderBy: { createdAt: 'desc' } }),
-      db.companyInvitation.findMany({ where: { companyId, NOT: pending }, orderBy: { createdAt: 'desc' }, take: 30 }),
+      db.companyInvitation.findMany({ where: { companyId, company, ...pending }, orderBy: { createdAt: 'desc' } }),
+      db.companyInvitation.findMany({ where: { companyId, company, NOT: pending }, orderBy: { createdAt: 'desc' }, take: 30 }),
     ]);
+    if (!hasReadRole(await checkCompanyAccess(companyId), companyOwnerRoles)) {
+      return { error: "Доступ до компанії заборонено" };
+    }
     const updatedInvitations = [...active, ...history];
     return {
       success: true,
@@ -752,7 +771,7 @@ export async function cancelInvitation(companyId: string, invitationId: string) 
     const now = new Date();
     const cancelled = await db.$transaction(async tx => {
       const result = await tx.companyInvitation.updateMany({
-        where: { id: invitationId, companyId, status: "PENDING", expiresAt: { gt: now } },
+        where: { id: invitationId, companyId, status: "PENDING", expiresAt: { gt: now }, company: companyMembershipScope(session.user.id!, companyOwnerRoles) },
         data: { status: "CANCELLED", emailCodeHash: null, emailCodeExpiresAt: null, registrationVerifiedUserId: null },
       });
       if (!result.count) return false;
@@ -784,13 +803,14 @@ export async function getCompanyAuditLog(companyId: string, limit: number = 50) 
 
     const { checkCompanyAccess } = await import("@/lib/company-access");
     const access = await checkCompanyAccess(companyId);
-    if (!access.success) {
+    if (!hasReadRole(access, companyReadRoles)) {
       return { error: access.error || "Доступ до компанії заборонено" };
     }
 
     const logs = await db.companyAuditLog.findMany({
       where: {
         companyId: companyId,
+        company: companyMembershipScope(session.user.id, companyReadRoles),
       },
       orderBy: {
         createdAt: 'desc',
@@ -798,6 +818,9 @@ export async function getCompanyAuditLog(companyId: string, limit: number = 50) 
       take: limit,
     });
 
+    if (!hasReadRole(await checkCompanyAccess(companyId), companyReadRoles)) {
+      return { error: "Доступ до компанії заборонено" };
+    }
     return {
       success: true,
       logs: logs.map(log => ({
@@ -832,13 +855,14 @@ export async function getCompanyOperationLogs(companyId: string, limit: number =
       return { error: access.error || "Доступ до компанії заборонено" };
     }
 
-    if (access.role !== 'OWNER' && access.role !== 'MEMBER') {
+    if (!hasReadRole(access, companyOperationRoles)) {
       return { error: "Недостатньо прав" };
     }
 
-    const logs = await (db as any).operationLog.findMany({
+    const logs = await db.operationLog.findMany({
       where: {
         companyId: companyId,
+        company: companyMembershipScope(session.user.id, companyOperationRoles),
       },
       orderBy: {
         createdAt: 'desc',
@@ -846,6 +870,9 @@ export async function getCompanyOperationLogs(companyId: string, limit: number =
       take: limit,
     });
 
+    if (!hasReadRole(await checkCompanyAccess(companyId), companyOperationRoles)) {
+      return { error: "Недостатньо прав" };
+    }
     return {
       success: true,
       logs: (logs || []).map((log: any) => ({
@@ -879,14 +906,15 @@ export async function getCompanyMembers(companyId: string) {
     const { checkCompanyAccess } = await import("@/lib/company-access");
     const access = await checkCompanyAccess(companyId);
 
-    if (!access.success) {
-      return { error: access.error };
+    if (!hasReadRole(access, companyReadRoles)) {
+      return { error: access.error || "Доступ до компанії заборонено" };
     }
 
     const members = await db.userCompany.findMany({
       where: {
         companyId: companyId,
         isActive: true,
+        company: companyMembershipScope(session.user.id, companyReadRoles),
       },
       include: {
         user: {
@@ -902,6 +930,9 @@ export async function getCompanyMembers(companyId: string) {
       }
     });
 
+    if (!hasReadRole(await checkCompanyAccess(companyId), companyReadRoles)) {
+      return { error: "Доступ до компанії заборонено" };
+    }
     return {
       success: true,
       members: members.map(m => ({
@@ -923,6 +954,8 @@ export async function getCompanyMembers(companyId: string) {
  */
 export async function updateMemberRole(companyId: string, userId: string, newRole: 'MEMBER' | 'VIEWER') {
   try {
+    // Server Actions accept runtime input, not only the TypeScript union.
+    if (newRole !== 'MEMBER' && newRole !== 'VIEWER') return { error: "Неприпустима роль учасника" };
     const session = await auth();
     if (!session?.user?.id) {
       return { error: "Неавторизований доступ" };
@@ -955,31 +988,32 @@ export async function updateMemberRole(companyId: string, userId: string, newRol
       return { error: "Користувач не є учасником компанії" };
     }
 
-    if (targetUserCompany.role === 'OWNER') {
-      return { error: "Не можна змінити роль власника. Використайте передачу власності." };
+    if (targetUserCompany.role !== 'MEMBER' && targetUserCompany.role !== 'VIEWER') {
+      return { error: "Не можна змінити роль власника або невідому роль. Використайте передачу власності." };
     }
 
-    await db.userCompany.update({
-      where: { id: targetUserCompany.id },
-      data: { role: newRole }
-    });
-
-    const targetUser = await db.user.findUnique({ where: { id: userId }, select: { email: true, fullName: true } });
-
-    // Audit log
-    await db.companyAuditLog.create({
-      data: {
-        companyId: companyId,
-        userId: session.user.id,
-        userName: session.user.name || session.user.email,
-        action: "CHANGE_ROLE",
-        targetUserId: userId,
-        targetUserName: targetUser?.fullName || targetUser?.email,
-        oldValue: targetUserCompany.role,
-        newValue: newRole,
-        details: `Роль змінено з ${targetUserCompany.role} на ${newRole}`,
-      }
-    });
+    const changed = await db.$transaction(async tx => {
+      const result = await tx.userCompany.updateMany({
+        where: {
+          id: targetUserCompany.id, companyId, userId, isActive: true,
+          role: targetUserCompany.role,
+          company: companyMembershipScope(session.user.id!, companyOwnerRoles),
+        },
+        data: { role: newRole },
+      });
+      if (result.count !== 1) return false;
+      const targetUser = await tx.user.findUnique({ where: { id: userId }, select: { email: true, fullName: true } });
+      await tx.companyAuditLog.create({
+        data: {
+          companyId, userId: session.user.id!, userName: session.user.name || session.user.email,
+          action: "CHANGE_ROLE", targetUserId: userId, targetUserName: targetUser?.fullName || targetUser?.email,
+          oldValue: targetUserCompany.role, newValue: newRole,
+          details: `Роль змінено з ${targetUserCompany.role} на ${newRole}`,
+        },
+      });
+      return true;
+    }, { isolationLevel: 'Serializable' });
+    if (!changed) return { error: "Доступ власника або роль учасника змінилися. Оновіть список." };
 
     revalidatePath("/dashboard/companies");
     return { success: true };
@@ -1031,7 +1065,7 @@ export async function removeCompanyMember(companyId: string, userId: string) {
     const targetUser = await db.user.findUnique({ where: { id: userId }, select: { email: true, fullName: true } });
     const removed = await db.$transaction(async tx => {
       const result = await tx.userCompany.deleteMany({
-        where: { id: targetUserCompany.id, companyId, userId, isActive: true, role: { not: 'OWNER' } },
+        where: { id: targetUserCompany.id, companyId, userId, isActive: true, role: { not: 'OWNER' }, company: companyMembershipScope(session.user.id!, companyOwnerRoles) },
       });
       if (!result.count) return false;
       await tx.companyInvitation.updateMany({
