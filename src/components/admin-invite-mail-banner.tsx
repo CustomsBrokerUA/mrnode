@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { getInviteMailBanner } from '@/app/dashboard/admin/mail-check/actions';
 import { MAIL_MONITOR_URL, type InviteMailBannerNotice } from '@/lib/invitation-mail-banner';
 
-export function AdminInviteMailBanner({ initial }: { initial: InviteMailBannerNotice | null }) {
+export function AdminInviteMailBanner({ initial, activeOnly = false }: { initial: InviteMailBannerNotice | null; activeOnly?: boolean }) {
     const [notice, setNotice] = useState(initial);
     useEffect(() => setNotice(initial), [initial]);
     useEffect(() => {
@@ -18,14 +18,16 @@ export function AdminInviteMailBanner({ initial }: { initial: InviteMailBannerNo
                 // Retain the last known warning until a fresh server read succeeds.
             }
         };
-        const timer = window.setInterval(check, 60_000);
-        window.addEventListener('focus', check);
+        const timer = activeOnly ? undefined : window.setInterval(check, 60_000);
+        if(activeOnly) window.addEventListener('mrnode-mail-activity-complete',check);
+        else window.addEventListener('focus', check);
         return () => {
             cancelled = true;
-            window.clearInterval(timer);
+            if(timer!==undefined)window.clearInterval(timer);
+            window.removeEventListener('mrnode-mail-activity-complete',check);
             window.removeEventListener('focus', check);
         };
-    }, []);
+    }, [activeOnly]);
     if (!notice) return null;
     const color = notice.level === 'alert'
         ? 'border-red-300 bg-red-50 text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100'
