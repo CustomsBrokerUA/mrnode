@@ -1,84 +1,99 @@
 'use client';
 
-import {useRef,useState,type FormEvent} from 'react';
-import {Download,ShieldCheck} from 'lucide-react';
-import {Button,Card,Input} from '@/components/ui';
+import {useEffect,useRef,useState,type FormEvent} from 'react';
 
-const expectedName='mrnode-backup.mrnode';
-type SaveHandle={createWritable():Promise<WritableStream<Uint8Array>>};
-type SaveWindow=Window&{showSaveFilePicker?(options:{suggestedName:string;types:{description:string;accept:Record<string,string[]>}[]}):Promise<SaveHandle>};
-const maxBytes=256*1024*1024;
+function waitForReadinessRetry(ms:number,signal:AbortSignal){
+    return new Promise<void>(resolve=>{
+        const finish=()=>{clearTimeout(timer);signal.removeEventListener('abort',finish);resolve();};
+        const timer=setTimeout(finish,ms);
+        if(signal.aborted)finish();else signal.addEventListener('abort',finish,{once:true});
+    });
+}
 
 export function DownloadPanel(){
-    const [busy,setBusy]=useState(false),[status,setStatus]=useState(''),[error,setError]=useState(false);
-    const running=useRef(false);
+    const [status,setStatus]=useState(''),[error,setError]=useState(false),[preparing,setPreparing]=useState(false),[hydrated,setHydrated]=useState(false);
+    const formRef=useRef<HTMLFormElement>(null);
+    const lastSubmit=useRef(0),pending=useRef(false),nativeDispatch=useRef(false);
+    const abortRef=useRef<AbortController|null>(null);
+    useEffect(()=>{
+        const form=formRef.current;
+        if(!form)return;
+        setHydrated(true);
+        // The browser has already serialized the request when formdata fires.
+        const clear=()=>{
+            const field=form.elements.namedItem('password');
+            if(field instanceof HTMLInputElement)field.value='';
+        };
+        form.addEventListener('formdata',clear);
+        return ()=>{form.removeEventListener('formdata',clear);abortRef.current?.abort();};
+    },[]);
     async function submit(event:FormEvent<HTMLFormElement>){
+        if(nativeDispatch.current){
+            nativeDispatch.current=false;
+            lastSubmit.current=Date.now();
+            setStatus('Запит надіслано. Перевір стан у завантаженнях браузера.');
+            return;
+        }
         event.preventDefault();
-        if(running.current)return;
-        const form=event.currentTarget,password=new FormData(form).get('password');
-        if(typeof password!=='string'||!password)return;
-        const field=form.elements.namedItem('password');
-        if(field instanceof HTMLInputElement)field.value='';
-        running.current=true;setBusy(true);setStatus('');setError(false);
+        if(pending.current||Date.now()-lastSubmit.current<1000)return;
+        const form=event.currentTarget;
+        const abort=new AbortController();
+        abortRef.current=abort;
+        pending.current=true;setPreparing(true);setError(false);
+        setStatus('Очікуємо запуск сервісу. Пароль ще не надіслано.');
+        const deadline=setTimeout(()=>abort.abort(),90_000);
+        let retryDelay=1500;
         try{
-            // Obtain OS picker during the user's gesture, before awaiting the
-            // server. No file is written until the server has prepared the completed archive and confirmed response headers.
-            const pick=(window as SaveWindow).showSaveFilePicker;
-            let target:SaveHandle|undefined;
-            if(pick){
-                try{target=await pick.call(window,{suggestedName:expectedName,types:[{description:'Зашифрована копія MRNode',accept:{'application/octet-stream':['.mrnode']}}]});}
-                catch(e){if(e instanceof DOMException&&e.name==='AbortError'){setStatus('Збереження скасовано.');return;}throw e;}
+            while(!abort.signal.aborted){
+                let res:Response|undefined;
+                try{
+                    res=await fetch('/api/admin/backups/readiness',{
+                        method:'GET',cache:'no-store',credentials:'same-origin',redirect:'error',
+                        headers:{Accept:'application/json'},signal:abort.signal});
+                }catch{ /* waking proxy/network; retry readiness only */ }
+                if(res?.status===403||res?.status===404){
+                    setError(true);setStatus('Доступ до резервних копій не підтверджено. Повернись в адмінпанель.');
+                    return;
+                }
+                if(res?.ok&&res.headers.get('content-type')?.split(';')[0].trim().toLowerCase()==='application/json'){
+                    const marker=await res.json().catch(()=>null);
+                    if(marker&&Object.keys(marker).length===1&&marker.ready===true){
+                        if(formRef.current!==form)return;
+                        if(abort.signal.aborted)break;
+                        if(!form.checkValidity()){
+                            setStatus('Сервіс готовий. Введи пароль і повтори збереження.');return;
+                        }
+                        // One authorized native POST only; never replay a password or failed download.
+                        nativeDispatch.current=true;
+                        try{form.requestSubmit();}finally{nativeDispatch.current=false;}
+                        return;
+                    }
+                }else{await res?.body?.cancel().catch(()=>{});}
+                if(!abort.signal.aborted)await waitForReadinessRetry(retryDelay,abort.signal);
+                retryDelay=Math.min(retryDelay*2,8000);
             }
-            setStatus('Готуємо зашифровану копію. Не закривай сторінку.');
-            const res=await fetch('/api/admin/backups/download',{method:'POST',credentials:'same-origin',
-                headers:{'Content-Type':'application/json'},body:JSON.stringify({password}),cache:'no-store'});
-            if(!res.ok){
-                setError(true);setStatus(res.status===429?'Забагато спроб. Зачекай до 10 хвилин.':
-                    res.status===403?'Не вдалося підтвердити доступ або пароль.':
-                    res.status===409?'Зараз уже готується інша копія. Спробуй пізніше.':
-                    'Копію не видано: не вдалося підтвердити робочу базу або сформувати файл.');
-                return;
-            }
-            const length=Number(res.headers.get('Content-Length'));
-            if(!res.body||!Number.isSafeInteger(length)||length<=72||length>maxBytes||
-                res.headers.get('Content-Type')!=='application/octet-stream'||
-                res.headers.get('Content-Disposition')!==`attachment; filename="${expectedName}"`){
-                await res.body?.cancel();throw new Error('Unexpected backup');
-            }
-            let received=0;
-            const bounded=new TransformStream<Uint8Array,Uint8Array>({
-                transform(chunk,controller){received+=chunk.byteLength;if(received>length)throw new Error('Unexpected backup length');controller.enqueue(chunk);},
-                flush(){if(received!==length)throw new Error('Incomplete backup');},
-            });
-            if(target){
-                // File System Access API commits the new file only after the
-                // writable closes successfully; pipeTo aborts on truncation.
-                const writer=await target.createWritable();
-                await res.body.pipeThrough(bounded).pipeTo(writer);
-                setStatus('Зашифровану копію збережено.');
-            }else{
-                // Fallback limited to the audited HTTP response cap.
-                const blob=await new Response(res.body.pipeThrough(bounded)).blob();
-                const objectUrl=URL.createObjectURL(blob);
-                const link=document.createElement('a');link.href=objectUrl;link.download=expectedName;link.click();
-                setTimeout(()=>URL.revokeObjectURL(objectUrl),30000);
-                setStatus('Файл передано браузеру для збереження. Перевір завантаження.');
-            }
-        }catch{setError(true);setStatus('Збереження не завершено. Перевір доступне місце та повтори.');}
-        finally{running.current=false;setBusy(false);}
+            setError(true);setStatus('Сервіс не підтвердив готовність. Спробуй пізніше; пароль не було надіслано.');
+        }catch{
+            if(formRef.current===form){setError(true);setStatus('Не вдалося запустити збереження. Перевір завантаження браузера та повтори вручну за потреби.');}
+        }finally{
+            clearTimeout(deadline);pending.current=false;
+            if(abortRef.current===abort)abortRef.current=null;
+            if(formRef.current===form)setPreparing(false);
+        }
     }
-    return <Card className="min-w-0 space-y-4 p-4 sm:p-6" aria-labelledby="runtime-download-title">
-        <h2 id="runtime-download-title" className="flex items-center gap-2 text-lg font-semibold"><ShieldCheck className="h-5 w-5 text-brand-teal"/>Зберегти зашифровану копію</h2>
+    return <section className="min-w-0 space-y-4 rounded-xl border border-slate-200 bg-white p-4 text-slate-950 shadow-sm dark:border-slate-700 dark:bg-slate-800 dark:text-slate-50 sm:p-6" aria-labelledby="runtime-download-title">
+        <h2 id="runtime-download-title" className="text-lg font-semibold">Зберегти зашифровану копію</h2>
         <p className="text-sm text-slate-600 dark:text-slate-300">Копія містить робочу базу та зашифрована твоїм ключем відновлення. Пароль потрібен для підтвердження дії; він не є ключем файла.</p>
         <p className="text-sm">Копію можна перевірити та відновити окремо. Збереження не перемикає робочу базу.</p>
-        <form onSubmit={submit} className="space-y-2">
+        <p className="text-sm">Завантаженням керує браузер. Можеш перемкнути вкладку, але залиш браузер і цю сторінку відкритими до завершення завантаження.</p>
+        <form ref={formRef} method="post" action="/api/admin/backups/download" encType="application/x-www-form-urlencoded" onSubmit={submit} className="space-y-3">
             <label htmlFor="runtime-backup-password" className="block text-sm font-medium">Пароль MRNode</label>
-            <Input id="runtime-backup-password" name="password" type="password" autoComplete="current-password" required disabled={busy}
-                className="min-h-11 w-full max-w-sm"/>
-            <Button type="submit" disabled={busy} className="min-h-11 w-full sm:w-auto gap-2"><Download className="h-4 w-4" aria-hidden="true"/>
-                {busy?'Готуємо копію…':'Зберегти зашифровану копію'}
-            </Button>
+            <input id="runtime-backup-password" name="password" type="password" autoComplete="current-password" required maxLength={72}
+                className="min-h-11 w-full max-w-sm rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-teal/50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"/>
+            <button type="submit" disabled={!hydrated||preparing} className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-brand-blue px-4 py-2 font-medium text-white shadow-sm hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-teal/50 disabled:pointer-events-none disabled:opacity-50 dark:bg-brand-teal dark:hover:bg-cyan-600 sm:w-auto">
+                {preparing?'Очікуємо запуск…':'Зберегти зашифровану копію'}
+            </button>
         </form>
         {status&&<p role={error?'alert':'status'} className="text-sm">{status}</p>}
-    </Card>;
+    </section>;
 }

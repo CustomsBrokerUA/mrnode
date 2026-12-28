@@ -20,6 +20,7 @@ beforeEach(() => {
     vi.setSystemTime(new Date('2026-12-09T04:22:00Z'));
     vi.stubEnv('MRNODE_MAIL_OBSERVER_KEY', key);
     vi.stubEnv('MRNODE_INVITE_MONITOR_AUTO_HOURS', '2');
+    vi.stubEnv('MRNODE_INVITE_MONITOR_ACTIVE_ONLY','0');
     mocked.save.mockReset();
     mocked.save.mockResolvedValue({ saved: true, cleanup: true });
 });
@@ -33,6 +34,11 @@ describe('scheduled delivery route', () => {
         expect((await POST(request())).status).toBe(404);
         vi.stubEnv('MRNODE_MAIL_OBSERVER_KEY', undefined);
         expect((await POST(request(payload, 'Bearer ' + key))).status).toBe(404);
+        expect(mocked.save).not.toHaveBeenCalled();
+    });
+    it('rejects the old scheduled push when active-only mode is selected',async()=>{
+        vi.stubEnv('MRNODE_INVITE_MONITOR_ACTIVE_ONLY','1');
+        expect((await POST(request(payload,'Bearer '+key))).status).toBe(404);
         expect(mocked.save).not.toHaveBeenCalled();
     });
     it('refuses arbitrary fields and oversize payloads', async () => {

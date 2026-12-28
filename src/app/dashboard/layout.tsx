@@ -5,7 +5,11 @@ import DashboardLayoutClient from "./layout-client";
 import { isArchiveFormRolloutEnabled } from "@/lib/archive-form-pilot";
 import { getArchiveFormPilotContext } from "@/lib/archive-form-pilot-access";
 
+import { ActiveMailActivity } from "@/components/active-mail-activity";
+import { activeMailMonitorEnabled } from "@/lib/active-mail-monitor";
+import { activeObserverConfig } from "@/lib/active-mail-observer-pull";
 import { AdminInviteMailBanner } from "@/components/admin-invite-mail-banner";
+import { WakeScreenRegistration } from "@/components/wake-screen-registration";
 import { INVITE_MAIL_ADMIN_EMAIL, isInviteMailMonitorOperator } from "@/lib/invitation-mail-monitor-access";
 import { getInviteMailBanner } from "./admin/mail-check/actions";
 
@@ -54,7 +58,9 @@ export default async function DashboardLayout({
             mobileCabinetRollout={mobileCabinetRollout} automaticSyncOnly={automaticSyncOnly}
             onlineOnlySync={isOnlineOnlyBackgroundSync()}
             showHeaderCompanyPicker={showHeaderCompanyPicker}>
-            {mailAdmin && <AdminInviteMailBanner initial={await getInviteMailBanner()} />}
+            {userProfile && <WakeScreenRegistration enabled={process.env.MRNODE_WAKE_SCREEN_ENABLED === "1"} />}
+            {userProfile && userProfile.email.toLowerCase() !== "test@gmail.com" && activeMailMonitorEnabled() && activeObserverConfig() && <ActiveMailActivity />}
+            {mailAdmin && <AdminInviteMailBanner initial={await getInviteMailBanner()} activeOnly={activeMailMonitorEnabled()} />}
             {children}
         </DashboardLayoutClient>
     );

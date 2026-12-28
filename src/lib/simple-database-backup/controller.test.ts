@@ -41,3 +41,39 @@ describe('single-source owner-only backup',()=>{
     it('fails closed on export error and releases lock',async()=>{const x=setup();x.deps.generate.mockRejectedValue(new Error('failure'));expect((await x.run(req())).status).toBe(503);expect(x.release).toHaveBeenCalledTimes(1);});
     it('disposes impossible archive length',async()=>{const x=setup();x.deps.generate.mockResolvedValue({contentLength:71,openDownload:()=>Readable.from([]),dispose:x.dispose});expect((await x.run(req())).status).toBe(503);expect(x.dispose).toHaveBeenCalledTimes(1);});
 });
+
+function form(raw='password=fake',extra:Record<string,string>={}) {
+    return new Request(origin+'/api/admin/backups/download',{method:'POST',
+        headers:{origin,'content-type':'application/x-www-form-urlencoded','sec-fetch-site':'same-origin',...extra},body:raw});
+}
+describe('native browser attachment',()=>{
+    it('uses exact bytes, safely decodes password and creates unique filenames',async()=>{
+        const x=setup(),password='пароль + & = %';
+        const raw=new URLSearchParams({password}).toString();
+        const a=await x.run(form(raw)),b=await x.run(form(raw));
+        expect(x.deps.checkPassword).toHaveBeenCalledWith(owner,password);
+        expect(a.status).toBe(200);expect(b.status).toBe(200);
+        expect(a.headers.get('content-disposition')).toMatch(/^attachment; filename="mrnode-backup-[A-Za-z0-9-]+\.mrnode"$/);
+        expect(a.headers.get('content-disposition')).not.toBe(b.headers.get('content-disposition'));
+        expect(a.headers.get('content-length')).toBe(String(x.bytes.length));
+        expect(Buffer.from(await a.arrayBuffer())).toEqual(x.bytes);
+        expect(Buffer.from(await b.arrayBuffer())).toEqual(x.bytes);
+    });
+    it.each(['password=fake&password=again','password=fake&extra=1','password=%FF','password=%','password=','databaseUrl=foreign','password='+encodeURIComponent('😀'.repeat(19))])('rejects invalid form without a lease: %s',async raw=>{
+        const x=setup();expect((await x.run(form(raw))).status).toBe(400);expect(x.deps.claim).not.toHaveBeenCalled();
+    });
+    it('requires same-origin and current owner before opening a lease',async()=>{
+        const x=setup();expect((await x.run(form('password=fake',{origin:'https://other.invalid'}))).status).toBe(403);
+        expect((await x.run(form('password=fake',{'sec-fetch-site':'cross-site'}))).status).toBe(403);
+        x.deps.owner.mockResolvedValue(null);
+        expect((await x.run(form())).status).toBe(403);expect(x.deps.claim).not.toHaveBeenCalled();
+    });
+    it.each([409,429] as const)('cannot bypass admission or retry limits: %s',async status=>{
+        const x=setup(),run=createSimpleBackupController({...x.deps,claim:async()=>({admitted:false,status})});
+        expect((await run(form())).status).toBe(status);expect(x.deps.generate).not.toHaveBeenCalled();
+    });
+    it('never issues an attachment for wrong password',async()=>{
+        const x=setup();x.deps.checkPassword.mockResolvedValue(false);
+        expect((await x.run(form())).status).toBe(403);expect(x.deps.generate).not.toHaveBeenCalled();
+    });
+});

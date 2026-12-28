@@ -1,6 +1,8 @@
 'use server';
 import { isInviteMailMonitorOperator } from '@/lib/invitation-mail-monitor-access';
 import { runInvitationMailProbe } from '@/lib/invitation-email';
+import { activeMailMonitorEnabled } from '@/lib/active-mail-monitor';
+import { isOnlineOnlyBackgroundSync } from '@/lib/background-sync-mode';
 import { combinedMailBannerNotice } from '@/lib/invitation-mail-banner';
 import { MAILBOX_OUTCOMES, readAutomaticMailHealth, readMailHealth, recordProbeMailbox, recordProbeSubmission } from '@/lib/invitation-mail-health-store';
 import { revalidatePath } from 'next/cache';
@@ -11,7 +13,7 @@ export async function getInviteMailBanner() {
     try {
         const enabled = Boolean(process.env.MRNODE_MAIL_OBSERVER_KEY);
         const [manual, automatic] = await Promise.all([readMailHealth(), enabled ? readAutomaticMailHealth() : null]);
-        return combinedMailBannerNotice(manual, automatic, enabled);
+        return combinedMailBannerNotice(manual, automatic, enabled, new Date(), isOnlineOnlyBackgroundSync(), activeMailMonitorEnabled());
     } catch {
         return { level: 'warning' as const, text: 'Не вдалося прочитати стан перевірки пошти.' };
     }
