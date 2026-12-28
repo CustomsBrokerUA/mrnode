@@ -16,7 +16,6 @@ import { getExcelPreference } from '@/actions/excel-preferences';
 import { applyExcelPreset, readBrowserExcelPreset } from '@/lib/excel-preset';
 import { DEFAULT_STATS_SETTINGS } from './constants';
 import { getRawData, decodeWindows1251 } from './utils';
-import { exportExtendedGoodsToExcel } from './export-utils';
 import ArchiveStatistics from './components/archive-statistics';
 import { TabControl } from './components/archive-header';
 import { QuickPreviewModal, DeletePeriodModal, StatisticsSettingsModal } from './components/archive-modals';
