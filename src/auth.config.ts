@@ -1,7 +1,8 @@
 import type { NextAuthConfig } from "next-auth";
 
 export const authConfig = {
-    secret: process.env.AUTH_SECRET || "secret_key_123456789",
+    // Let Auth.js reject requests if no signing secret is configured.
+    secret: process.env.AUTH_SECRET || undefined,
     pages: {
         signIn: "/login",
     },
