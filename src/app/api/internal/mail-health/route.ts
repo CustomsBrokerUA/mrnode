@@ -1,3 +1,4 @@
+import { activeMailMonitorEnabled } from '@/lib/active-mail-monitor';
 import { automaticMailProbeCadence, observerAuthorized, parseObserverResult } from '@/lib/invite-mail-observer';
 import { recordAutomaticMailHealth } from '@/lib/invitation-mail-health-store';
 
@@ -6,7 +7,7 @@ export const runtime = 'nodejs';
 export async function POST(request: Request) {
     const headers = { 'Cache-Control': 'no-store' };
     const cadence = automaticMailProbeCadence(process.env.MRNODE_INVITE_MONITOR_AUTO_HOURS);
-    if (!cadence || !observerAuthorized(request.headers.get('authorization'), process.env.MRNODE_MAIL_OBSERVER_KEY)) {
+    if (activeMailMonitorEnabled() || !cadence || !observerAuthorized(request.headers.get('authorization'), process.env.MRNODE_MAIL_OBSERVER_KEY)) {
         return new Response(null, { status: 404, headers });
     }
     if (!request.headers.get('content-type')?.startsWith('application/json')) {
