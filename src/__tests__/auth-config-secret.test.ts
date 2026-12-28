@@ -28,7 +28,8 @@ it('real Auth.js session endpoint fails closed without its signing secret', asyn
   const report = vi.spyOn(console, 'error').mockImplementation(() => {});
   try {
     const response = await Auth(new Request('http://localhost/api/auth/session'), {
-      ...authConfig, trustHost: true, basePath: '/api/auth',
+      secret: authConfig.secret, providers: authConfig.providers, pages: authConfig.pages,
+      trustHost: true, basePath: '/api/auth',
     });
     expect(response.status).toBe(500);
     expect(String(report.mock.calls.flat().join(' '))).toContain('MissingSecret');
@@ -43,7 +44,8 @@ it('real Auth.js session endpoint accepts an explicitly configured secret', asyn
   const { authConfig } = await import('../auth.config');
   const { Auth } = await import('@auth/core');
   const response = await Auth(new Request('http://localhost/api/auth/session'), {
-    ...authConfig, trustHost: true, basePath: '/api/auth',
+    secret: authConfig.secret, providers: authConfig.providers, pages: authConfig.pages,
+    trustHost: true, basePath: '/api/auth',
   });
   expect(response.status).toBe(200);
   expect(await response.json()).toBeNull();
