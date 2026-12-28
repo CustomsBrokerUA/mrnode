@@ -60,7 +60,8 @@
    оточенні дочірнього процесу (не argv); Linux wrapper очищає зайві змінні та
    обмежує час виконання. DPAPI, AGE й локальне відновлення залишаються Windows.
 3. Окремо погодити необхідні вузькі Render API права на читання конкретного сервісу,
-   env DATABASE_URL і probe, suspend/resume та дозволену зміну DATABASE_URL;
+   env DATABASE_URL і probe, suspend/resume, дозволену зміну DATABASE_URL та
+   один deploy точного pinned commit для зміни активної БД;
    адміністратор Aiven використовується лише на ПК. Не вдавати, що Render
    scoped token або Free гарантовано підтримує всю цю послідовність: перевірити QA.
 4. У робочий веб застосунок після погодженого випуску додати
@@ -103,11 +104,16 @@
   повні міграції MRNode, 33 таблиці, вигадана декларація, signed AGE, незалежний
   локальний restore, окреме відновлення, switch/fence/runtime SQL proof,
   захист попередньої, promote, delete. Provider adapter у цьому тесті підмінений.
-- Render transport/connection proof: unit tests з fake API. Не є фактичним
+- Render transport/connection proof: unit tests з fake API. Зміна DATABASE_URL +
+  resume сама по собі не підтверджує активацію нової БД: потрібен один новий
+  pinned deploy, точний новий live deploy ID та підписаний SQL proof цільової БД.
+  Невизначена відповідь deploy не повторюється; resume без зміни БД не запускає deploy.
+  Не є фактичним
   розгортанням на Render Free. Для реального хостингу потрібне одне погоджене
   QA з цими правами, без реальних даних і без зміни тарифу.
 - Джерела API: https://api-docs.render.com/reference/suspend-service-1,
   https://api-docs.render.com/reference/retrieve-env-var,
   https://api-docs.render.com/reference/update-env-var,
-  https://api-docs.render.com/reference/list-deploys.
+  https://api-docs.render.com/reference/list-deploys,
+  https://api-docs.render.com/reference/create-deploy.
 - Завантаження оригінального простого backup за #134 залишається незалежним від помічника.
