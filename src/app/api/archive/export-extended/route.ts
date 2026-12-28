@@ -522,7 +522,7 @@ export async function GET(req: Request) {
   const multi = independent || new Set(targetCompanyIds).size > 1 ? scope : null;
   // Check membership inside the actual read as well as before it, including
   // when the preview or confirmed download applies to one other company.
-  const singleBatchWhere = needsExpandedPreview ? { ...where, ...multiCompanyHydrationFilter(scope) } : where;
+  const singleBatchWhere = { ...where, ...multiCompanyHydrationFilter(scope) };
   const selectionHash = needsExpandedPreview ? createHash('sha256').update(JSON.stringify([
     session.user.email, headerCompanyId, [...targetCompanyIds].sort(), showEeDeclarations, fixedCalendar,
     filters, activeKeys, columnOrder, debug, ...(fixtureExcluded ? [fixtureExcluded] : []),
@@ -605,7 +605,7 @@ export async function GET(req: Request) {
     cursorId = batch[batch.length - 1].id;
   }
 
-  if ((independent || needsExpandedPreview) && !await canUseRequestedScope(targetCompanyIds)) {
+  if (!await canUseRequestedScope(targetCompanyIds)) {
     return new Response('Forbidden', { status: 403, headers: { 'Cache-Control': 'no-store' } });
   }
   if (!independent && needsExpandedPreview && (await getActiveCompanyWithAccess()).companyId !== headerCompanyId) {
@@ -627,6 +627,12 @@ export async function GET(req: Request) {
   }
 
   const pass = new PassThrough();
+  class ExportAccessRevoked extends Error {}
+  const assertCurrentExportAccess = async () => {
+    if (!await canUseRequestedScope(targetCompanyIds)) {
+      throw new ExportAccessRevoked('Export access revoked');
+    }
+  };
 
   const now = new Date();
   const yyyy = now.getFullYear();
@@ -660,6 +666,9 @@ export async function GET(req: Request) {
         const batch: DeclWriteRow[] = await readBatch(
           { id: true, customsId: true, mrn: true, status: true, xmlData: true }, writeCursorId, writeOffset, batchSize, workbookIds,
         );
+        // A batch may have been read just before access was revoked.
+        // Do not write it into the workbook until the exact scope is rechecked.
+        await assertCurrentExportAccess();
         if (confirmedRows && workbookIds && batch.length !== Math.min(batchSize, workbookIds.length - writeOffset)) {
           throw new Error('Confirmed export selection changed');
         }
@@ -719,6 +728,7 @@ export async function GET(req: Request) {
               usdRate = cached;
             } else {
               const rate = await getUSDExchangeRateForDate(usdRateDateRaw, { fallbackToCurrent: false }).catch(() => null);
+              await assertCurrentExportAccess();
               usdRate = typeof rate === 'number' && Number.isFinite(rate) && rate > 0 ? rate : null;
               usdRateCache.set(usdRateDateRaw, usdRate);
             }
@@ -881,9 +891,14 @@ export async function GET(req: Request) {
         writeCursorId = batch[batch.length - 1].id;
       }
 
+      await assertCurrentExportAccess();
       await workbook.commit();
       pass.end();
-    } catch {
+    } catch (error) {
+      if (error instanceof ExportAccessRevoked) {
+        pass.destroy(new Error('Export access revoked'));
+        return;
+      }
       if (confirmedRows) {
         pass.destroy(new Error('Confirmed export could not be completed'));
         return;
