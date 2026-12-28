@@ -61,7 +61,7 @@ export function MailCheck({ activeSubject, acceptedAt, checkStatus }: {
         {saved && <p role="status">Результат збережено.</p>}
         {activeSubject && acceptedAt && (
             <form onSubmit={save} className="space-y-3 rounded-xl border p-4">
-                <p>Resend прийняв лист з темою <strong className="break-words">{activeSubject}</strong>. Це ще не підтверджує доставку.</p>
+                <p>Resend прийняв лист з темою <strong className="break-words">{activeSubject}</strong>. {checkStatus !== 'delivered' && 'Це ще не підтверджує доставку.'}</p>
                 {checkStatus === 'delivered' ? <p role="status">Доставку підтверджено.</p> : <>
                     <Label htmlFor="mailbox-outcome">Результат у тестовій скриньці</Label>
                     <select id="mailbox-outcome" className="block w-full rounded border bg-white p-2 dark:bg-slate-900"
