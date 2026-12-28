@@ -38,9 +38,9 @@ export function createPostgresOperator(c) {
     function unfence(e){if(exact(e).enabled)throw fail('expected_fenced');ctl('ALTER DATABASE '+ident(e.name)+' ALLOW_CONNECTIONS true');if(!exact(e).enabled)throw fail('unfence_uncertain');}
     function manifest(e){
         if(!exact(e).enabled)throw fail('database_fenced');
-        const tables=sql(e.name,"SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename COLLATE \"C\"").split('\n').filter(Boolean);
+        const tables=sql(e.name,"SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename COLLATE \"C\"").split(/\r?\n/).filter(Boolean);
         if(!tables.includes('_prisma_migrations')||!accessTables.every(t=>tables.includes(t)))throw fail('unexpected_schema');
-        const migrations=sql(e.name,'SELECT migration_name || \':\' || checksum FROM "_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name COLLATE "C"').split('\n').filter(Boolean);
+        const migrations=sql(e.name,'SELECT migration_name || \':\' || checksum FROM "_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name COLLATE "C"').split(/\r?\n/).filter(Boolean);
         if(!migrations.length||new Set(migrations).size!==migrations.length||sql(e.name,"SELECT (SELECT count(*) FROM pg_constraint WHERE NOT convalidated)+(SELECT count(*) FROM pg_index WHERE NOT indisvalid)")!=='0')throw fail('invalid_schema');
         const shape=sql(e.name,"SELECT encode(sha256(convert_to(COALESCE(string_agg(table_name||':'||column_name||':'||udt_name||':'||is_nullable,',' ORDER BY table_name COLLATE \"C\",ordinal_position),''),'UTF8')),'hex') FROM information_schema.columns WHERE table_schema='public'");
         if(!/^[a-f0-9]{64}$/.test(shape))throw fail('schema_proof_uncertain');
