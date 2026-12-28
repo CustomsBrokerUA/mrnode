@@ -5,6 +5,7 @@ import {createReadStream} from 'node:fs';
 import {lstat,readFile} from 'node:fs/promises';
 import {isAbsolute} from 'node:path';
 import {pipeline} from 'node:stream/promises';
+import {createPgCommandFactory} from './pg-client-command.mjs';
 import {assertOwnerPrivateFile} from './owner-private-storage.mjs';
 import {stageVerifiedDatabaseBackup,DATABASE_BACKUP_ENVELOPE_HEADER_BYTES} from '../../src/lib/simple-database-backup/envelope-validator.mjs';
 
@@ -16,7 +17,8 @@ const accessTables=['User','UserCompany','Company','GoogleIdentity','CompanyInvi
 const cleanEnv=()=>({PATH:process.env.PATH,HOME:process.env.HOME,SystemRoot:process.env.SystemRoot,LANG:'C',LD_LIBRARY_PATH:process.env.LD_LIBRARY_PATH});
 const finish=c=>new Promise((resolve,reject)=>{c.once('error',()=>reject(fail('restore_tool_failed')));c.once('close',(code,signal)=>code===0&&!signal?resolve():reject(fail('restore_tool_failed')));});
 export function createPostgresOperator(c) {
-    if(!['psql','pgRestore','age'].every(k=>isAbsolute(c[k]??'')))throw fail('local_tools_missing');
+    if(!isAbsolute(c.age??''))throw fail('local_tools_missing');
+    const pgCommand=createPgCommandFactory(c);
     const local=c.localOnly===true, prefix=local?'mrnode_qa_':'mrnode_restore_';
     if(!Number.isInteger(c.port)||c.port<1||c.port>65535||typeof c.host!=='string'||!/^[\w.-]+$/.test(c.host))throw fail('invalid_endpoint');
     if(local?c.host!=='127.0.0.1':!c.host.endsWith('.aivencloud.com')||!isAbsolute(c.caFile??'')||!c.adminPassword)throw fail('strict_tls_required');
@@ -24,7 +26,7 @@ export function createPostgresOperator(c) {
     if(c.controlDatabase!==(local?'postgres':'defaultdb'))throw fail('invalid_control_database');
     const name=v=>{ident(v);if(['postgres','defaultdb','template0','template1'].includes(v)||(local&&!v.startsWith(prefix)))throw fail('protected_database');return v;};
     const env=(database,user=c.adminUser,password=c.adminPassword??'')=>({...cleanEnv(),PGHOST:c.host,PGPORT:String(c.port),PGDATABASE:database,PGUSER:user,PGPASSWORD:password,PGSSLMODE:local?'disable':'verify-full',...(local?{}:{PGSSLROOTCERT:c.caFile}),PGCONNECT_TIMEOUT:'8',PGAPPNAME:'mrnode-owner-local',PGOPTIONS:'-c lock_timeout=5000 -c statement_timeout=60000'});
-    const sql=(database,query,user,password)=>{const result=spawnSync(c.psql,['-X','-qAt','--no-password','-v','ON_ERROR_STOP=1'],{env:env(database,user,password),input:query,timeout:65000,maxBuffer:16*1024*1024,stdio:['pipe','pipe','ignore'],windowsHide:true});if(result.status!==0||result.error)throw fail('database_query_failed');return result.stdout.toString('utf8').trim();};
+    const sql=(database,query,user,password)=>{const command=pgCommand('psql',['-X','-qAt','--no-password','-v','ON_ERROR_STOP=1'],env(database,user,password));const result=spawnSync(command.executable,command.args,{env:command.env,input:query,timeout:65000,maxBuffer:16*1024*1024,stdio:['pipe','pipe','ignore'],windowsHide:true});if(result.status!==0||result.error)throw fail('database_query_failed');return result.stdout.toString('utf8').trim();};
     const ctl=q=>sql(c.controlDatabase,q);
     function identity(n){
         name(n);const r=ctl('SELECT oid::text,datname,datallowconn::text FROM pg_database WHERE datname='+lit(n));if(!r)return null;
@@ -93,8 +95,9 @@ export function createPostgresOperator(c) {
             const roleProof=sql(n,"SELECT current_user||'|'||current_database()||'|'||rolsuper::text||'|'||rolcreaterole::text||'|'||rolcreatedb::text||'|'||rolreplication::text||'|'||rolbypassrls::text FROM pg_roles WHERE rolname=current_user",restoreRole,restorePassword);
             if(roleProof!==restoreRole+'|'+n+'|false|false|false|false|false')throw fail('restore_role_scope_uncertain');
             const signal=AbortSignal.timeout(600000);
+            const command=pgCommand('pgRestore',['--single-transaction','--exit-on-error','--no-owner','--no-privileges','--no-password','--dbname',n],env(n,restoreRole,restorePassword));
             const a=spawn(c.age,['--decrypt','-i',ageIdentityFile],{env:cleanEnv(),stdio:['pipe','pipe','ignore'],windowsHide:true,signal});
-            const p=spawn(c.pgRestore,['--single-transaction','--exit-on-error','--no-owner','--no-privileges','--no-password','--dbname',n],{env:env(n,restoreRole,restorePassword),stdio:['pipe','ignore','ignore'],windowsHide:true,signal});
+            const p=spawn(command.executable,command.args,{env:command.env,stdio:['pipe','ignore','ignore'],windowsHide:true,signal});
             try{await Promise.all([finish(a),finish(p),pipeline(createReadStream(staged.path,{start:DATABASE_BACKUP_ENVELOPE_HEADER_BYTES}),a.stdin,{signal}),pipeline(a.stdout,p.stdin,{signal})]);}catch(err){a.kill();p.kill();throw err;}
             ctl('ALTER ROLE '+ident(restoreRole)+' NOLOGIN PASSWORD NULL');
             if(ctl('SELECT rolcanlogin::text FROM pg_roles WHERE rolname='+lit(restoreRole))!=='false')throw fail('restore_role_seal_uncertain');

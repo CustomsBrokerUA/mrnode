@@ -16,8 +16,7 @@
     "initialDatabaseName": "mrnode_initial",
     "initialDatabaseOid": "12345",
     "caFile": "C:\\Users\\OWNER\\MRNode-private\\aiven-ca.pem",
-    "psql": "C:\\tools\\pgsql\\bin\\psql.exe",
-    "pgRestore": "C:\\tools\\pgsql\\bin\\pg_restore.exe",
+    "wsl": { "distribution": "MRNode-Postgres-Client", "user": "mrnodeclient" },
     "age": "C:\\tools\\age\\age.exe"
   },
   "localRecovery": {

@@ -47,8 +47,18 @@
 2. Створити публічну конфігурацію за `scripts/database-manager/config.example.json`,
    замінити всі умовні значення точними погодженими ID сервісу, owner/workspace,
    environment, origin, database name+OID, поточним runtime role, pinned Git commit,
-   шляхами до локальних PostgreSQL 19 і age, шляхом CA у Render. Не записувати
-   паролі або токени у цей JSON.
+   шляхами до локальних PostgreSQL 19 (локальне контрольне відновлення) та age,
+   шляхом CA у Render. Для Aiven на Windows рекомендовано окремий погоджений
+   WSL дистрибутив з PostgreSQL client 18 та Python 3, фіксованим ім’ям і
+   непривілейованим користувачем; `postgres.wsl` задає лише distribution/user.
+   Потрібен фактичний strict TLS тест обох напрямів і контроль перенесення
+   stdin без текстового перекодування. Не записувати паролі або токени у цей JSON.
+   Якщо існує перевірений нативний клієнт, можна прибрати `postgres.wsl` і задати
+   абсолютні `postgres.psql` та `postgres.pgRestore`; автоматичного fallback немає.
+   WSL викликається лише fixed wsl.exe/--exec/Python, не через shell. TLS
+   `verify-full` обов’язковий, CA шлях перекладає WSLENV, секрет лишається в
+   оточенні дочірнього процесу (не argv); Linux wrapper очищає зайві змінні та
+   обмежує час виконання. DPAPI, AGE й локальне відновлення залишаються Windows.
 3. Окремо погодити необхідні вузькі Render API права на читання конкретного сервісу,
    env DATABASE_URL і probe, suspend/resume та дозволену зміну DATABASE_URL;
    адміністратор Aiven використовується лише на ПК. Не вдавати, що Render
