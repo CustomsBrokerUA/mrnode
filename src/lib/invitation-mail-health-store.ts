@@ -2,6 +2,7 @@ import 'server-only';
 import { db } from '@/lib/db';
 import { Prisma } from '@prisma/client';
 import { AUTO_MAIL_HEALTH_KEY, observerStatus, type ObserverResult } from "./invite-mail-observer";
+import { isLegacyProbeForSlot, type ActiveProbe, type ProbeSubmission, type ProbeObservation } from './active-mail-monitor';
 import { decideInviteMailHealth } from '../../scripts/lib/invite-mail-health.mjs';
 
 export const MAIL_HEALTH_KEY = 'invite-mail';
@@ -99,6 +100,10 @@ export async function recordAutomaticMailHealth(input: ObserverResult, now = new
             return { saved: false, cleanup: false };
         }
         const data = {
+            // Legacy push reports observation time/bucket, not provider acceptance.
+            // Never carry active-only subject/acceptance evidence into this row.
+            subject: null,
+            probeAcceptedAt: null,
             probeStartedAt: input.started,
             observedAt: now,
             status,
@@ -107,5 +112,46 @@ export async function recordAutomaticMailHealth(input: ObserverResult, now = new
         };
         await tx.inviteMailHealth.upsert({ where: { id }, create: { id, ...data }, update: data });
         return { saved: true, cleanup: status === 'delivered' };
+    });
+}
+
+// One globally claimed slot, durable across process restarts. No provider call inside the transaction.
+export async function claimActiveMailProbe(subject: string, now: Date) {
+    return transaction(async tx => {
+        const id = AUTO_MAIL_HEALTH_KEY;
+        const row = await tx.inviteMailHealth.findUnique({ where: { id } });
+        if (row?.subject === subject || isLegacyProbeForSlot(row, subject) || (row?.probeStartedAt && row.probeStartedAt > now)) return false;
+        if (row?.probeAcceptedAt && now.getTime()-row.probeAcceptedAt.getTime() < 2*60*60_000 &&
+            ['waiting','check-unavailable'].includes(row.status)) return false;
+        const incident = row?.incident === 'not-delivered' && !row.probeAcceptedAt ? null : row?.incident ?? null;
+        const data = {subject, probeStartedAt: now, probeAcceptedAt: null, observedAt: now,
+            status:'sending', incident};
+        await tx.inviteMailHealth.upsert({where:{id},create:{id,...data},update:data});
+        return true;
+    });
+}
+export async function finishActiveMailProbe(subject: string, started: Date, result: ProbeSubmission) {
+    const now = new Date();
+    const accepted = result.accepted === true && result.subject === subject;
+    const status = accepted ? 'waiting' : 'kind' in result && result.kind === 'provider-failure'
+        ? 'provider-rejected' : 'check-unavailable';
+    await db.inviteMailHealth.updateMany({
+        where:{id:AUTO_MAIL_HEALTH_KEY,subject,probeStartedAt:started,status:'sending'},
+        data:{probeAcceptedAt:accepted ? now : null,observedAt:now,status,...(!accepted ? {incident:status}: {})}
+    });
+}
+export async function saveActiveMailObservation(probe: ActiveProbe, result: ProbeObservation) {
+    if (!probe.subject || !probe.probeAcceptedAt || !probe.probeStartedAt) return;
+    const now = new Date();
+    if (now.getTime()-probe.probeAcceptedAt.getTime()<10*60_000) return;
+    const received = result.receivedAt;
+    if (received && (received<probe.probeStartedAt || received>now || !Number.isFinite(received.getTime()))) return;
+    if (result.mailbox==='unavailable' && ['not-delivered','spam','delivered'].includes(probe.status)) return;
+    const status=observerStatus(result.mailbox);
+    await db.inviteMailHealth.updateMany({
+        where:{id:AUTO_MAIL_HEALTH_KEY,subject:probe.subject,probeStartedAt:probe.probeStartedAt,
+            probeAcceptedAt:probe.probeAcceptedAt,observedAt:probe.observedAt},
+        data:{observedAt:now,status,incident:status==='delivered'?null:status,
+            ...(status==='delivered'&&received ? {lastDeliveredAt:received}:{})}
     });
 }

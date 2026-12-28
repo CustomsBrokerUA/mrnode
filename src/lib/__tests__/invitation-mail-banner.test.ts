@@ -55,3 +55,20 @@ describe('Free hosting / latest delivery evidence', () => {
         expect(combinedMailBannerNotice(waiting, missing, true, now, true)?.level).toBe('warning');
     });
 });
+
+describe('active-only mail verdict', () => {
+    it('never marks inactivity or a legacy missed slot as a new delivery incident', () => {
+        const missing = {...health,status:'not-delivered',incident:'not-delivered',probeAcceptedAt:null,lastDeliveredAt:null};
+        expect(combinedMailBannerNotice(null,missing,true,now,true,true)).toBeNull();
+        expect(combinedMailBannerNotice(null,null,true,now,true,true)).toBeNull();
+        expect(combinedMailBannerNotice(null,health,true,new Date('2026-12-07T19:00:00Z'),true,true)).toBeNull();
+    });
+    it('shows a missing submitted mail as a real incident, not an idle slot', () => {
+        const missing = {...health,status:'not-delivered',incident:'not-delivered',probeAcceptedAt:new Date('2026-12-07T15:40:00Z'),lastDeliveredAt:null};
+        expect(combinedMailBannerNotice(null,missing,true,now,true,true)?.level).toBe('alert');
+    });
+    it('retains a real incident while the next probe is waiting', () => {
+        const waiting={...health,status:'sending',incident:'not-delivered',probeAcceptedAt:null};
+        expect(combinedMailBannerNotice(null,waiting,true,now,true,true)?.level).toBe('alert');
+    });
+});
