@@ -1,0 +1,55 @@
+/* Only the modern details chrome, never the customs form itself. */
+.header { background:var(--mr-surface); color:var(--mr-ink); border:1px solid var(--mr-line); border-radius:var(--mr-radius-panel); padding:1rem; display:grid; gap:1rem; min-width:0 }
+.headingRow { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:start; gap:.75rem }
+.back { width:44px; min-width:44px; height:44px; padding:0; border:1px solid var(--mr-control-line); color:var(--mr-ink); border-radius:var(--mr-radius-control); background:var(--mr-raised) }
+.heading { min-width:0 }
+.kicker,.groupLabel { color:var(--mr-muted); font-size:.76rem; font-weight:500 }
+.heading h1 { color:var(--mr-ink); font-size:clamp(1.35rem,2.5vw,1.8rem); line-height:1.2; font-weight:650; margin:.25rem 0; letter-spacing:-.025em }
+.mrn { color:var(--mr-accent); overflow-wrap:anywhere; font-weight:600; font-size:.9rem; font-variant-numeric:tabular-nums }
+.pdf { min-width:0 }
+.pdf button { min-height:44px; max-width:100%; background:var(--mr-accent-strong); color:var(--mr-on-accent); border:1px solid var(--mr-accent-strong); box-shadow:none }
+.pdf button:not(:disabled):hover { background:var(--mr-accent); color:var(--mr-on-accent) }
+.events { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr)); gap:.6rem 1rem; padding:.65rem 0; border-block:1px solid var(--mr-line); margin:0; font-size:.82rem }
+.events dt { color:var(--mr-muted); font-size:.75rem; font-weight:500 }
+.events dd { margin:.15rem 0 0; color:var(--mr-ink); font-weight:600; font-variant-numeric:tabular-nums; overflow-wrap:anywhere }
+.nav { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:.8rem; align-items:end }
+.viewGroup { min-width:0; display:grid; gap:.4rem }
+.choices { display:flex; gap:.3rem; flex-wrap:wrap; min-width:0 }
+.choice { flex:1 1 auto; min-height:44px; padding:.45rem .55rem; font-size:.75rem; font-weight:500; line-height:1.25; border:1px solid var(--mr-control-line); border-radius:var(--mr-radius-control); background:var(--mr-raised); color:var(--mr-ink); overflow-wrap:anywhere; min-width:0 }
+.choice:hover,.back:hover { background:var(--mr-accent-soft); color:var(--mr-accent) }
+.choice[aria-pressed=true] { background:var(--mr-accent-soft); color:var(--mr-accent); font-weight:650; box-shadow:inset 0 -3px var(--mr-accent); border-color:var(--mr-accent) }
+.header :is(button,a):focus-visible { outline:2px solid var(--mr-focus); outline-offset:2px }
+@media(max-width:767px) {
+    .header { padding:.75rem; gap:.6rem }
+    .events { grid-template-columns:repeat(2,minmax(0,1fr)); padding:.5rem 0; gap:.5rem; font-size:.75rem }
+    .headingRow { grid-template-columns:auto minmax(0,1fr); gap:.5rem }
+    .pdf { grid-column:1/-1; width:100% }
+    .pdf button { width:100% }
+    .nav { grid-template-columns:minmax(0,1fr); gap:.65rem }
+    .choices { flex-wrap:nowrap }
+    .choice { flex:1 1 0; font-size:.72rem; padding:.35rem }
+}
+
+/* Scope semantic data styling to the modern tab contents, outside the form and dialogs. */
+.structured,.history { min-width:0; color:var(--mr-ink) }
+.structured :global(.bg-white),.history :global(.bg-white) { background:var(--mr-surface) }
+.structured :global(.bg-slate-50),.history :global(.bg-slate-50) { background:var(--mr-raised) }
+.structured :global(.border-slate-200),.structured :global(.border-slate-100),.history :global(.border-slate-200),.history :global(.border-slate-100) { border-color:var(--mr-line) }
+.structured :global(.text-slate-800),.structured :global(.text-slate-700),.history :global(.text-slate-800),.history :global(.text-slate-700) { color:var(--mr-ink) }
+.structured :global(.text-slate-400),.structured :global(.text-slate-500),.structured :global(.text-slate-600),.history :global(.text-slate-400),.history :global(.text-slate-500),.history :global(.text-slate-600) { color:var(--mr-muted) }
+.structured :global(.text-brand-blue),.history :global(.text-indigo-600) { color:var(--mr-accent) }
+.structured :global(.shadow-sm),.history :global(.shadow-sm) { box-shadow:none }
+.historyTable { overflow-x:auto; max-width:100%; min-width:0 }
+.historyTable:focus-visible { outline:2px solid var(--mr-focus); outline-offset:-2px }
+.scrollHint { display:none; color:var(--mr-muted); font-size:.75rem; padding:.65rem .75rem; margin:0; border-bottom:1px solid var(--mr-line) }
+.history table { min-width:460px }
+.codeCard { background:var(--mr-surface); color:var(--mr-ink); border:1px solid var(--mr-line); border-radius:var(--mr-radius-panel); min-width:0; overflow:hidden; box-shadow:none }
+.codeHeader { background:var(--mr-raised); border-bottom:1px solid var(--mr-line); padding:.8rem 1rem }
+.codeHeader h3 { font-size:.9rem; color:var(--mr-ink); font-weight:600 }
+.code { color:var(--mr-ink); background:var(--mr-surface); font-size:.78rem; line-height:1.55; overflow:auto; max-height:800px; padding:1rem; margin:0; max-width:100%; min-width:0; font-family:ui-monospace,monospace }
+.code:focus-visible { outline:2px solid var(--mr-focus); outline-offset:-2px }
+.xml { white-space:pre-wrap; overflow-wrap:anywhere }
+@media(max-width:767px) {
+    .scrollHint { display:block }
+    .code { padding:.7rem; font-size:.73rem }
+}
