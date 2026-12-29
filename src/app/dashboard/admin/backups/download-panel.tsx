@@ -81,16 +81,16 @@ export function DownloadPanel(){
             if(formRef.current===form)setPreparing(false);
         }
     }
-    return <section className="space-y-3 rounded-lg border p-4" aria-labelledby="runtime-download-title">
+    return <section className="min-w-0 space-y-4 rounded-xl border border-slate-200 bg-white p-4 text-slate-950 shadow-sm dark:border-slate-700 dark:bg-slate-800 dark:text-slate-50 sm:p-6" aria-labelledby="runtime-download-title">
         <h2 id="runtime-download-title" className="text-lg font-semibold">Зберегти зашифровану копію</h2>
         <p className="text-sm text-slate-600 dark:text-slate-300">Копія містить робочу базу та зашифрована твоїм ключем відновлення. Пароль потрібен для підтвердження дії; він не є ключем файла.</p>
         <p className="text-sm">Копію можна перевірити та відновити окремо. Збереження не перемикає робочу базу.</p>
         <p className="text-sm">Завантаженням керує браузер. Можеш перемкнути вкладку, але залиш браузер і цю сторінку відкритими до завершення завантаження.</p>
-        <form ref={formRef} method="post" action="/api/admin/backups/download" encType="application/x-www-form-urlencoded" onSubmit={submit} className="space-y-2">
+        <form ref={formRef} method="post" action="/api/admin/backups/download" encType="application/x-www-form-urlencoded" onSubmit={submit} className="space-y-3">
             <label htmlFor="runtime-backup-password" className="block text-sm font-medium">Пароль MRNode</label>
             <input id="runtime-backup-password" name="password" type="password" autoComplete="current-password" required maxLength={72}
-                className="min-h-11 w-full max-w-sm rounded-md border px-3 py-2"/>
-            <button type="submit" disabled={!hydrated||preparing} className="block min-h-11 rounded-md border px-3 py-2 focus-visible:ring-2">
+                className="min-h-11 w-full max-w-sm rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-teal/50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"/>
+            <button type="submit" disabled={!hydrated||preparing} className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-brand-blue px-4 py-2 font-medium text-white shadow-sm hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-teal/50 disabled:pointer-events-none disabled:opacity-50 dark:bg-brand-teal dark:hover:bg-cyan-600 sm:w-auto">
                 {preparing?'Очікуємо запуск…':'Зберегти зашифровану копію'}
             </button>
         </form>

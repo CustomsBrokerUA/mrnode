@@ -22,7 +22,7 @@ export async function currentSimpleBackupOwner(): Promise<Owner | null> {
     if (!id || user?.id !== id || user.email !== ADMIN_EMAIL) return null;
     return db.user.findFirst({ where: { id, email: ADMIN_EMAIL }, select: { id: true, email: true, sessionVersion: true } });
 }
-async function claim(owner: Owner) {
+export async function claimOwnerBackupOperation(owner: Owner) {
     try {
         return await db.$transaction(async tx => {
             const now = new Date();
@@ -42,16 +42,17 @@ async function claim(owner: Owner) {
         throw e;
     }
 }
+export async function checkSimpleBackupOwnerPassword(owner: Owner, password: string) {
+    const row = await db.user.findFirst({ where: { id: owner.id, email: owner.email, sessionVersion: owner.sessionVersion }, select: { passwordHash: true } });
+    return !!row?.passwordHash && await bcrypt.compare(password, row.passwordHash);
+}
 export async function handleSimpleBackupDownload(request: Request) {
     if (process.env.MRNODE_SIMPLE_BACKUP_ENABLED !== '1') return new Response(null,{status:404,headers:{'Cache-Control':'no-store'}});
     const config = staticBackupConfig(process.env, startupDatabaseUrl);
     if (!config) return new Response(null,{status:503,headers:{'Cache-Control':'no-store'}});
     const controller = createSimpleBackupController({
-        enabled: true, origin: config.origin, owner: currentSimpleBackupOwner, claim,
-        checkPassword: async (owner, password) => {
-            const row = await db.user.findFirst({ where: { id: owner.id, email: owner.email, sessionVersion: owner.sessionVersion }, select: { passwordHash: true } });
-            return !!row?.passwordHash && await bcrypt.compare(password, row.passwordHash);
-        },
+        enabled: true, origin: config.origin, owner: currentSimpleBackupOwner, claim: claimOwnerBackupOperation,
+        checkPassword: checkSimpleBackupOwnerPassword,
         generate: async signal => {
             // Both auth and dump use the same startup database connection identity.
             const actual = await db.$queryRaw<Array<{database:string;role:string}>>`SELECT current_database() AS database, current_user AS role`;
