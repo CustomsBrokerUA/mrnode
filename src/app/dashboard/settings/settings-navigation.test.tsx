@@ -31,6 +31,20 @@ beforeEach(() => {
 });
 
 describe('settings user entry point', () => {
+    it('exposes the modern settings workspace without reading or editing an unselected company', () => {
+        const other = { ...company, id: 'fixture-b', name: 'Інша компанія' };
+        render(<SettingsPageClient mobileCabinetRollout area="company" userProfile={profile} companyInfo={null}
+            explicitCompanyScope companyOptions={[company, other]} />);
+        const workspace = within(screen.getByRole('region', { name: 'Налаштування кабінету' }));
+        expect(workspace.getByRole('heading', { name: 'Налаштування' })).toBeVisible();
+        const nav = within(workspace.getByRole('navigation', { name: 'Розділи налаштувань' }));
+        expect(nav.getByRole('link', { name: /Компанія/ })).toHaveAttribute('aria-current', 'page');
+        expect(workspace.getByRole('combobox', { name: 'Компанія для налаштувань' })).toHaveValue('');
+        expect(workspace.queryByRole('heading', { name: 'Токен митниці' })).not.toBeInTheDocument();
+        expect(getSyncSettings).not.toHaveBeenCalled();
+        expect(updateCustomsToken).not.toHaveBeenCalled();
+    });
+
     it('asks for a company without displaying a token form or reading sync settings', () => {
         const other = { ...company, id: 'fixture-b', name: 'Інша компанія' };
         render(<SettingsPageClient area="company" userProfile={profile} companyInfo={null}

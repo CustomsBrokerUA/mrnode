@@ -5,7 +5,8 @@ import { syncCompanyHref } from "@/lib/sync-company-link";
 import Link from "next/link";
 import type { CompanyRole } from "@/lib/company-access";
 import { useRouter } from "next/navigation";
-import { Button, Input, Card, CardContent, CardHeader, CardTitle, CardDescription, Label } from "@/components/ui";
+import { Button, Input, Card, CardContent, CardHeader, CardTitle, CardDescription, Label, cn } from "@/components/ui";
+import styles from "./settings-register.module.css";
 import { Save, Lock, Eye, EyeOff, AlertCircle, CheckCircle2, Key, Building2, HelpCircle, FileSpreadsheet } from "lucide-react";
 import { updateUserProfile, changeUserPassword } from "@/actions/user";
 import { updateCustomsToken } from "@/actions/company";
@@ -75,6 +76,7 @@ export default function SettingsPageClient({
     hasLocalPassword = true,
     googleSection,
     automaticSyncOnly = false,
+    mobileCabinetRollout = false,
 }: {
     userProfile: UserProfile;
     companyInfo: CompanyInfo;
@@ -87,6 +89,7 @@ export default function SettingsPageClient({
     hasLocalPassword?: boolean;
     googleSection?: React.ReactNode;
     automaticSyncOnly?: boolean;
+    mobileCabinetRollout?: boolean;
 }) {
     const router = useRouter();
     const [isMounted, setIsMounted] = useState(false);
@@ -409,17 +412,18 @@ export default function SettingsPageClient({
     };
 
     return (
-        <div className="space-y-6 max-w-4xl mx-auto">
-            <div>
-                <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">Налаштування</h1>
-                <p className="text-slate-500 dark:text-slate-400">Особисті налаштування та параметри компаній</p>
+        <div className={mobileCabinetRollout ? styles.root : "space-y-6 max-w-4xl mx-auto"} role={mobileCabinetRollout ? "region" : undefined} aria-label={mobileCabinetRollout ? "Налаштування кабінету" : undefined}>
+            <div className={mobileCabinetRollout ? styles.header : undefined}>
+                {mobileCabinetRollout && <p className={styles.kicker}>Робочий реєстр</p>}
+                <h1 className={mobileCabinetRollout ? styles.title : "text-2xl font-bold text-slate-900 dark:text-slate-100"}>Налаштування</h1>
+                <p className={mobileCabinetRollout ? styles.description : "text-slate-500 dark:text-slate-400"}>Особисті налаштування та параметри компаній</p>
             </div>
 
-            <nav aria-label="Розділи налаштувань" className="grid grid-cols-3 gap-2">
+            <nav aria-label="Розділи налаштувань" className={mobileCabinetRollout ? styles.nav : "grid grid-cols-3 gap-2"}>
                 {areas.map(item => (
                     <Link key={item.id} href={item.id === 'account' ? '/dashboard/settings' : `/dashboard/settings?section=${item.id}`}
                         aria-current={area === item.id ? 'page' : undefined}
-                        className={`${areaLinkClass} ${area === item.id
+                        className={mobileCabinetRollout ? styles.areaLink : `${areaLinkClass} ${area === item.id
                             ? 'border-brand-blue bg-blue-50 text-brand-blue dark:border-brand-teal dark:bg-slate-800 dark:text-brand-teal'
                             : 'border-slate-200 bg-white text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100'}`}>
                         <span className="block font-semibold">{item.title}</span>
@@ -427,9 +431,9 @@ export default function SettingsPageClient({
                     </Link>
                 ))}
             </nav>
-            {area === 'account' && <section aria-label="Акаунт" className="min-w-0 space-y-4">
+            {area === 'account' && <section aria-label="Акаунт" className={mobileCabinetRollout ? styles.section : "min-w-0 space-y-4"}>
             {/* Profile Settings */}
-            <Card>
+            <Card className={mobileCabinetRollout ? styles.surface : undefined}>
                 <CardHeader>
                     <CardTitle>Ваш профіль</CardTitle>
                     <CardDescription>Основна інформація про користувача</CardDescription>
@@ -482,7 +486,7 @@ export default function SettingsPageClient({
             {googleSection}
 
             {/* Password Change */}
-            {hasLocalPassword && <Card>
+            {hasLocalPassword && <Card className={mobileCabinetRollout ? styles.surface : undefined}>
                 <CardHeader>
                     <CardTitle className="flex items-center gap-2">
                         <Lock className="w-5 h-5" />
@@ -507,7 +511,9 @@ export default function SettingsPageClient({
                                 <button
                                     type="button"
                                     onClick={() => setShowCurrentPassword(!showCurrentPassword)}
-                                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                                    aria-label={mobileCabinetRollout ? (showCurrentPassword ? "Приховати поточний пароль" : "Показати поточний пароль") : undefined}
+                                    aria-pressed={mobileCabinetRollout ? showCurrentPassword : undefined}
+                                    className={mobileCabinetRollout ? styles.secretToggle : "absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"}
                                     disabled={isPendingPassword}
                                 >
                                     {showCurrentPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -531,7 +537,9 @@ export default function SettingsPageClient({
                                 <button
                                     type="button"
                                     onClick={() => setShowNewPassword(!showNewPassword)}
-                                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                                    aria-label={mobileCabinetRollout ? (showNewPassword ? "Приховати новий пароль" : "Показати новий пароль") : undefined}
+                                    aria-pressed={mobileCabinetRollout ? showNewPassword : undefined}
+                                    className={mobileCabinetRollout ? styles.secretToggle : "absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"}
                                     disabled={isPendingPassword}
                                 >
                                     {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -555,7 +563,9 @@ export default function SettingsPageClient({
                                 <button
                                     type="button"
                                     onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                                    aria-label={mobileCabinetRollout ? (showConfirmPassword ? "Приховати підтвердження пароля" : "Показати підтвердження пароля") : undefined}
+                                    aria-pressed={mobileCabinetRollout ? showConfirmPassword : undefined}
+                                    className={mobileCabinetRollout ? styles.secretToggle : "absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"}
                                     disabled={isPendingPassword}
                                 >
                                     {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -589,15 +599,15 @@ export default function SettingsPageClient({
 
             {/* Danger Zone: Account Deletion */}
             {hasLocalPassword ? <DeleteAccountSection /> : (
-                <Card><CardHeader><CardTitle>Видалення облікового запису</CardTitle>
+                <Card className={mobileCabinetRollout ? styles.surface : undefined}><CardHeader><CardTitle>Видалення облікового запису</CardTitle>
                     <CardDescription>Для підтвердження видалення <a href="#google-account" className="underline">спочатку створіть пароль</a>.</CardDescription>
                 </CardHeader></Card>
             )}
 
             </section>}
-            {area === 'appearance' && <section aria-label="Вигляд" className="min-w-0 space-y-4">
+            {area === 'appearance' && <section aria-label="Вигляд" className={mobileCabinetRollout ? styles.section : "min-w-0 space-y-4"}>
             {/* Interface Settings */}
-            <Card>
+            <Card className={mobileCabinetRollout ? styles.surface : undefined}>
                 <CardHeader>
                     <CardTitle className="flex items-center gap-2">
                         <Monitor className="w-5 h-5" />
@@ -816,7 +826,7 @@ export default function SettingsPageClient({
                 <details id="export-settings" open={showExportSettings || undefined} className="scroll-mt-20 rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
                     <summary className="min-h-11 cursor-pointer px-4 py-3 text-sm font-semibold text-slate-900 dark:text-slate-100">Колонки Excel</summary>
             {/* Export Settings */}
-            <Card>
+            <Card className={mobileCabinetRollout ? styles.surface : undefined}>
                 <CardHeader>
                     <CardTitle className="flex items-center gap-2">
                         <FileSpreadsheet className="w-5 h-5" />
@@ -933,7 +943,7 @@ export default function SettingsPageClient({
                 <details className="rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
                     <summary className="min-h-11 cursor-pointer px-4 py-3 text-sm font-semibold text-slate-900 dark:text-slate-100">Налаштувати попередній дашборд</summary>
             {/* Dashboard Settings */}
-            <Card>
+            <Card className={mobileCabinetRollout ? styles.surface : undefined}>
                 <CardHeader>
                     <CardTitle className="flex items-center gap-2">
                         <BarChart3 className="w-5 h-5" />
@@ -1136,12 +1146,12 @@ export default function SettingsPageClient({
 
                 </details>
             </section>}
-            {area === 'company' && <section aria-label="Компанія" className="min-w-0 space-y-4">
+            {area === 'company' && <section aria-label="Компанія" className={mobileCabinetRollout ? styles.section : "min-w-0 space-y-4"}>
                 <div className="flex flex-wrap gap-x-2">
-                    <Link href="/dashboard/companies" className={secondaryLinkClass}>Мої компанії</Link>
-                    {companyInfo && (automaticSyncOnly || !explicitCompanyScope) && <Link href={syncCompanyHref(automaticSyncOnly ? companyId : undefined)} className={secondaryLinkClass}>Стан синхронізації</Link>}
+                    <Link href="/dashboard/companies" className={mobileCabinetRollout ? styles.secondaryLink : secondaryLinkClass}>Мої компанії</Link>
+                    {companyInfo && (automaticSyncOnly || !explicitCompanyScope) && <Link href={syncCompanyHref(automaticSyncOnly ? companyId : undefined)} className={mobileCabinetRollout ? styles.secondaryLink : secondaryLinkClass}>Стан синхронізації</Link>}
                 </div>
-                {companyOptions.length > 1 && <div className="space-y-2">
+                {companyOptions.length > 1 && <div className={mobileCabinetRollout ? styles.companyPicker : "space-y-2"}>
                     <label htmlFor="settings-company" className="block text-sm font-medium">Компанія для налаштувань</label>
                     <select id="settings-company" className="block min-h-11 w-full min-w-0 max-w-md rounded-lg border border-slate-300 bg-white px-3 text-sm dark:border-slate-600 dark:bg-slate-900"
                         value={companyId ?? ''} onChange={event => {
@@ -1152,17 +1162,17 @@ export default function SettingsPageClient({
                         {companyOptions.map(option => <option key={option.id} value={option.id}>{option.name} · {option.edrpou}</option>)}
                     </select>
                 </div>}
-                {!companyInfo && <Card><CardContent className="pt-6 text-sm">
+                {!companyInfo && <Card className={mobileCabinetRollout ? styles.surface : undefined}><CardContent className="pt-6 text-sm">
                     {requestedCompany ? 'Вибрана компанія недоступна. Перевірте доступ або виберіть іншу.'
                         : companyOptions.length > 1 ? 'Виберіть компанію, щоб відкрити її налаштування.'
                             : 'Немає доступної компанії. Додайте її в розділі «Мої компанії».'}
-                    {requestedCompany && companyOptions.length === 1 && <Link href="/dashboard/settings?section=company" className={secondaryLinkClass}>
+                    {requestedCompany && companyOptions.length === 1 && <Link href="/dashboard/settings?section=company" className={mobileCabinetRollout ? styles.secondaryLink : secondaryLinkClass}>
                         Відкрити {companyOptions[0].name}
                     </Link>}
                 </CardContent></Card>}
             {/* Company Settings */}
             {companyInfo && (
-                <Card>
+                <Card className={mobileCabinetRollout ? styles.surface : undefined}>
                     <CardHeader>
                         <CardTitle className="flex items-center gap-2">
                             <Building2 className="w-5 h-5" />
@@ -1215,7 +1225,7 @@ export default function SettingsPageClient({
 
             {/* Customs Token Settings */}
             {companyInfo && canEditToken && (
-                <Card id="customs-token" className="scroll-mt-20">
+                <Card id="customs-token" className={cn("scroll-mt-20", mobileCabinetRollout && styles.surface)}>
                     <CardHeader>
                         <CardTitle className="flex items-center gap-2">
                             <Key className="w-5 h-5" />
@@ -1239,8 +1249,9 @@ export default function SettingsPageClient({
                                     <button
                                         type="button"
                                         onClick={() => setIsTokenModalOpen(true)}
-                                        className="text-slate-400 hover:text-brand-teal transition-colors"
+                                        className={mobileCabinetRollout ? styles.helpButton : "text-slate-400 hover:text-brand-teal transition-colors"}
                                         title="Як отримати токен?"
+                                        aria-label={mobileCabinetRollout ? "Як отримати токен?" : undefined}
                                     >
                                         <HelpCircle className="w-4 h-4" />
                                     </button>
@@ -1258,7 +1269,9 @@ export default function SettingsPageClient({
                                     <button
                                         type="button"
                                         onClick={() => setShowToken(!showToken)}
-                                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                                        aria-label={mobileCabinetRollout ? (showToken ? "Приховати токен митниці" : "Показати токен митниці") : undefined}
+                                    aria-pressed={mobileCabinetRollout ? showToken : undefined}
+                                    className={mobileCabinetRollout ? styles.secretToggle : "absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"}
                                         disabled={isPendingToken}
                                     >
                                         {showToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -1295,14 +1308,14 @@ export default function SettingsPageClient({
                 </Card>
             )}
 
-                {companyInfo && !canEditToken && <Card><CardContent className="pt-6 text-sm">
+                {companyInfo && !canEditToken && <Card className={mobileCabinetRollout ? styles.surface : undefined}><CardContent className="pt-6 text-sm">
                     Токен митниці: {companyInfo.hasToken ? 'встановлено' : 'не встановлено'}. Змінювати його може власник або учасник компанії.
                 </CardContent></Card>}
                 {companyId && syncCompanyId !== companyId && <p role="status" className="text-sm text-slate-600 dark:text-slate-300">Завантажуємо налаштування компанії…</p>}
                 {companyId && syncCompanyId === companyId && !syncSettings && <p role="status" className="text-sm text-slate-600 dark:text-slate-300">Не вдалося завантажити налаштування синхронізації.</p>}
             {/* Sync Settings */}
             {companyInfo && syncCompanyId === companyId && syncSettings && (
-                <Card>
+                <Card className={mobileCabinetRollout ? styles.surface : undefined}>
                     <CardHeader>
                         <CardTitle className="flex items-center gap-2">
                             <RefreshCw className="w-5 h-5" />
