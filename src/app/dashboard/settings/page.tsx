@@ -1,4 +1,5 @@
 import { isTokenBasedBackgroundSync } from "@/lib/background-sync-mode";
+import { isMobileCabinetRolloutEnabled } from "@/lib/mobile-cabinet-rollout";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { GoogleAccountSection } from "@/components/settings/google-account-section";
@@ -45,5 +46,6 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         showExportSettings={params.panel === "export"}
         hasLocalPassword={google?.hasPassword ?? true}
         automaticSyncOnly={isTokenBasedBackgroundSync()}
+        mobileCabinetRollout={isMobileCabinetRolloutEnabled(true)}
         googleSection={google ? <GoogleAccountSection {...google} message={params.google === "linked" && !google.linked || params.google === "password-set" && !google.hasPassword ? null : googleMessage(params.google)} /> : null} />;
 }

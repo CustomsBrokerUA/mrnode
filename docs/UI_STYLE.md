@@ -11,6 +11,7 @@
 | Деталі МД (сучасна оболонка) | [Заголовок і вкладки](../src/app/dashboard/archive/%5Bid%5D/declaration-details-header.tsx), [локальні стилі](../src/app/dashboard/archive/%5Bid%5D/details-register.module.css) |
 | Сучасна синхронізація | [Заголовок і метрики](../src/app/dashboard/sync/automatic-sync.tsx), [стилі](../src/app/dashboard/sync/sync-register.module.css) |
 | Мої компанії (сучасний rollout) | [стилі компаній](../src/app/dashboard/companies/companies-register.module.css), [мобільні картки](../src/app/dashboard/companies/mobile-companies.tsx), [журнал операцій](../src/app/dashboard/companies/company-operations.tsx) |
+| Налаштування (сучасний rollout) | [стилі](../src/app/dashboard/settings/settings-register.module.css), [наявні форми](../src/app/dashboard/settings/page-client.tsx) |
 | Графіки та кольори станів | [стилі «Огляду і звітів»](../src/app/dashboard/overview/overview.module.css), [візуальна шкала](../src/app/dashboard/overview/overview-chart-scale.ts) |
 
 - Використовуй наявні `Button`, `Input`, `Card` та їхні варіанти, перш ніж робити свої. Для нового екрана бери за зразок сусідні сторінки того самого розділу.
@@ -26,3 +27,5 @@
 - Сучасна синхронізація: заголовок перед вибором компанії; один scope, тільки наявні показники та чесне позначення неактуальних даних. Журнал, пошук однієї МД та видалені декларації зберігають чинні дозволи, обмеження й підтвердження. Резервний/manual режим не змінюй.
 
 - Мої компанії: спільні стилі та доступні підписи дій за компанією, повна назва без обрізання в сучасному режимі, операції тільки для наявних ролей. Не змінювати права, підтвердження видалення/виходу/відновлення або резервний пілот.
+
+- Налаштування: спільна навігація Акаунт/Вигляд/Компанія, читабельні картки та 44px поля. Залишай Google, пароль, токен, видалення профілю, налаштування Excel і scope компанії без зміни логіки/підтверджень; сучасні стилі лише за rollout.
