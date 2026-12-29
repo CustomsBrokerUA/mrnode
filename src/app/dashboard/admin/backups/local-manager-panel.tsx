@@ -74,7 +74,7 @@ export function LocalManagerPanel({enabled,signerSpki}:{enabled:boolean;signerSp
    <p className="text-sm text-slate-600 dark:text-slate-300">Вибери .mrnode, перевір підпис. Для відновлення файл передається лише локальному помічнику, не на публічний сервер.</p>
    <label htmlFor="restore-file" className="text-sm font-medium">Локальний файл</label><Input id="restore-file" type="file" accept=".mrnode" className="h-auto min-h-11 max-w-full py-2" disabled={busy||!signerSpki} onChange={e=>{sequence.current++;setFile(e.target.files?.[0]??null);setProof(null);setChoice(null);}}/>
    {file&&<p className="break-all text-sm">{file.name} · {file.size<1024*1024?Math.max(1,Math.round(file.size/1024))+' КБ':(file.size/1024/1024).toFixed(1)+' МБ'}</p>}
-   {proof&&<p className="text-sm text-emerald-700 dark:text-emerald-300">Підпис підтверджено. Відновлення ще не виконане.</p>}
+   {proof&&<p className="text-sm text-emerald-700 dark:text-emerald-300">Підпис підтверджено. Перевірка підпису не підтверджує відновлення.</p>}
    <div className="flex flex-wrap gap-2"><Button variant="outline" className="min-h-11" disabled={busy||!file||!signerSpki||file.size>MAX_BROWSER_BACKUP_BYTES} onClick={checkFile}>Перевірити підпис</Button><Button className="min-h-11" disabled={locked||!proof} onClick={()=>setChoice({kind:'restore'})}>Відновити в окрему базу</Button><Button variant="outline" className="min-h-11" disabled={locked||!proof} onClick={()=>setChoice({kind:'verify'})}>Контрольне відновлення бекапу</Button></div>
   </Card>
   </div>
