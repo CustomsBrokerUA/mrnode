@@ -1,43 +1,45 @@
 .header {
     flex: none;
     min-inline-size: 0;
-    padding: 6px 9px 9px;
-    padding-inline: max(9px, env(safe-area-inset-left)) max(9px, env(safe-area-inset-right));
-    background: #0c2742;
-    color: white;
+    padding: 8px 12px;
+    padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
+    background: var(--mr-surface);
+    color: var(--mr-ink);
+    border-block-end: 1px solid var(--mr-line);
     z-index: 30;
 }
-.brand { display: flex; align-items: center; gap: 6px; font-weight: 760; font-size: .95rem; margin-bottom: 6px; }
-.logo { display: grid; place-items: center; inline-size: 25px; block-size: 25px; flex: none; border-radius: 6px; background: #187c90; font-size: .78rem; }
+.brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 1.08rem; margin-bottom: 6px; white-space: nowrap; }
+.headerWithoutCompany { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.headerWithoutCompany .brand { margin-bottom: 0; }
 .actions { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; align-items: stretch; min-inline-size: 0; gap: 6px; }
-.actionsWithoutCompany { grid-template-columns: 44px 44px; justify-content: space-between; }
+.actionsWithoutCompany { grid-template-columns: 44px 44px; flex: none; }
 .control {
     position: relative;
     min-inline-size: 0;
     min-block-size: 44px;
     inline-size: 100%;
-    border: 1px solid #7790aa;
-    border-radius: .5rem;
+    border: 1px solid var(--mr-control-line);
+    border-radius: var(--mr-radius-control);
     display: grid;
     place-items: center;
-    color: white;
-    background: #183953;
+    color: var(--mr-ink);
+    background: var(--mr-surface);
     cursor: pointer;
 }
-.control:hover { background: #244967; }
-.control:focus-visible, .sheet :is(button,a):focus-visible { outline: 2px solid #3499df; outline-offset: 2px; }
+.control:hover { background: var(--mr-raised); }
+.control:focus-visible, .sheet :is(button,a):focus-visible { outline: 2px solid var(--mr-focus); outline-offset: 2px; }
 .control:disabled { cursor: wait; }
 .companyControl { grid-template-columns: minmax(0,1fr) 20px; text-align: start; justify-items: stretch; padding: 3px 8px; }
 .companyControl small, .companyControl strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.companyControl small { color: #c4d7e9; font-size: .71rem; }
+.companyControl small { color: var(--mr-muted); font-size: .71rem; }
 .companyControl strong { min-inline-size: 0; font-size: .86rem; }
 .companyControl svg { align-self: center; }
 .companyContext { min-inline-size: 0; min-block-size: 44px; display: grid; align-content: center; padding: 3px 8px; }
 .companyContext small, .companyContext strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.companyContext small { color: #c4d7e9; font-size: .71rem; }
+.companyContext small { color: var(--mr-muted); font-size: .71rem; }
 .companyContext strong { font-size: .86rem; }
 
-.noticeDot { position: absolute; top: 7px; right: 7px; inline-size: .5rem; block-size: .5rem; border-radius: 50%; background: #ffb39a; }
+.noticeDot { position: absolute; top: 7px; right: 7px; inline-size: .5rem; block-size: .5rem; border-radius: 50%; background: var(--mr-notice); }
 .sheet {
     position: fixed;
     inset: auto 0 0;
@@ -47,35 +49,33 @@
     max-block-size: 90vh;
     max-block-size: calc(92dvh - 6px);
     padding: 0;
-    border: 1px solid #becfe2;
-    border-radius: 14px 14px 0 0;
-    background: white;
-    color: #152d44;
+    border: 1px solid var(--mr-control-line);
+    border-radius: var(--mr-radius-panel) var(--mr-radius-panel) 0 0;
+    background: var(--mr-surface);
+    color: var(--mr-ink);
     overflow: hidden;
-    box-shadow: 0 0 36px #100d1d33;
+    box-shadow: var(--mr-shadow-overlay);
 }
-.sheet::backdrop { background: #10223588; }
+.sheet::backdrop { background: var(--mr-backdrop); }
 .sheetFrame { max-block-size: inherit; display: flex; flex-direction: column; min-inline-size: 0; }
 .sheetHeader {
     display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none;
-    border-bottom: 1px solid #dbe5ee; padding: 8px 12px;
+    border-bottom: 1px solid var(--mr-line); padding: 8px 12px;
 }
 .sheetHeader h2 { font-weight: 700; font-size: 1.1rem; overflow-wrap: anywhere; }
-.sheetClose { flex: none; inline-size: 44px; block-size: 44px; display: grid; place-items: center; border: 1px solid #ccdbea; border-radius: 8px; }
+.sheetClose { flex: none; inline-size: 44px; block-size: 44px; display: grid; place-items: center; border: 1px solid var(--mr-control-line); border-radius: 8px; }
 .sheetBody { padding: 10px 12px; min-block-size: 0; min-inline-size: 0; overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere; touch-action: pan-y; }
-.sheetFooter { flex: none; padding: 8px 12px max(8px, env(safe-area-inset-bottom)); border-top: 1px solid #dbe5ee; }
+.sheetFooter { flex: none; padding: 8px 12px max(8px, env(safe-area-inset-bottom)); border-top: 1px solid var(--mr-line); }
 .sheetFrame:not(:has(> footer)) .sheetBody { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
 .sheetRow {
     display: flex; align-items: center; gap: 8px; inline-size: 100%; min-block-size: 44px; min-inline-size: 0; text-align: start; overflow-wrap: anywhere;
-    border: 1px solid #c8d9e9; padding: 6px 9px; border-radius: 8px; background: #f7faff;
+    border: 1px solid var(--mr-line); padding: 6px 9px; border-radius: 8px; background: var(--mr-raised);
 }
 .sheetRow svg { flex: none; }
-.sheetRow:is([aria-current=page],[aria-current=true]) { border-color: #a9c7e7; background: #e9f3fc; }
+.sheetRow:is([aria-current=page],[aria-current=true]) { border-color: var(--mr-control-line); color: var(--mr-accent); background: var(--mr-accent-soft); box-shadow: inset 3px 0 var(--mr-accent); }
+.sheetRow:not(:disabled):hover, .sheetClose:hover { background: var(--mr-accent-soft); }
 .sheetRow:disabled { opacity: .7; cursor: default; }
-:global(.dark) .sheet { background: #1b2a3e; color: #e4eef9; border-color: #4b6481; }
-:global(.dark) .sheetHeader, :global(.dark) .sheetFooter, :global(.dark) .sheetClose { border-color: #4b6481; }
-:global(.dark) .sheetRow { background: #243a53; border-color: #4b6481; }
-:global(.dark) .sheetRow:is([aria-current=page],[aria-current=true]) { background: #304c66; }
+
 
 /* Declaration details: stay over the paper instead of reflowing it. */
 .responsiveSheet { max-block-size: min(72vh, 40rem); max-block-size: min(72dvh, 40rem); }

@@ -1,0 +1,39 @@
+/* MRNode “Митний реєстр”: semantic palette shared by the workspace.
+   Existing screen-specific styles migrate incrementally; no global Tailwind remapping. */
+:root {
+  --mr-canvas: #f2f5f6;
+  --mr-surface: #ffffff;
+  --mr-raised: #f8fafb;
+  --mr-ink: #172633;
+  --mr-muted: #526675;
+  --mr-line: #d4dfe4;
+  --mr-control-line: #adbec7;
+  --mr-accent: #086180;
+  --mr-accent-strong: #0b506a;
+  --mr-accent-soft: #e5f1f5;
+  --mr-on-accent: #ffffff;
+  --mr-focus: #086180;
+  --mr-notice: #b64629;
+  --mr-backdrop: rgb(23 38 51 / 46%);
+  --mr-radius-control: 8px;
+  --mr-radius-panel: 12px;
+  --mr-shadow-overlay: 0 10px 32px rgb(20 41 54 / 14%);
+}
+
+html.dark, html[data-theme="dark"] {
+  --mr-canvas: #141c20;
+  --mr-surface: #1b252b;
+  --mr-raised: #202d34;
+  --mr-ink: #edf4f7;
+  --mr-muted: #b1c7d2;
+  --mr-line: #34474f;
+  --mr-control-line: #58717d;
+  --mr-accent: #a3d9e8;
+  --mr-accent-strong: #a3d9e8;
+  --mr-accent-soft: #203e4a;
+  --mr-on-accent: #13252d;
+  --mr-focus: #a3d9e8;
+  --mr-notice: #ffb39a;
+  --mr-backdrop: rgb(0 0 0 / 58%);
+  --mr-shadow-overlay: 0 10px 32px rgb(0 0 0 / 28%);
+}
