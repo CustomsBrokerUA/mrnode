@@ -18,6 +18,36 @@ const fixture = {
 };
 
 describe('details pilot entry point', () => {
+    it('separates the declaration workspace views from technical formats while retaining the selected view and PDF', async () => {
+        await act(async () => { render(<DeclarationDetailsClient formPilot pdfPilot declaration={fixture} />); });
+        expect(screen.getByRole('heading', { name: 'Бланк МД' })).toBeInTheDocument();
+        const views = within(screen.getByRole('group', { name: 'Перегляд декларації' }));
+        const technical = within(screen.getByRole('group', { name: 'Технічні формати' }));
+        expect(views.getByRole('button', { name: 'Бланк МД' })).toHaveAttribute('aria-pressed', 'true');
+        expect(views.getByRole('button', { name: 'ТАБЛИЦЯ ГРАФ' })).toBeInTheDocument();
+        expect(views.getByRole('button', { name: 'ІСТОРІЯ СТАТУСІВ' })).toBeInTheDocument();
+        expect(technical.getByRole('button', { name: 'XML' })).toBeInTheDocument();
+        expect(technical.getByRole('button', { name: 'JSON (DEBUG)' })).toBeInTheDocument();
+        fireEvent.click(views.getByRole('button', { name: 'ІСТОРІЯ СТАТУСІВ' }));
+        expect(views.getByRole('button', { name: 'ІСТОРІЯ СТАТУСІВ' })).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.getByRole('heading', { name: 'Митна декларація' })).toBeInTheDocument();
+        expect(views.getByRole('button', { name: 'Бланк МД' })).toHaveAttribute('aria-pressed', 'false');
+        fireEvent.click(technical.getByRole('button', { name: 'XML' }));
+        expect(technical.getByRole('button', { name: 'XML' })).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.getByText('Вихідний XML')).toBeInTheDocument();
+        expect(document.querySelector('pre')?.textContent).toBe(fixture.xmlData);
+        fireEvent.click(technical.getByRole('button', { name: 'JSON (DEBUG)' }));
+        expect(screen.getByText('Парсинг JSON (Debug)')).toBeInTheDocument();
+        expect(document.querySelector('pre')).toHaveAttribute('tabindex', '0');
+        expect(screen.getByRole('button', { name: 'Завантажити PDF' })).toBeInTheDocument();
+        expect(screen.getByText('Коментарі тесту')).toBeInTheDocument();
+    });
+    it('keeps the reserve details entry without the modern view groups', async () => {
+        await act(async () => { render(<DeclarationDetailsClient declaration={fixture} />); });
+        expect(screen.queryByRole('group', { name: 'Перегляд декларації' })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'ТАБЛИЦЯ ГРАФ' })).toHaveAttribute('aria-pressed', 'true');
+    });
+
     it('links goods switching, exact customs unit cost and the existing electronic invoice, without replacing the current data tabs', async () => {
         render(<DeclarationDetailsClient formPilot pdfPilot declaration={fixture} />);
         const paper = screen.getByRole('group', { name: 'Бланк першої сторінки митної декларації' });

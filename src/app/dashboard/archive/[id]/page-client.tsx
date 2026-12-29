@@ -56,6 +56,8 @@ import { withScreenCommonDocuments } from "@/lib/declaration-pdf/screen-face";
 import { hasArchiveReturnOrigin } from "../archive-return-state";
 import { MobileInvoice } from "./mobile-invoice";
 import { DownloadDeclarationPdf } from "./download-pdf";
+import { DeclarationDetailsHeader } from "./declaration-details-header";
+import detailsStyles from "./details-register.module.css";
 import { lockDialogBackground } from "@/lib/dialog-scroll-lock";
 
 
@@ -313,8 +315,10 @@ export default function DeclarationDetailsClient({ declaration, formPilot = fals
 
     const printWorkspace = !!(formPilot && activeTab === 'form' && printForm && printedGood);
     return (
-        <div className={cn("min-w-0 space-y-6 max-w-5xl mx-auto pb-20 relative", isMobilePilot && activeTab === 'form' && "pb-36")}>
+        <div className={cn("min-w-0 space-y-6 max-w-5xl mx-auto pb-20 relative", formPilot && "space-y-4", isMobilePilot && activeTab === 'form' && "pb-36")}>
             {/* Header / Actions */}
+            {formPilot ? <DeclarationDetailsHeader mrn={header.mrn} declarationId={declaration.id} active={activeTab}
+                onSelect={setActiveTab} onBack={returnToArchive} times={customsTimes} canPdf={pdfPilot} prominentPdf={printWorkspace} /> : (
             <div className={cn("bg-white p-4 rounded-lg border border-slate-200 z-10 shadow-sm", printWorkspace ? "flex flex-wrap items-center justify-between gap-2 dark:border-slate-700 dark:bg-slate-900" : formPilot ? "flex flex-wrap items-center gap-x-4 gap-y-3 md:sticky md:top-0" : pdfPilot ? "flex flex-wrap items-center justify-between gap-3 sticky top-0" : "flex items-center justify-between sticky top-0")}>
                 <div className={cn("flex min-w-0 items-center gap-4",printWorkspace && "flex-1 gap-2 sm:gap-3")}>
                     <Button variant="ghost" size="sm" aria-label="До архіву" onClick={returnToArchive} className={cn("border border-slate-200 h-9 w-9 shrink-0 p-0",printWorkspace && "h-11 w-11 dark:border-slate-700")}>
@@ -344,7 +348,7 @@ export default function DeclarationDetailsClient({ declaration, formPilot = fals
                     <TabControl active={activeTab === 'json'} onClick={() => setActiveTab('json')} label="JSON (DEBUG)" />
                     <TabControl active={activeTab === 'raw'} onClick={() => setActiveTab('raw')} label="XML" />
                 </div>
-            </div>
+            </div>)}
 
             {formPilot && activeTab === 'form' ? (
                 <Card className={cn("min-w-0 p-3 sm:p-5",printWorkspace && "border-slate-200 bg-slate-50 px-2 shadow-none sm:px-6 dark:border-slate-700 dark:bg-slate-900")}>
@@ -377,7 +381,7 @@ export default function DeclarationDetailsClient({ declaration, formPilot = fals
                     />
                 </Card>
             ) : activeTab === 'structured' ? (
-                <div className="space-y-4">
+                <div className={cn("space-y-4", formPilot && detailsStyles.structured)}>
                     {/* General Section - First Row */}
                     <SectionTitle title="Загальна інформація (Заголовки)" />
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -1578,10 +1582,11 @@ export default function DeclarationDetailsClient({ declaration, formPilot = fals
                     </div>
                 </div>
             ) : activeTab === 'protocol' ? (
-                <div className="space-y-4">
+                <div className={cn("space-y-4", formPilot && detailsStyles.history)}>
                     {protocol.length > 0 ? (
                         <SectionContainer title="Історія статусів оформлення (ccd_proc)">
-                            <TableList
+                            {formPilot && <p className={detailsStyles.scrollHint}>Прокрутіть таблицю вбік, щоб побачити всі графи.</p>}
+                            <TableList responsiveHistory={formPilot}
                                 columns={["Дата", "Процес", "Інспектор", "Посвідчення", "Код/Корист."]}
                                 data={protocol.map(p => [
                                     p.date,
@@ -1602,20 +1607,21 @@ export default function DeclarationDetailsClient({ declaration, formPilot = fals
                     )}
                 </div>
             ) : activeTab === 'json' ? (
-                <Card className="bg-white border-slate-200 shadow-sm">
-                    <CardHeader className="border-b bg-slate-50 py-3">
-                        <CardTitle className="text-xs font-bold text-slate-500">Парсинг JSON (Debug)</CardTitle>
+                <Card className={formPilot ? detailsStyles.codeCard : "bg-white border-slate-200 shadow-sm"}>
+                    <CardHeader className={formPilot ? detailsStyles.codeHeader : "border-b bg-slate-50 py-3"}>
+                        <CardTitle className={formPilot ? "text-sm font-semibold" : "text-xs font-bold text-slate-500"}>Парсинг JSON (Debug)</CardTitle>
                     </CardHeader>
                     <CardContent className="p-0">
-                        <pre className="p-4 text-slate-600 text-[10px] font-mono overflow-auto max-h-[800px] leading-relaxed">
+                        <pre tabIndex={formPilot ? 0 : undefined} className={formPilot ? detailsStyles.code : "p-4 text-slate-600 text-[10px] font-mono overflow-auto max-h-[800px] leading-relaxed"}>
                             {JSON.stringify(parseRawOnly(xmlDataForMapping), null, 2)}
                         </pre>
                     </CardContent>
                 </Card>
             ) : (
-                <Card className="bg-slate-900 border-none shadow-2xl">
-                    <CardContent className="p-4">
-                        <pre className="text-slate-300 text-[11px] font-mono leading-relaxed overflow-x-auto max-h-[800px] whitespace-pre-wrap">
+                <Card className={formPilot ? detailsStyles.codeCard : "bg-slate-900 border-none shadow-2xl"}>
+                    {formPilot && <CardHeader className={detailsStyles.codeHeader}><CardTitle className="text-sm font-semibold">Вихідний XML</CardTitle></CardHeader>}
+                    <CardContent className={formPilot ? "p-0" : "p-4"}>
+                        <pre tabIndex={formPilot ? 0 : undefined} className={formPilot ? cn(detailsStyles.code, detailsStyles.xml) : "text-slate-300 text-[11px] font-mono leading-relaxed overflow-x-auto max-h-[800px] whitespace-pre-wrap"}>
                             {declaration.xmlData || "NULL"}
                         </pre>
                     </CardContent>
@@ -2762,9 +2768,9 @@ function SectionContainer({ title, children }: { title: string, children: React.
     );
 }
 
-function TableList({ columns, data, color = "" }: { columns: string[], data: string[][], color?: string }) {
+function TableList({ columns, data, color = "", responsiveHistory = false }: { columns: string[], data: string[][], color?: string, responsiveHistory?: boolean }) {
     if (data.length === 0) return <div className="p-4 text-center text-slate-400 text-xs">Дані відсутні</div>;
-    return (
+    const table = (
         <table className="w-full text-left border-collapse text-[11px]">
             <thead className="bg-slate-50 border-b border-slate-100 font-bold text-slate-400 uppercase">
                 <tr>
@@ -2784,6 +2790,7 @@ function TableList({ columns, data, color = "" }: { columns: string[], data: str
             </tbody>
         </table>
     );
+    return responsiveHistory ? <div role="region" aria-label="Прокручувана таблиця історії статусів" tabIndex={0} className={detailsStyles.historyTable}>{table}</div> : table;
 }
 
 function ModalField({ icon, label, value, highlight = false }: { icon: React.ReactNode, label: string, value: string, highlight?: boolean }) {
