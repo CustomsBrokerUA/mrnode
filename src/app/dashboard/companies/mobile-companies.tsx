@@ -7,6 +7,7 @@ import { MobileWorkspaceSheet } from '../mobile/workspace-sheet';
 import type { CompanyCustomsStatus } from '@/lib/company-customs-status';
 import { CompanyCustomsConnection } from './company-customs-status';
 import styles from './mobile-companies.module.css';
+import { cn } from '@/components/ui';
 
 export type MobileCompany = {
   id: string;
@@ -26,8 +27,8 @@ const roleLabels = {
   VIEWER: 'Переглядач без права редагування',
 } satisfies Record<MobileCompany['role'], string>;
 
-export function AddMobileCompany() {
-  return <Link href="/dashboard/companies/new" className={styles.add}>
+export function AddMobileCompany({ modern = false }: { modern?: boolean } = {}) {
+  return <Link href="/dashboard/companies/new" className={cn(styles.add, modern && styles.addModern)}>
     <span className={styles.addIcon}><Plus size={19} aria-hidden="true" /></span>
     <span><strong>Додати компанію</strong><small>Підключити компанію до кабінету</small></span>
     <ChevronRight size={19} aria-hidden="true" />
@@ -35,6 +36,7 @@ export function AddMobileCompany() {
 }
 
 type Props = {
+  modern?: boolean;
   companies: MobileCompany[];
   onActivate: (company: MobileCompany) => Promise<void>;
   onMembers: (company: MobileCompany) => void;
@@ -44,7 +46,7 @@ type Props = {
   onRestore: (company: MobileCompany) => void;
 };
 
-export function MobileCompaniesList({ companies, onActivate, onMembers, onHistory, onDelete, onLeave, onRestore }: Props) {
+export function MobileCompaniesList({ companies, onActivate, onMembers, onHistory, onDelete, onLeave, onRestore, modern = false }: Props) {
   const [open, setOpen] = useState<{ id: string; view: 'more' | 'details' } | null>(null);
   const [activating, setActivating] = useState<string | null>(null);
   const selected = companies.find(company => company.id === open?.id);
@@ -66,7 +68,7 @@ export function MobileCompaniesList({ companies, onActivate, onMembers, onHistor
   };
 
   return (
-    <section aria-label="Ваші компанії" className={styles.listSection}>
+    <section aria-label="Ваші компанії" className={cn(styles.listSection, modern && styles.modern)}>
       <h2>Ваші компанії <span className={styles.count}>{companies.length}</span></h2>
       {companies.length === 0 && <p className={styles.empty}>У цьому акаунті ще немає компаній.</p>}
       <ul className={styles.list}>

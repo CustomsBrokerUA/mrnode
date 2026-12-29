@@ -5,7 +5,8 @@ import { Building2, Plus, Users, Trash2, Edit, Crown, User, Eye, ArrowLeft, Rota
 import { getUserCompanies, setActiveCompany, deleteCompany, restoreCompany, leaveCompany } from '@/actions/companies';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { Button } from '@/components/ui';
+import { Button, cn } from '@/components/ui';
+import styles from './companies-register.module.css';
 import CompanyMembersModal from '@/components/company-members-modal';
 import CompanyAuditLogModal from '@/components/company-audit-log-modal';
 import type { CompanyCustomsStatus } from '@/lib/company-customs-status';
@@ -228,18 +229,19 @@ export default function CompaniesPageClient({ pilotCompanyId, mobileCabinetRollo
   }
 
   return (
-    <div className="space-y-6">
+    <div className={mobileCabinetRollout ? styles.root : "space-y-6"} role={mobileCabinetRollout ? "region" : undefined} aria-label={mobileCabinetRollout ? "Керування компаніями" : undefined}>
       {/* Header */}
-      {mobilePilot ? <div className="min-w-0 space-y-3">
-        <Link href="/dashboard" className="inline-flex min-h-[44px] items-center gap-2 rounded-lg px-2 font-semibold text-brand-blue dark:text-brand-teal">
+      {mobilePilot ? <div className={mobileCabinetRollout ? styles.header : "min-w-0 space-y-3"}>
+        <Link href="/dashboard" className={cn("inline-flex min-h-[44px] items-center gap-2 rounded-lg px-2 font-semibold text-brand-blue dark:text-brand-teal", mobileCabinetRollout && styles.back)}>
           <ArrowLeft size={18} aria-hidden="true" /> До дашборду
         </Link>
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Мої компанії</h1>
-          <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Перемикайте робочий простір або відкривайте дані компанії.</p>
+        <div className={mobileCabinetRollout ? styles.headingText : undefined}>
+          {mobileCabinetRollout && <p className={styles.kicker}>Робочий реєстр</p>}
+          <h1 className={mobileCabinetRollout ? styles.title : "text-2xl font-bold text-slate-900 dark:text-white"}>Мої компанії</h1>
+          <p className={mobileCabinetRollout ? styles.description : "mt-1 text-sm text-slate-600 dark:text-slate-300"}>{mobileCabinetRollout ? 'Переглядайте права, доступ до митниці й операції за компаніями.' : 'Перемикайте робочий простір або відкривайте дані компанії.'}</p>
         </div>
-        <AddMobileCompany />
-      </div> : <div className="flex items-center justify-between">
+        <AddMobileCompany modern={mobileCabinetRollout} />
+      </div> : <div className={mobileCabinetRollout ? styles.header : "flex items-center justify-between"}>
         <div className="flex items-center gap-4">
           <Link href="/dashboard">
             <Button variant="ghost" size="sm">
@@ -247,14 +249,15 @@ export default function CompaniesPageClient({ pilotCompanyId, mobileCabinetRollo
               Назад
             </Button>
           </Link>
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Мої компанії</h1>
-            <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-              Управління вашими компаніями
+          <div className={mobileCabinetRollout ? styles.headingText : undefined}>
+            {mobileCabinetRollout && <p className={styles.kicker}>Робочий реєстр</p>}
+            <h1 className={mobileCabinetRollout ? styles.title : "text-2xl font-bold text-slate-900 dark:text-white"}>Мої компанії</h1>
+            <p className={mobileCabinetRollout ? styles.description : "text-sm text-slate-500 dark:text-slate-400 mt-1"}>
+              {mobileCabinetRollout ? 'Переглядайте права, доступ до митниці й операції за компаніями.' : 'Управління вашими компаніями'}
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className={cn("flex items-center gap-2", mobileCabinetRollout && styles.headerActions)}>
           <Button
             variant={showDeleted ? "primary" : "outline"}
             size="sm"
@@ -274,16 +277,16 @@ export default function CompaniesPageClient({ pilotCompanyId, mobileCabinetRollo
 
       {headerCompany && (
         <Link href={`/dashboard/settings?section=company&company=${encodeURIComponent(headerCompany.id)}`}
-          className="inline-flex min-h-11 items-center rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-brand-blue focus-visible:outline-2 focus-visible:outline-brand-teal dark:border-slate-700 dark:bg-slate-900 dark:text-brand-teal">
+          className={mobileCabinetRollout ? styles.activeLink : "inline-flex min-h-11 items-center rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-brand-blue focus-visible:outline-2 focus-visible:outline-brand-teal dark:border-slate-700 dark:bg-slate-900 dark:text-brand-teal"}>
           Налаштування активної компанії
         </Link>
       )}
 
-      <div className={mobilePilot ? "flex min-w-0 flex-wrap items-center gap-2" : ""}>
-      <div className="bg-slate-100 dark:bg-slate-800 p-1 rounded-lg inline-flex gap-1">
+      <div className={mobileCabinetRollout ? styles.tabsRow : mobilePilot ? "flex min-w-0 flex-wrap items-center gap-2" : ""}>
+      <div className={mobileCabinetRollout ? styles.tabs : "bg-slate-100 dark:bg-slate-800 p-1 rounded-lg inline-flex gap-1"}>
         <button
           onClick={() => setTab('companies')}
-          aria-pressed={mobilePilot ? tab === 'companies' : undefined}
+          aria-pressed={mobilePilot || mobileCabinetRollout ? tab === 'companies' : undefined}
           className={`${mobilePilot ? 'min-h-[44px] px-2' : 'px-4'} py-1.5 text-sm font-semibold rounded-md transition-all ${tab === 'companies'
             ? 'bg-white dark:bg-slate-700 text-brand-blue dark:text-white shadow-sm'
             : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
@@ -293,7 +296,7 @@ export default function CompaniesPageClient({ pilotCompanyId, mobileCabinetRollo
         </button>
         <button
           onClick={() => setTab('operations')}
-          aria-pressed={mobilePilot ? tab === 'operations' : undefined}
+          aria-pressed={mobilePilot || mobileCabinetRollout ? tab === 'operations' : undefined}
           className={`${mobilePilot ? 'min-h-[44px] px-2' : 'px-4'} py-1.5 text-sm font-semibold rounded-md transition-all ${tab === 'operations'
             ? 'bg-white dark:bg-slate-700 text-brand-blue dark:text-white shadow-sm'
             : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
@@ -311,7 +314,7 @@ export default function CompaniesPageClient({ pilotCompanyId, mobileCabinetRollo
 
       {/* Companies Grid */}
       {tab === 'companies' ? (
-        mobilePilot ? <MobileCompaniesList companies={companies}
+        mobilePilot ? <MobileCompaniesList companies={companies} modern={mobileCabinetRollout}
           onActivate={company => handleSetActive(company.id)}
           onMembers={company => handleOpenMembers(company.id, company.role)}
           onHistory={company => handleOpenAuditLog(company.id, company.name)}
@@ -319,7 +322,7 @@ export default function CompaniesPageClient({ pilotCompanyId, mobileCabinetRollo
           onLeave={company => { void handleLeave(company.id); }}
           onRestore={company => { void handleRestore(company.id); }}
         /> : companies.length === 0 ? (
-          <div className="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 p-12 text-center">
+          <div className={cn("bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 p-12 text-center", mobileCabinetRollout && styles.empty)}>
             <Building2 className="w-16 h-16 text-slate-300 dark:text-slate-600 mx-auto mb-4" />
             <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-2">
               Немає компаній
@@ -335,19 +338,22 @@ export default function CompaniesPageClient({ pilotCompanyId, mobileCabinetRollo
             </Link>
           </div>
         ) : (
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          <div className={mobileCabinetRollout ? styles.desktopGrid : "grid gap-4 md:grid-cols-2 lg:grid-cols-3"}>
             {companies.map((company) => (
               <div
                 key={company.id}
-                className={`bg-white dark:bg-slate-900 rounded-lg border-2 transition-all ${company.isActiveCompany
+                role={mobileCabinetRollout ? "article" : undefined}
+                aria-label={mobileCabinetRollout ? company.name : undefined}
+                data-active={mobileCabinetRollout && company.isActiveCompany && !company.deletedAt ? true : undefined}
+                className={cn(`bg-white dark:bg-slate-900 rounded-lg border-2 transition-all ${company.isActiveCompany
                   ? 'border-brand-teal shadow-lg shadow-brand-teal/10'
                   : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
-                  }`}
+                  }`, mobileCabinetRollout && styles.companyCard)}
               >
                 <div className="p-6">
                   {/* Header */}
                   <div className="flex items-start justify-between mb-4">
-                    <div className="flex items-center gap-3 flex-1 min-w-0">
+                    <div className={cn("flex items-center gap-3 flex-1 min-w-0", mobileCabinetRollout && styles.cardIdentity)}>
                       <div className="w-12 h-12 rounded-lg bg-brand-blue/10 dark:bg-brand-teal/20 flex items-center justify-center flex-shrink-0">
                         <Building2 className="w-6 h-6 text-brand-blue dark:text-brand-teal" />
                       </div>
@@ -398,7 +404,7 @@ export default function CompaniesPageClient({ pilotCompanyId, mobileCabinetRollo
                   </div>}
 
                   {/* Actions */}
-                  <div className="flex items-center gap-2 pt-4 border-t border-slate-200 dark:border-slate-800">
+                  <div className={cn("flex items-center gap-2 pt-4 border-t border-slate-200 dark:border-slate-800", mobileCabinetRollout && styles.cardActions)}>
                     {!company.deletedAt && (
                       <>
                         <Button
@@ -445,6 +451,7 @@ export default function CompaniesPageClient({ pilotCompanyId, mobileCabinetRollo
                             variant="outline"
                             size="sm"
                             onClick={() => handleDelete(company.id)}
+                            aria-label={mobileCabinetRollout ? `Видалити компанію: ${company.name}` : undefined}
                             className="text-red-600 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-950"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -481,6 +488,7 @@ export default function CompaniesPageClient({ pilotCompanyId, mobileCabinetRollo
         )
       ) : (
         <CompanyOperations
+          modern={mobileCabinetRollout}
           companies={companies}
           companyId={operationCompanyId}
           onCompanyChange={setOperationCompanyId}

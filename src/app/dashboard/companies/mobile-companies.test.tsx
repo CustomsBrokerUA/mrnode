@@ -122,6 +122,21 @@ describe('FOP-only mobile companies', () => {
     expect(screen.getByRole('button', { name: 'Інші дії: ' + items[1].name })).toBeVisible();
   });
 
+  it('gives the released company workspace an accessible heading, selected tab and explicitly named owner-only controls', async () => {
+    phone = false;
+    render(<CompaniesPageClient mobileCabinetRollout />);
+    const workspace = within(await screen.findByRole('region', { name: 'Керування компаніями' }));
+    expect(workspace.getByRole('heading', { name: 'Мої компанії' })).toBeVisible();
+    expect(workspace.getByRole('button', { name: 'Компанії' })).toHaveAttribute('aria-pressed', 'true');
+    expect(workspace.getByRole('button', { name: 'Операції' })).toHaveAttribute('aria-pressed', 'false');
+    const owner = within(workspace.getByRole('article', { name }));
+    const viewer = within(workspace.getByRole('article', { name: items[1].name }));
+    fireEvent.click(owner.getByRole('button', { name: 'Видалити компанію: ' + name }));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('90 днів'));
+    expect(companyMocks.delete).not.toHaveBeenCalled();
+    expect(viewer.queryByRole('button', { name: /^Видалити компанію:/ })).not.toBeInTheDocument();
+  });
+
   it('keeps the legacy company view on desktop even when the optional mobile release is set', async () => {
     phone = false;
     render(<CompaniesPageClient mobileCabinetRollout />);
