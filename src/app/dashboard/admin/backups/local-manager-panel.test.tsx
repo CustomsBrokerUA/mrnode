@@ -1,6 +1,8 @@
 import {afterEach,describe,it,expect,vi} from 'vitest';
 import {cleanup,render,screen,fireEvent,waitFor,within} from '@testing-library/react';
 import {LocalManagerPanel} from './local-manager-panel';
+import {verifyBrowserBackup} from '@/lib/simple-database-backup/browser-envelope';
+vi.mock('@/lib/simple-database-backup/browser-envelope',async(importOriginal)=>({...await importOriginal<typeof import('@/lib/simple-database-backup/browser-envelope')>(),verifyBrowserBackup:vi.fn()}));
 const catalog={revision:7,activeDatabaseId:'live',primaryDatabaseId:'old',busyOperation:false,recoveryVerifiedAt:Date.now(),entries:[{id:'live',label:'Робоча',revision:1,state:'active',managed:true,retentionHold:false},{id:'old',label:'Попередня',revision:2,state:'retired',managed:true,retentionHold:true},{id:'copy',label:'Копія',revision:3,state:'restored',managed:true,retentionHold:false}]};
 const response=(body:object)=>new Response(JSON.stringify(body));
 describe('owner-local backup panel',()=>{
@@ -45,6 +47,40 @@ describe('owner-local backup panel',()=>{
   expect(fetch).toHaveBeenCalledTimes(3);
   expect(screen.queryByRole('button',{name:'Перемкнутися'})).toBeNull();
  });
+ it('keeps signature-only evidence accurate before and after a successful control restore',async()=>{
+  const checkedAt=Date.now();
+  const recovered={...catalog,recoveryVerifiedAt:checkedAt};
+  const fetch=vi.fn().mockResolvedValueOnce(response({...catalog,recoveryVerifiedAt:null})).mockResolvedValueOnce(response({ticket:{fictional:true},signature:'synthetic'})).mockResolvedValueOnce(response({status:'completed',catalog:recovered}));
+  vi.stubGlobal('fetch',fetch);
+  vi.mocked(verifyBrowserBackup).mockResolvedValue({bytes:3,ciphertextSha256:'a'.repeat(64)});
+  render(<LocalManagerPanel enabled signerSpki="synthetic-public-key"/>);
+  fireEvent.change(screen.getByLabelText('Код підключення'),{target:{value:'synthetic'}});
+  fireEvent.click(screen.getByRole('button',{name:'Підключити'}));
+  await waitFor(()=>expect(screen.getByRole('heading',{name:'Робоча'})).toBeTruthy());
+  const file=new File(['abc'],'fixture.mrnode');
+  fireEvent.change(screen.getByLabelText('Локальний файл'),{target:{files:[file]}});
+  fireEvent.click(screen.getByRole('button',{name:'Перевірити підпис'}));
+  const note='Підпис підтверджено. Перевірка підпису не підтверджує відновлення.';
+  await waitFor(()=>expect(screen.getByText(note)).toBeTruthy());
+  expect(screen.queryByText(/Останнє незалежне відновлення поточної копії/)).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'Контрольне відновлення бекапу'}));
+  fireEvent.click(screen.getByRole('checkbox'));
+  fireEvent.change(screen.getByLabelText('Пароль MRNode для підтвердження дії'),{target:{value:'synthetic-password'}});
+  fireEvent.click(screen.getByRole('button',{name:'Підтвердити'}));
+  await waitFor(()=>expect(screen.getByText('Операцію підтверджено. Перелік баз оновлено.')).toBeTruthy());
+  expect(screen.getByText(note)).toBeTruthy();
+  expect(screen.getByText(/Останнє незалежне відновлення поточної копії/)).toBeTruthy();
+  expect(screen.queryByText(/Відновлення ще не виконане/)).toBeNull();
+  expect(fetch.mock.calls[1][0]).toBe('/api/admin/backups/ticket');
+  expect(JSON.parse(fetch.mock.calls[1][1].body).intent).toMatchObject({kind:'verify',fileHash:'a'.repeat(64),fileBytes:3});
+  expect(fetch.mock.calls[2][0]).toBe('http://127.0.0.1:17654/execute');
+  expect(fetch.mock.calls[2][1].body).toBe(file);
+  expect(JSON.stringify(fetch.mock.calls[2][1])).not.toContain('synthetic-password');
+  fireEvent.change(screen.getByLabelText('Локальний файл'),{target:{files:[new File(['def'],'another.mrnode')]}});
+  expect(screen.queryByText(note)).toBeNull();
+  expect(screen.getByRole('button',{name:'Контрольне відновлення бекапу'})).toHaveProperty('disabled',true);
+ });
+
  it('notifies if loopback could not be reached',async()=>{
   vi.stubGlobal('fetch',vi.fn().mockRejectedValue(Error('refused')));
   render(<LocalManagerPanel enabled signerSpki={null}/>);
