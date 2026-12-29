@@ -11,7 +11,8 @@ import { syncDeclarations, getDeclarationsWithoutDetails, fetchDeclarationDetail
 import { syncFromLastSync } from "@/actions/sync-incremental";
 import SyncPeriodsStatusBar from "@/components/sync-periods-status-bar";
 import { ManualAutomaticDetail } from "./manual-automatic-detail";
-import { AutomaticSyncDashboard, SyncUnavailable, useSyncSummary } from "./automatic-sync";
+import { AutomaticSyncDashboard, SyncHeading, SyncUnavailable, useSyncSummary } from "./automatic-sync";
+import styles from "./sync-register.module.css";
 import DeletedDeclarations from "./deleted-declarations";
 import { CompanyBackgroundSync, ScopedBackgroundSync } from "@/components/company-background-sync";
 import { SyncCompanyPicker, useSyncCompanyOptions } from "./company-picker";
@@ -67,13 +68,13 @@ function SyncCompanyView({ initialCompanyId }: { initialCompanyId?: string }) {
     }, [gate.mode, scoped, scopedMode]);
     const option = options?.find(candidate => candidate.id === companyId);
     const controls = requiresChoice || scoped || showPickerAfterChoice || gate.mode === "automatic"
-        ? <SyncCompanyPicker companyId={companyId} options={options ?? []} explicitOnly={requiresChoice} onChange={(id) => {
+        ? <SyncCompanyPicker companyId={companyId} options={options ?? []} explicitOnly={requiresChoice} modern={scopedMode} onChange={(id) => {
             setShowPickerAfterChoice(true);
             setSelection(id || undefined);
         }} /> : null;
     if (requiresChoice && !scoped) return (
-        <div className="max-w-5xl mx-auto space-y-4">
-            <h1 className="text-2xl font-bold">Синхронізація</h1>
+        <div className={scopedMode ? styles.root : "max-w-5xl mx-auto space-y-4"}>
+            {scopedMode ? <SyncHeading scoped modern /> : <h1 className="text-2xl font-bold">Синхронізація</h1>}
             {options === null ? <p role="status">Завантажуємо компанії…</p> : options.length
                 ? controls
                 : <p>Немає доступних компаній. <Link className="underline" href="/dashboard/companies">Мої компанії</Link></p>}
@@ -81,19 +82,22 @@ function SyncCompanyView({ initialCompanyId }: { initialCompanyId?: string }) {
     );
 
     const manual = !scopedMode && scoped && !!option && gate.mode === "manual";
-    const main = gate.mode === "automatic" ? <AutomaticSyncDashboard snapshot={gate.snapshot} stale={gate.stale} companyId={companyId} />
+    const main = gate.mode === "automatic" ? <AutomaticSyncDashboard snapshot={gate.snapshot} stale={gate.stale} companyId={companyId} modern={scopedMode} showHeading={!scopedMode} />
         : manual ? <LegacySyncPage key={companyId} companyId={companyId} companyName={option.name}
             canWrite={option.role === 'OWNER' || option.role === 'MEMBER'} />
-            : <SyncUnavailable loading={gate.mode === "checking" || (gate.mode === "manual" && options === null)} scoped={scoped} />;
+            : <SyncUnavailable loading={gate.mode === "checking" || (gate.mode === "manual" && options === null)} scoped={scoped} modern={scopedMode} showHeading={!scopedMode} />;
+    const background = gate.mode === "automatic" && !gate.stale && <CompanyBackgroundSync key={companyId} companyIds={companyId ? [companyId] : []} syncPage />;
     return (
-        <div className="max-w-5xl mx-auto space-y-8">
-            {gate.mode === "automatic" && !gate.stale && <CompanyBackgroundSync key={companyId} companyIds={companyId ? [companyId] : []} syncPage />}
+        <div className={scopedMode ? styles.root : "max-w-5xl mx-auto space-y-8"}>
+            {scopedMode && <SyncHeading scoped modern companyId={gate.mode === "automatic" ? companyId : undefined} />}
+            {!scopedMode && background}
             {controls}
+            {scopedMode && background}
             {main}
             {initialCompanyId && gate.mode === "unavailable" &&
                 <Link className="underline" href="/dashboard/sync">Відкрити список компаній</Link>}
-            {gate.mode === "automatic" && !gate.stale && <ManualAutomaticDetail selectedCompanyId={companyId || undefined} />}
-            {((gate.mode === "automatic" && (!scoped || !gate.stale)) || manual) && <DeletedDeclarations selectedCompanyId={companyId || undefined} />}
+            {gate.mode === "automatic" && !gate.stale && <ManualAutomaticDetail selectedCompanyId={companyId || undefined} modern={scopedMode} />}
+            {((gate.mode === "automatic" && (!scoped || !gate.stale)) || manual) && <DeletedDeclarations selectedCompanyId={companyId || undefined} modern={scopedMode} />}
         </div>
     );
 }

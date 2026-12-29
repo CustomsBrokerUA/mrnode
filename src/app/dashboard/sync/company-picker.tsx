@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { getSyncCompanyOptions } from './company-options';
+import styles from './sync-register.module.css';
 
 type CompanyOption = Awaited<ReturnType<typeof getSyncCompanyOptions>>[number];
 
@@ -16,16 +17,16 @@ export function useSyncCompanyOptions() {
     return options;
 }
 
-export function SyncCompanyPicker({ companyId, onChange, options, explicitOnly }: {
-    companyId: string; onChange: (value: string) => void; options: CompanyOption[]; explicitOnly: boolean;
+export function SyncCompanyPicker({ companyId, onChange, options, explicitOnly, modern = false }: {
+    companyId: string; onChange: (value: string) => void; options: CompanyOption[]; explicitOnly: boolean; modern?: boolean;
 }) {
     if (explicitOnly && options.length < 2) {
         const selected = options.find((option) => option.id === companyId);
-        return selected ? <p className="text-sm">Компанія: <strong>{selected.name}</strong></p> : null;
+        return selected ? <p className={modern ? styles.companySingle : "text-sm"}>Компанія: <strong>{selected.name}</strong></p> : null;
     }
     if (options.length < 2 && !companyId) return null;
     return (
-        <div className="max-w-full space-y-2 rounded-lg border border-slate-200 p-4 dark:border-slate-700">
+        <div className={modern ? styles.companyPicker : "max-w-full space-y-2 rounded-lg border border-slate-200 p-4 dark:border-slate-700"}>
             <label className="block text-sm font-medium" htmlFor="sync-company">Компанія для перегляду синхронізації</label>
             <select
                 id="sync-company"

@@ -9,6 +9,7 @@
 | Заголовки, навігація, відступи робочого простору | [оболонка дашборду](../src/app/dashboard/layout-client.tsx), [стилі оболонки](../src/app/dashboard/register-shell.module.css), [мобільні панелі](../src/app/dashboard/mobile/workspace-mobile.module.css) |
 | Сучасний Архів і мобільні дії | [стилі реєстру](../src/app/dashboard/archive/components/archive-register.module.css), [перелік МД](../src/app/dashboard/archive/components/archive-views/responsive-pilot-view.tsx), [мобільна панель](../src/app/dashboard/archive/components/archive-actions-sheet.tsx) |
 | Деталі МД (сучасна оболонка) | [Заголовок і вкладки](../src/app/dashboard/archive/%5Bid%5D/declaration-details-header.tsx), [локальні стилі](../src/app/dashboard/archive/%5Bid%5D/details-register.module.css) |
+| Сучасна синхронізація | [Заголовок і метрики](../src/app/dashboard/sync/automatic-sync.tsx), [стилі](../src/app/dashboard/sync/sync-register.module.css) |
 | Графіки та кольори станів | [стилі «Огляду і звітів»](../src/app/dashboard/overview/overview.module.css), [візуальна шкала](../src/app/dashboard/overview/overview-chart-scale.ts) |
 
 - Використовуй наявні `Button`, `Input`, `Card` та їхні варіанти, перш ніж робити свої. Для нового екрана бери за зразок сусідні сторінки того самого розділу.
@@ -20,3 +21,5 @@
 - Бланк МД і PDF мають окремі вимоги до відповідності митному зразку. Не перефарбовуй бланк під оболонку MRNode та не змінюй логіку, дані чи права доступу разом із правкою стилю.
 
 - Деталі МД: сучасний заголовок з MRN, поверненням до Архіву, наявною кнопкою PDF і фактичними подіями митниці; окремо робочі вкладки та технічні JSON/XML. Стилі структурованих даних/історії локальні; бланк і PDF не підміняти та не перефарбовувати, резервну оболонку зберігати.
+
+- Сучасна синхронізація: заголовок перед вибором компанії; один scope, тільки наявні показники та чесне позначення неактуальних даних. Журнал, пошук однієї МД та видалені декларації зберігають чинні дозволи, обмеження й підтвердження. Резервний/manual режим не змінюй.

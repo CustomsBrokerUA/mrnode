@@ -2,15 +2,16 @@
 
 import { useEffect, useState } from 'react';
 import { listMissingAutomaticDetails, queueSingleAutomaticDetail } from '@/actions/manual-background-detail';
+import styles from './sync-register.module.css';
 
 type List = NonNullable<Awaited<ReturnType<typeof listMissingAutomaticDetails>>>;
-export function ManualAutomaticDetail({ selectedCompanyId }: { selectedCompanyId?: string } = {}) {
+export function ManualAutomaticDetail({ selectedCompanyId, modern = false }: { selectedCompanyId?: string; modern?: boolean } = {}) {
     // Remount the form so a slow search or an old selection cannot survive
     // changing the company. Authorization is still rechecked on the server.
-    return <DetailForm key={selectedCompanyId ?? 'active'} selectedCompanyId={selectedCompanyId} />;
+    return <DetailForm key={selectedCompanyId ?? 'active'} selectedCompanyId={selectedCompanyId} modern={modern} />;
 }
 
-function DetailForm({ selectedCompanyId }: { selectedCompanyId?: string }) {
+function DetailForm({ selectedCompanyId, modern }: { selectedCompanyId?: string; modern: boolean }) {
     const [list,setList]=useState<List|null>(null);
     const [choice,setChoice]=useState('');
     const [needle,setNeedle]=useState('');
@@ -47,7 +48,7 @@ function DetailForm({ selectedCompanyId }: { selectedCompanyId?: string }) {
         } catch { setMessage('Не вдалося перевірити список. Спробуйте пізніше.'); }
         finally { setBusy(false); }
     }
-    return <section className="rounded-xl border p-4 space-y-3" aria-label="Довантажити деталі однієї МД">
+    return <section className={modern ? styles.detailOperations : "rounded-xl border p-4 space-y-3"} aria-label="Довантажити деталі однієї МД">
         <h2 className="font-semibold">Довантажити деталі однієї МД</h2>
         <p className="text-sm"><strong>Компанія:</strong> {list.companyName}</p>
         {!list.needsToken && <form className="flex flex-wrap items-end gap-2" onSubmit={event=>{event.preventDefault();void search();}}>

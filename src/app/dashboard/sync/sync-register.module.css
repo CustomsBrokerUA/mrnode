@@ -1,0 +1,49 @@
+/* Automatic synchronization workspace only. Legacy/manual rendering remains intact. */
+.root { width:100%; max-width:1240px; min-width:0; margin:0 auto; display:grid; gap:1rem; color:var(--mr-ink) }
+.heading { display:flex; flex-wrap:wrap; align-items:flex-end; justify-content:space-between; gap:.8rem; min-width:0 }
+.kicker { font-size:.78rem; font-weight:500; color:var(--mr-muted) }
+.title { color:var(--mr-ink); font-size:clamp(1.55rem,3vw,2rem); font-weight:650; line-height:1.2; letter-spacing:-.025em; margin:.3rem 0 0 }
+.description { color:var(--mr-muted); font-size:.88rem; margin:.4rem 0 0; line-height:1.45 }
+.archiveLink { min-height:44px; padding:.55rem .85rem; display:inline-flex; align-items:center; justify-content:center; color:var(--mr-accent); background:var(--mr-surface); border-radius:var(--mr-radius-control); border:1px solid var(--mr-control-line); font-size:.88rem; font-weight:500; gap:.4rem }
+.archiveLink:hover { background:var(--mr-accent-soft) }
+.companyPicker { min-width:0; padding:1rem; border:1px solid var(--mr-line); border-radius:var(--mr-radius-panel); background:var(--mr-surface); display:grid; gap:.5rem }
+.companyPicker label,.muted { color:var(--mr-muted); font-size:.82rem; font-weight:500 }
+.companyPicker select { min-height:44px; min-width:0; max-width:100%; width:100%; border:1px solid var(--mr-control-line); border-radius:var(--mr-radius-control); background:var(--mr-raised); color:var(--mr-ink); font-size:.88rem; padding:.5rem .65rem }
+.companySingle { background:var(--mr-surface); border:1px solid var(--mr-line); border-radius:var(--mr-radius-panel); padding:.75rem 1rem; font-size:.86rem; color:var(--mr-ink); overflow-wrap:anywhere }
+.root .surface { min-width:0; background:var(--mr-surface); border:1px solid var(--mr-line); border-radius:var(--mr-radius-panel); color:var(--mr-ink); box-shadow:none }
+.surfaceHeader { border-bottom:1px solid var(--mr-line); padding:1rem; color:var(--mr-ink) }
+.surfaceHeader h3 { font-size:1rem; font-weight:600 }
+.status { border:1px solid var(--mr-line); border-left:4px solid var(--mr-accent); border-radius:var(--mr-radius-control); background:var(--mr-accent-soft); padding:.7rem .8rem; color:var(--mr-ink); font-weight:550; line-height:1.45; font-size:.88rem; overflow-wrap:anywhere }
+.status[data-tone=stale],.status[data-tone=blocked],.status[data-tone=paused] { border-left-color:var(--mr-notice); background:var(--mr-raised) }
+.metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr)); gap:.6rem; margin:0 }
+.metrics>div { min-width:0; background:var(--mr-raised); border:1px solid var(--mr-line); border-radius:var(--mr-radius-control); padding:.75rem }
+.metrics dt,.attempts dt { font-size:.78rem; color:var(--mr-muted); line-height:1.35; margin-bottom:.35rem }
+.metrics dd { font-weight:650; font-size:1.02rem; color:var(--mr-ink); font-variant-numeric:tabular-nums; overflow-wrap:anywhere; margin:0 }
+.attempts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr)); gap:.8rem; margin:0; padding-top:.6rem }
+.attempts dd { color:var(--mr-ink); margin:0; font-size:.88rem; line-height:1.5; overflow-wrap:anywhere; font-variant-numeric:tabular-nums }
+.journal { list-style:none; padding:0; margin:0; display:grid; gap:.75rem }
+.journal li { border-bottom:1px solid var(--mr-line); padding:.25rem 0 .75rem; display:grid; gap:.35rem; min-width:0; overflow-wrap:anywhere }
+.journal li:last-child { border-bottom:0; padding-bottom:0 }
+.journal p:first-child { font-weight:600; color:var(--mr-ink) }
+.journal p { color:var(--mr-muted); font-size:.86rem; font-variant-numeric:tabular-nums; line-height:1.4 }
+.settingsLink { display:inline-flex; min-height:44px; align-items:center; color:var(--mr-accent); font-size:.86rem; text-decoration:underline; text-underline-offset:4px }
+.root :is(a,button,select,input):focus-visible { outline:2px solid var(--mr-focus); outline-offset:2px }
+@media(max-width:767px) {
+ .root { gap:.75rem }
+ .heading { display:grid; align-items:start; gap:.65rem }
+ .archiveLink { width:100% }
+ .companyPicker { padding:.75rem }
+ .surfaceHeader { padding:.8rem }
+ .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); gap:.5rem }
+ .metrics>div:first-child,.metrics>div:last-child:nth-child(2) { grid-column:1/-1 }
+}
+
+/* Scoped actions maintain their current callbacks, confirmations and permission guards. */
+.root .detailOperations,.root .restoreOperations { min-width:0; background:var(--mr-surface); color:var(--mr-ink); border:1px solid var(--mr-line); border-radius:var(--mr-radius-panel); box-shadow:none }
+.detailOperations { padding:1rem; display:grid; gap:.7rem }
+.detailOperations h2 { font-size:1rem; font-weight:600 }
+.detailOperations form>label { min-width:0; flex:1 1 220px }
+.detailOperations :is(input,select) { min-height:44px; border:1px solid var(--mr-control-line); border-radius:var(--mr-radius-control); background:var(--mr-raised); color:var(--mr-ink) }
+.detailOperations button { min-height:44px; background:var(--mr-raised); border-color:var(--mr-control-line); color:var(--mr-ink); border-radius:var(--mr-radius-control); font-weight:500 }
+.restoreOperations :is(button,select,input:not([type=checkbox])) { min-height:44px }
+@media(max-width:767px) { .detailOperations { padding:.8rem } .detailOperations form>button { width:100% } }
