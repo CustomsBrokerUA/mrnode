@@ -28,6 +28,8 @@ type Props = {
     companyName?: string;
     hideStatus?: boolean;
     onlineOnly?: boolean;
+    /** Account-wide foreground driver owns all POSTs; this view only displays status. */
+    observeOnly?: boolean;
     onDisabled?: () => void;
 };
 
@@ -65,7 +67,7 @@ export default function BackgroundSyncIndicator(props: Props) {
     return <SyncIndicator key={props.companyId ?? 'legacy'} {...props} />;
 }
 
-function SyncIndicator({ onDataReady, onDisabled, companyId, companyName, hideStatus, onlineOnly = false }: Props) {
+function SyncIndicator({ onDataReady, onDisabled, companyId, companyName, hideStatus, onlineOnly = false, observeOnly = false }: Props) {
     const [snapshot, setSnapshot] = useState<SyncSnapshot | null>(null);
     const [unreachable, setUnreachable] = useState(false);
     const callbacks = useRef({ onDataReady, onDisabled });
@@ -115,7 +117,7 @@ function SyncIndicator({ onDataReady, onDisabled, companyId, companyName, hideSt
         }
 
         async function request(method: 'GET' | 'POST', force = false) {
-            if (!canRequest() || (method === 'POST' && !force && Date.now() - lastPostAt < WAKE_COALESCE_MS)) return;
+            if (!canRequest() || (observeOnly && method === 'POST') || (method === 'POST' && !force && Date.now() - lastPostAt < WAKE_COALESCE_MS)) return;
             if (inFlight) {
                 if (method === 'POST' && !onlineOnly) queuedPresence = true;
                 return;
@@ -164,7 +166,7 @@ function SyncIndicator({ onDataReady, onDisabled, companyId, companyName, hideSt
                 const becameReady = checked && current?.status !== 'up-to-date' && next.status === 'up-to-date';
                 if (newCompletion) lastCompletion = timestamp;
                 setCurrent(next);
-                if ((newCompletion && (checked || timestamp >= observedFrom)) || becameReady) {
+                if (!observeOnly && ((newCompletion && (checked || timestamp >= observedFrom)) || becameReady)) {
                     refreshDue = true;
                     flushDataRefresh();
                 }
@@ -181,7 +183,8 @@ function SyncIndicator({ onDataReady, onDisabled, companyId, companyName, hideSt
             }
         }
 
-        const presence = () => { void request('POST'); };
+        const presence = () => { void request(observeOnly ? 'GET' : 'POST'); };
+        const accountUpdated = () => { if (observeOnly) void request('GET'); };
         const handleVisibility = () => {
             lastPostAt = -Infinity;
             if (onlineOnly && document.visibilityState !== 'visible') inFlight?.abort();
@@ -219,13 +222,16 @@ function SyncIndicator({ onDataReady, onDisabled, companyId, companyName, hideSt
         document.addEventListener('visibilitychange', handleVisibility);
         window.addEventListener('online', handleOnline);
         window.addEventListener('offline', handleOffline);
+        if (observeOnly) window.addEventListener(BACKGROUND_SYNC_UPDATED_EVENT, accountUpdated);
         if (!companyId) {
             window.addEventListener('companySwitchStart', handleSwitchStart);
             window.addEventListener('companySwitchEnd', handleSwitchEnd);
         }
         const heartbeat = window.setInterval(presence, PRESENCE_INTERVAL_MS);
         const progress = window.setInterval(() => {
-            if (onlineOnly) {
+            if (observeOnly) {
+                if (current?.status === 'waiting' || current?.status === 'syncing') void request('GET');
+            } else if (onlineOnly) {
                 // A visible tab drives a single scoped step; wait until the
                 // next provider budget permits it. No parallel or hidden POSTs.
                 const due = current?.nextCheckNotBefore ? Date.parse(current.nextCheckNotBefore) : NaN;
@@ -240,13 +246,14 @@ function SyncIndicator({ onDataReady, onDisabled, companyId, companyName, hideSt
             document.removeEventListener('visibilitychange', handleVisibility);
             window.removeEventListener('online', handleOnline);
             window.removeEventListener('offline', handleOffline);
+            window.removeEventListener(BACKGROUND_SYNC_UPDATED_EVENT, accountUpdated);
             window.removeEventListener('companySwitchStart', handleSwitchStart);
             window.removeEventListener('companySwitchEnd', handleSwitchEnd);
             window.clearInterval(heartbeat);
             window.clearInterval(progress);
             if (refreshTimer !== undefined) window.clearTimeout(refreshTimer);
         };
-    }, [companyId, onlineOnly]);
+    }, [companyId, onlineOnly, observeOnly]);
 
     if (hideStatus || !snapshot?.enabled || snapshot.status === 'idle') return null;
 

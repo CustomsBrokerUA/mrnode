@@ -800,6 +800,66 @@ describe.runIf(enabled)('background worker on isolated PostgreSQL', () => {
         expect(await db.declaration.count({ where: { companyId, mrn: 'SYNTH-OLD' } })).toBe(1);
     });
 
+    it('account discovery plus exact online requests drain 11 queued synthetic details for two writable companies, with a single shared gate and current rights', async () => {
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_ALL_WITH_TOKEN','1');
+        vi.stubEnv('MRNODE_BACKGROUND_SYNC_ONLINE_ONLY','1');
+        const userId='account-driver-fixture-user', viewer='account-driver-viewer-fixture', noToken='account-driver-no-token-fixture';
+        await db.company.createMany({data:[
+            {id:otherCompanyId,name:'Synthetic second company',edrpou:'90012100',customsToken:fakeToken},
+            {id:viewer,name:'Synthetic viewer company',edrpou:'90012102',customsToken:fakeToken},
+            {id:noToken,name:'Synthetic no token',edrpou:'90012103'},
+        ]});
+        await db.user.create({data:{id:userId,email:'account-driver-fixture@invalid.example',activeCompanyId:companyId}});
+        try {
+            await db.userCompany.createMany({data:[
+                {userId,companyId,role:'OWNER'},
+                {userId,companyId:otherCompanyId,role:'MEMBER'},
+                {userId,companyId:viewer,role:'VIEWER'},
+                {userId,companyId:noToken,role:'OWNER'},
+            ]});
+            gateway.auth.mockResolvedValue({user:{id:userId,email:'account-driver-fixture@invalid.example'}});
+            const {GET:discover}=await import('@/app/api/background-sync/companies/route');
+            const {POST,GET}=await import('@/app/api/background-sync/route');
+            const discovery=await discover();expect(discovery.status).toBe(200);
+            expect((await discovery.json()).companyIds.sort()).toEqual([companyId,otherCompanyId].sort());
+            expect(gateway.detail).not.toHaveBeenCalled();
+            for(const [id,count] of [[companyId,9],[otherCompanyId,2]] as const){
+                await worker.recordBackgroundSyncPresence(id,fakeToken);
+                await db.backgroundSyncState.update({where:{companyId:id},data:{nextListAt:new Date(Date.now()+15*60_000)}});
+                await db.backgroundSyncDetail.createMany({data:Array.from({length:count},(_,i)=>({companyId:id,guid:id+'-detail-'+i,priorityDay:'2026-12-06',retryAt:new Date()}))});
+            }
+            gateway.detail.mockResolvedValue({ok:true,outcome:'stored'});
+            const req=(id:string,method:string)=>new Request('https://mrnode.brokerua.com/api/background-sync?companyId='+id,{method,headers:{origin:'https://mrnode.brokerua.com','sec-fetch-site':'same-origin'}});
+            const once=async(id:string)=>{
+                const response=await POST(req(id,'POST'));expect(response.status).toBe(200);
+                return response.json();
+            };
+            const first=await once(companyId);
+            expect(first.pendingDetails).toBe(8);
+            expect(Date.parse(first.globalNextRequestAt)).toBe(Date.now()+1000);
+            await once(otherCompanyId); // not allowed before shared budget expires
+            expect(gateway.detail).toHaveBeenCalledTimes(1);
+            const sequence=[otherCompanyId,companyId,otherCompanyId,...Array(7).fill(companyId)];
+            for(const id of sequence){
+                vi.setSystemTime(new Date(Date.now()+1000));
+                await once(id);
+            }
+            expect(gateway.detail.mock.calls.map(([id])=>id)).toEqual([companyId,...sequence]);
+            expect(await db.backgroundSyncDetail.count({where:{companyId:{in:[companyId,otherCompanyId]}}})).toBe(0);
+            expect(gateway.list).not.toHaveBeenCalled();
+            expect(await db.user.findUniqueOrThrow({where:{id:userId},select:{activeCompanyId:true}})).toEqual({activeCompanyId:companyId});
+            await db.userCompany.update({where:{userId_companyId:{userId,companyId:otherCompanyId}},data:{isActive:false}});
+            expect(await (await discover()).json()).toMatchObject({companyIds:[companyId]});
+            expect((await POST(req(otherCompanyId,'POST'))).status).toBe(403);
+            expect((await GET(req(companyId,'GET'))).status).toBe(200);
+            expect(gateway.detail).toHaveBeenCalledTimes(11);
+        }finally{
+            await db.userCompany.deleteMany({where:{userId}});
+            await db.user.delete({where:{id:userId}});
+            await db.company.deleteMany({where:{id:{in:[viewer,noToken]}}});
+        }
+    });
+
     it('online-only keeps queued work dormant across silence and checks only the exact company on return', async () => {
         vi.stubEnv('MRNODE_BACKGROUND_SYNC_ALL_WITH_TOKEN', '1');
         vi.stubEnv('MRNODE_BACKGROUND_SYNC_ONLINE_ONLY', '1');

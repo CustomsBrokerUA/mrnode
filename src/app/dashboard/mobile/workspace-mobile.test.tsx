@@ -12,6 +12,8 @@ const mock = vi.hoisted(() => ({
     width: undefined as number | undefined,
     router: { push: vi.fn(), refresh: vi.fn() },
     sync: vi.fn(),
+    driverMount: vi.fn(),
+    driverUnmount: vi.fn(),
     switchCompany: vi.fn(),
     logout: vi.fn(),
 }));
@@ -44,6 +46,10 @@ vi.mock('@/components/global-sync-progress', () => ({ default: () => <p>Глоб
 vi.mock('@/components/background-sync-indicator', () => ({ default: ({ onDisabled }: { onDisabled?: () => void }) =>
     <button type="button" onClick={() => onDisabled?.()}>Вимкнений фоновий режим</button> }));
 vi.mock('@/components/company-switching-loader', () => ({ default: () => null }));
+vi.mock('@/components/account-online-sync', () => ({ default: function MockAccountDriver() {
+    React.useEffect(() => {mock.driverMount();return () => mock.driverUnmount();},[]);
+    return <span data-testid="account-driver" />;
+} }));
 
 const fop = { fullName: 'Демо', email: 'audit@example.invalid', activeCompanyId: 'fop', company: { name: 'Довга пілотна назва ФОП' } };
 const legacyCompany = { ...fop, activeCompanyId: 'outside', company: { name: 'Інша компанія' } };
@@ -253,4 +259,27 @@ describe('register navigation semantics', () => {
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
         expect(mock.sync).not.toHaveBeenCalled();
     });
+});
+
+it('mounts one account driver across normal cabinet navigation, never on admin, demo or legacy layouts', async () => {
+    const layout=(profile=fop,onlineOnlySync=true,automaticSyncOnly=true)=><DashboardLayoutClient userProfile={profile}
+        mobileCabinetRollout automaticSyncOnly={automaticSyncOnly} onlineOnlySync={onlineOnlySync} showHeaderCompanyPicker={false}><SyncScope/></DashboardLayoutClient>;
+    mock.path='/dashboard/archive';
+    const {rerender}=render(layout());
+    expect(screen.getAllByTestId('account-driver')).toHaveLength(1);
+    expect(mock.driverMount).toHaveBeenCalledTimes(1);
+    mock.path='/dashboard/sync';
+    await act(async()=>rerender(layout()));
+    mock.path='/dashboard/settings';
+    await act(async()=>rerender(layout()));
+    expect(mock.driverMount).toHaveBeenCalledTimes(1);
+    mock.path='/dashboard/admin/backups';
+    await act(async()=>rerender(layout()));
+    expect(screen.queryByTestId('account-driver')).toBeNull();
+    expect(mock.driverUnmount).toHaveBeenCalledTimes(1);
+    mock.path='/dashboard/archive';
+    await act(async()=>rerender(layout({...fop,email:'test@gmail.com'})));
+    expect(screen.queryByTestId('account-driver')).toBeNull();
+    await act(async()=>rerender(layout(fop,false,true)));
+    expect(screen.queryByTestId('account-driver')).toBeNull();
 });
