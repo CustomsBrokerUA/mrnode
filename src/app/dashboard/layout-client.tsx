@@ -19,7 +19,8 @@ import {
 import { Button } from "@/components/ui";
 import ExchangeRatesModal from "@/components/exchange-rates-modal";
 import BackgroundSyncIndicator, { BACKGROUND_SYNC_UPDATED_EVENT } from "@/components/background-sync-indicator";
-import { OnlineOnlyBackgroundSync, ScopedBackgroundSync } from "@/components/company-background-sync";
+import { AccountSyncDriver, OnlineOnlyBackgroundSync, ScopedBackgroundSync } from "@/components/company-background-sync";
+import AccountOnlineSync from "@/components/account-online-sync";
 import CompanySelector from "@/components/company-selector";
 import CompanySwitchingLoader from "@/components/company-switching-loader";
 import NotificationsPopover from "@/components/notifications-popover";
@@ -91,6 +92,11 @@ export default function DashboardLayoutClient({
     const [isIdleLoggingOut, setIsIdleLoggingOut] = useState(false);
     const pathname = usePathname();
     const router = useRouter();
+    // Preserve explicitly read-only admin/backups screens, even with a visible owner session.
+    const accountDriverConfigured = !!userProfile && userProfile.email.toLowerCase() !== 'test@gmail.com'
+        && automaticSyncOnly && onlineOnlySync;
+    const accountSyncEnabled = accountDriverConfigured && !isIdleLoggingOut
+        && !!pathname && !/^\/dashboard\/admin(?:\/|$)/.test(pathname);
 
     const clearAccountScopedClientStorage = useCallback(() => {
         if (typeof window === 'undefined') return;
@@ -360,6 +366,7 @@ export default function DashboardLayoutClient({
             <div
                 className={`flex-1 flex flex-col min-w-0 overflow-hidden ml-0 ${isSidebarOpen ? 'lg:ml-64' : 'lg:ml-20'}`}
             >
+                {accountSyncEnabled && <AccountOnlineSync key={userProfile.email} onDataReady={handleBackgroundSyncDataReady} />}
                 {!automaticSyncOnly && userProfile && userProfile.email !== 'test@gmail.com' && (
                     <BackgroundSyncIndicator
                         key={userProfile.email}
@@ -479,8 +486,8 @@ export default function DashboardLayoutClient({
                             <div className="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 p-6 h-64 animate-pulse opacity-50"></div>
                         </div>
                     ) : (
-                        <OnlineOnlyBackgroundSync.Provider value={onlineOnlySync}><ScopedBackgroundSync.Provider value={automaticSyncOnly && userProfile && userProfile.email !== 'test@gmail.com'
-                            ? (showHeaderCompanyPicker ? selectedCompanyId : null) : undefined}>{children}</ScopedBackgroundSync.Provider></OnlineOnlyBackgroundSync.Provider>
+                        <AccountSyncDriver.Provider value={accountDriverConfigured}><OnlineOnlyBackgroundSync.Provider value={onlineOnlySync}><ScopedBackgroundSync.Provider value={automaticSyncOnly && userProfile && userProfile.email !== 'test@gmail.com'
+                            ? (showHeaderCompanyPicker ? selectedCompanyId : null) : undefined}>{children}</ScopedBackgroundSync.Provider></OnlineOnlyBackgroundSync.Provider></AccountSyncDriver.Provider>
                     )}
                 </main>
             </div>

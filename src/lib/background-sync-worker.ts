@@ -107,7 +107,9 @@ export async function getBackgroundSyncStatus(companyId: string, now = new Date(
     const details = detailCounts.reduce((total, counts) => total + counts._count._all, 0);
     const failedDetails = detailCounts.reduce((total, counts) => total + (counts.attempts > 0 ? counts._count._all : 0), 0);
     const lastSuccessfulCheckAt = activity[0]?.checkedAt ?? null;
-    if (!state) return { enabled: true, status: 'idle', activity, lastSuccessfulCheckAt, failedDetails };
+    // Expose only the shared budget timestamp, never the identity of another company's active lease.
+    const globalNextRequestAt = gate?.nextRequestAt && gate.nextRequestAt > now ? gate.nextRequestAt : null;
+    if (!state) return { enabled: true, status: 'idle', activity, lastSuccessfulCheckAt, failedDetails, globalNextRequestAt };
     const pendingDays = countUnverifiedDays(now, state.days);
     const recheck = getBackgroundSyncRecheckState(now, state.days);
     const active = gate?.activeCompanyId === companyId && !!gate?.leaseUntil && gate.leaseUntil > now;
@@ -128,7 +130,7 @@ export async function getBackgroundSyncStatus(companyId: string, now = new Date(
         state.nextRunAt.getTime(), gate?.nextRequestAt?.getTime() ?? 0,
     );
     return {
-        enabled: true, status, lastAttempt,
+        enabled: true, status, lastAttempt, globalNextRequestAt,
         nextCheckNotBefore: scheduledAt && scheduledAt > now.getTime() ? new Date(scheduledAt) : null,
         lastCompletedAt: state.lastCompletedAt, lastSuccessfulCheckAt,
         pendingDays, pendingDetails: details, failedDetails, refreshRetryDays: recheck.retryingDays, activity,

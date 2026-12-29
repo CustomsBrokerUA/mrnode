@@ -1,6 +1,6 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { CompanyBackgroundSync, ScopedBackgroundSync } from '../company-background-sync';
+import { AccountSyncDriver, CompanyBackgroundSync, ScopedBackgroundSync } from '../company-background-sync';
 
 const snapshot = (status: 'syncing' | 'paused' | 'waiting' = 'syncing') =>
     Response.json({ enabled: true, status, pendingDays: 4 });
@@ -68,4 +68,14 @@ it('announces the local Sync choice without duplicating the status card', async 
     expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/background-sync?companyId=two', expect.objectContaining({method:'POST'}));
     await act(async () => {});
     expect(screen.queryByRole('status')).toBeNull();
+});
+
+it('while the account driver exists, scoped views are read-only and Sync does not duplicate GET/POST', async () => {
+    const { rerender } = render(<AccountSyncDriver.Provider value={true}>{surface(['one'])}</AccountSyncDriver.Provider>);
+    expect(await screen.findByRole('status')).toBeTruthy();
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/background-sync?companyId=one', expect.objectContaining({ method: 'GET' }));
+    rerender(<AccountSyncDriver.Provider value={true}><ScopedBackgroundSync.Provider value="one">
+        <CompanyBackgroundSync companyIds={['two']} syncPage />
+    </ScopedBackgroundSync.Provider></AccountSyncDriver.Provider>);
+    expect(fetch).toHaveBeenCalledTimes(1);
 });
