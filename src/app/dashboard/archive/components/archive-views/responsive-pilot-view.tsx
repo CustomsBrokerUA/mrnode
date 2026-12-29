@@ -24,6 +24,7 @@ type Props = {
     onOpenDetails?: (id: string) => void;
     isDeleting: boolean;
     canDelete?: (id: string) => boolean;
+    hideSortControls?: boolean;
 };
 
 const number = new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 2 });
@@ -36,6 +37,21 @@ const columns = [
     ['consignor', 'Відправник'], ['consignee', 'Отримувач'],
     ['invoiceValue', 'Фактурна вартість'], ['goodsCount', 'Кількість товарів'],
 ] as const;
+
+export function ArchiveSortControls({sortColumn,sortDirection,onSort}: Pick<Props,'sortColumn'|'sortDirection'|'onSort'>) {
+    const sort=columns.some(([key])=>key===sortColumn)?sortColumn!:'registeredDate';
+    return <div className={styles.sort}>
+        <label>
+            <span className="sr-only">Поле сортування</span>
+            <select value={sort} onChange={event=>onSort(event.currentTarget.value as SortColumn)}>
+                {columns.map(([key,label])=><option key={key} value={key}>{label}</option>)}
+            </select>
+        </label>
+        <button type="button" aria-label="Змінити напрямок сортування" onClick={()=>onSort(sort)}>
+            {sortColumn && sortDirection==='asc'?'↑':'↓'}
+        </button>
+    </div>;
+}
 
 export function pilotArchiveRow(doc: DeclarationWithRawData) {
     const raw = doc.rawData;
@@ -60,10 +76,9 @@ export function pilotArchiveRow(doc: DeclarationWithRawData) {
 export default function ResponsivePilotView(props: Props) {
     const { docs, groups, selectedIds, selectOne, onDelete, isDeleting, canDelete } = props;
     const entries = groups ?? [{ group: 'all', label: '', docs }];
-    const sort = columns.some(([key]) => key === props.sortColumn) ? props.sortColumn! : 'registeredDate';
     const selected = (doc: DeclarationWithRawData, md: string) => (
-        <input type="checkbox" checked={selectedIds.has(doc.id)} aria-label={`Вибрати ${md}`}
-            onChange={event => selectOne(doc.id, event.currentTarget.checked)} />
+        <label className={styles.rowCheck}><input type="checkbox" checked={selectedIds.has(doc.id)} aria-label={`Вибрати ${md}`}
+            onChange={event => selectOne(doc.id, event.currentTarget.checked)} /></label>
     );
     const actions = (doc: DeclarationWithRawData, md: string) => (
         <div className={styles.actions}>
@@ -85,17 +100,7 @@ export default function ResponsivePilotView(props: Props) {
                         onChange={event => props.selectAll(event.currentTarget.checked)} />
                     Вибрати всі на сторінці
                 </label>
-                <div className={styles.sort}>
-                    <label>
-                        <span className="sr-only">Поле сортування</span>
-                        <select value={sort} onChange={event => props.onSort(event.currentTarget.value as SortColumn)}>
-                            {columns.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-                        </select>
-                    </label>
-                    <button type="button" aria-label="Змінити напрямок сортування" onClick={() => props.onSort(sort)}>
-                        {props.sortColumn && props.sortDirection === 'asc' ? '↑' : '↓'}
-                    </button>
-                </div>
+                {!props.hideSortControls && <ArchiveSortControls sortColumn={props.sortColumn} sortDirection={props.sortDirection} onSort={props.onSort}/>}
             </div>
             {!docs.length ? <p className={styles.empty}>Немає декларацій за поточними умовами.</p> : <>
                 {props.viewMode === 'table' && <table className={styles.table}>
@@ -137,9 +142,8 @@ export default function ResponsivePilotView(props: Props) {
                                 </div>
                                 <div className={styles.metadata}>
                                     {labelled('Дата і тип', `${row.registered} · ${row.type}`)}
-                                    {labelled('Фактурна вартість', row.invoice)}
+                                    {labelled('Фактурна вартість', <>{row.invoice}{row.goods !== null && <span className={styles.goods}>Товарів · {row.goods}</span>}</>)}
                                     {labelled('Відправник', row.sender)}{labelled('Отримувач', row.recipient)}
-                                    {row.goods !== null && labelled('Товарів', row.goods)}
                                 </div>
                                 {actions(doc, row.md)}
                             </article>;

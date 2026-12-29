@@ -4,6 +4,8 @@ import Link from "next/link";
 import React, { useCallback, useState, useMemo, useRef, useEffect } from "react";
 import { archiveCompanySelectionKey, readArchiveReturnCompanies, rememberArchiveReturn, takeArchiveReturn, type ArchiveReturnQuery, type ArchiveReturnState } from './archive-return-state';
 import ResponsivePilotView from './components/archive-views/responsive-pilot-view';
+import ArchiveActionsSheet from './components/archive-actions-sheet';
+import registerStyles from './components/archive-register.module.css';
 import ExcelExportPreview from './components/archive-modals/excel-export-preview';
 import { Button, Input, cn } from "@/components/ui";
 import { Search, FileSpreadsheet, Settings2, Eye, Trash2, Calendar, ChevronLeft, ChevronRight, ArrowUpDown, ArrowUp, ArrowDown, SlidersHorizontal, X, Download, RotateCcw, Table, LayoutGrid, List } from "lucide-react";
@@ -131,6 +133,7 @@ export default function ArchivePageClient({
     const [filterHSCode, setFilterHSCode] = useState<string>('');
     const [filterDeclarationType, setFilterDeclarationType] = useState<string>('');
     const [showFilters, setShowFilters] = useState(false);
+    const [showArchiveActions, setShowArchiveActions] = useState(false);
     const [selectedCompanyIds, setSelectedCompanyIds] = useState<string[]>(() => initialCompanyIds ?? []);
     const companySelectionRef = useRef(archiveCompanySelectionKey(activeCompanyId, selectedCompanyIds));
     const [companySelectionReady, setCompanySelectionReady] = useState(false);
@@ -161,6 +164,7 @@ export default function ArchivePageClient({
     // The published archive and preview follow the selection; the original
     // pilot remains active-company-only.
     const pilotLayout = modernArchive && (archiveFormRollout || singleActiveScope);
+    useEffect(() => { if (!pilotLayout || !isMobile) setShowArchiveActions(false); }, [pilotLayout,isMobile]);
     const excelPreviewEnabled = modernArchive && (archiveFormRollout || singleActiveScope);
     const mobileFilterPilot = modernArchive && isMobile;
     const archiveReturnEnabled = pilotLayout || mobileFilterPilot;
@@ -1201,8 +1205,8 @@ export default function ArchivePageClient({
     );
 
     return (
-        <div className="space-y-6 max-w-7xl mx-auto" ref={archiveRoot}>
-            {companySelectionReady && !selectionPending && sanitizedSelectedCompanyIds.length > 0 &&
+        <div className={pilotLayout ? registerStyles.root : "space-y-6 max-w-7xl mx-auto"} ref={archiveRoot}>
+            {!pilotLayout && companySelectionReady && !selectionPending && sanitizedSelectedCompanyIds.length > 0 &&
                 <CompanyBackgroundSync companyIds={sanitizedSelectedCompanyIds}
                     companyName={deleteCompanies.find(company => company.id === sanitizedSelectedCompanyIds[0])?.name} />}
             {excelPreviewQuery !== null && excelPreviewEnabled && (
@@ -1291,12 +1295,15 @@ export default function ArchivePageClient({
             )}
 
             {/* Page Header */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className={cn("flex flex-col sm:flex-row sm:items-center justify-between gap-4",pilotLayout && registerStyles.header)}>
                 <div>
-                    <h1 className="text-2xl font-bold text-slate-900">Архів декларацій</h1>
-                    <p className="text-slate-500">Перегляд та експорт усіх митних декларацій</p>
+                    {pilotLayout && <p className={registerStyles.kicker}>Робочий реєстр</p>}
+                    <h1 className={pilotLayout ? registerStyles.title : "text-2xl font-bold text-slate-900"}>Архів декларацій</h1>
+                    <p className={pilotLayout ? registerStyles.muted : "text-slate-500"}>Перегляд та експорт митних декларацій</p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className={cn("flex items-center gap-2",pilotLayout && registerStyles.headActions)}>
+                    <div className={pilotLayout ? registerStyles.companyArea : undefined}>
+                    {pilotLayout && deleteCompanies.length>1 && <p className={registerStyles.scopeLabel}>Компанії в архіві</p>}
                     <CompanyFilter
                         initialCompanyIds={pinnedCompanyIds}
                         enableMobileSheet={archiveFormPilot}
@@ -1328,7 +1335,8 @@ export default function ArchivePageClient({
                         independentSelection={independentCompanyScope}
                         storageKey={independentCompanyScope ? `archiveCompanyFilter:${archiveReturnUserId}` : undefined}
                     />
-                    <div className="hidden sm:flex items-center gap-2">
+                    </div>
+                    <div className={cn("hidden sm:flex items-center gap-2",pilotLayout && registerStyles.desktopControls)}>
                         <Button
                             variant="outline"
                             className="gap-2"
@@ -1356,7 +1364,11 @@ export default function ArchivePageClient({
                 </div>
             </div>
 
-            {archiveFormPilot && (
+            {pilotLayout && companySelectionReady && !selectionPending && sanitizedSelectedCompanyIds.length > 0 &&
+                <CompanyBackgroundSync companyIds={sanitizedSelectedCompanyIds}
+                    companyName={deleteCompanies.find(company => company.id === sanitizedSelectedCompanyIds[0])?.name} />}
+
+            {archiveFormPilot && !pilotLayout && (
                 <details className="rounded-lg border border-slate-200 bg-white sm:hidden">
                     <summary className="cursor-pointer px-3 py-3 text-sm font-medium">Дії архіву</summary>
                     <div className="grid gap-2 px-3 pb-3">
@@ -1376,7 +1388,7 @@ export default function ArchivePageClient({
                     </div>
                 </details>
             )}
-            {archiveFormPilot && selectedIds.size > 0 && (
+            {archiveFormPilot && !pilotLayout && selectedIds.size > 0 && (
                 <div className="sm:hidden">
                     <Button type="button" variant="outline" className="min-h-11 gap-2 text-red-700"
                         onClick={deleteSelected} disabled={!selectedCompany || isDeleting}>
@@ -1388,8 +1400,8 @@ export default function ArchivePageClient({
             {!pilotLayout && activeTab === 'list61' && statsContent}
 
             {/* Tabs and View Mode */}
-            <div className="flex items-center justify-between gap-4">
-                <div className="bg-slate-100 dark:bg-slate-800 p-1 rounded-lg inline-flex gap-1">
+            <div className={cn("flex items-center justify-between gap-4",pilotLayout && registerStyles.viewRow)}>
+                {!pilotLayout && <div className="bg-slate-100 dark:bg-slate-800 p-1 rounded-lg inline-flex gap-1">
                     <TabControl
                         active={activeTab === 'list61'}
                         onClick={() => {
@@ -1405,14 +1417,14 @@ export default function ArchivePageClient({
                         }}
                         label="Деталі декларацій"
                     />
-                </div>
+                </div>}
 
                 {/* View Mode Switcher */}
-                <div className="hidden sm:flex items-center gap-2">
+                <div className={cn("hidden sm:flex items-center gap-2",pilotLayout && registerStyles.desktopControls)}>
                     <span className="text-sm text-slate-600">Відображення:</span>
                     <div className="bg-slate-100 p-1 rounded-lg inline-flex gap-1">
                         <button
-                            onClick={() => setViewMode('table')}
+                            onClick={() => setViewMode('table')} aria-pressed={viewMode === 'table'}
                             className={cn(
                                 "px-3 py-1.5 rounded-md text-sm font-medium transition-colors flex items-center gap-1.5",
                                 viewMode === 'table'
@@ -1425,7 +1437,7 @@ export default function ArchivePageClient({
                             <span className="hidden sm:inline">Таблиця</span>
                         </button>
                         <button
-                            onClick={() => setViewMode('cards')}
+                            onClick={() => setViewMode('cards')} aria-pressed={viewMode === 'cards'}
                             className={cn(
                                 "px-3 py-1.5 rounded-md text-sm font-medium transition-colors flex items-center gap-1.5",
                                 viewMode === 'cards'
@@ -1438,7 +1450,7 @@ export default function ArchivePageClient({
                             <span className="hidden sm:inline">Картки</span>
                         </button>
                         <button
-                            onClick={() => setViewMode('compact')}
+                            onClick={() => setViewMode('compact')} aria-pressed={viewMode === 'compact'}
                             className={cn(
                                 "px-3 py-1.5 rounded-md text-sm font-medium transition-colors flex items-center gap-1.5",
                                 viewMode === 'compact'
@@ -1456,8 +1468,8 @@ export default function ArchivePageClient({
 
             {/* Search and Filters - Only show filters for list61 */}
             <div className="space-y-4">
-                <div className="flex flex-col sm:flex-row gap-4">
-                    <div className="flex-1 relative">
+                <div className={cn("flex flex-col sm:flex-row gap-4",pilotLayout && registerStyles.searchRow)}>
+                    <div className={cn("flex-1 relative",pilotLayout && registerStyles.searchField)}>
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
                         <Input
                             aria-label="Пошук декларацій"
@@ -1468,14 +1480,15 @@ export default function ArchivePageClient({
                                 if (pilotLayout) setCurrentPage(1);
                                 // URL will be updated by useEffect with debounce
                             }}
-                            className="pl-10"
+                            className={cn("pl-10",pilotLayout && registerStyles.searchInput)}
                         />
                     </div>
                     {activeTab === 'list61' && (
                         <Button
                             variant="outline"
-                            className="gap-2"
-                            onClick={() => setShowFilters(!showFilters)}
+                            className={cn("gap-2",pilotLayout && registerStyles.filterAction)}
+                            aria-expanded={showFilters}
+                            onClick={() => {setShowArchiveActions(false);setShowFilters(!showFilters);}}
                         >
                             <SlidersHorizontal className="w-4 h-4" />
                             Фільтри
@@ -1497,10 +1510,15 @@ export default function ArchivePageClient({
                             )}
                         </Button>
                     )}
+                    {pilotLayout && isMobile && <Button type="button" variant="outline" className={registerStyles.mobileAction}
+                        aria-expanded={showArchiveActions} aria-haspopup="dialog"
+                        onClick={()=>{setShowFilters(false);setShowArchiveActions(true);}}>
+                        <List className="size-4" aria-hidden="true"/> Дії{selectedIds.size>0 ? ` (${selectedIds.size})` : ''}
+                    </Button>}
                     {(filterDateFrom || filterDateTo || filterCustomsOffice || filterCurrency !== 'all' || filterConsignor || filterConsignee || filterRepresentative || filterCarrier || filterBank || filterContractHolder || filterHSCode || filterDeclarationType) && (
                         <Button
                             variant="outline"
-                            className="gap-2 text-slate-600 hover:text-slate-900"
+                            className={cn("gap-2 text-slate-600 hover:text-slate-900",pilotLayout && registerStyles.resetAction)}
                             onClick={() => {
                                 resetArchiveFilters();
                             }}
@@ -1509,7 +1527,7 @@ export default function ArchivePageClient({
                             Скинути
                         </Button>
                     )}
-                    <div className="hidden sm:flex items-center gap-4">
+                    <div className={cn("hidden sm:flex items-center gap-4",pilotLayout && registerStyles.desktopControls)}>
                         <Button
                             variant={groupByDate ? "primary" : "outline"}
                             className="gap-2"
@@ -1532,6 +1550,18 @@ export default function ArchivePageClient({
                     </div>
                 </div>
 
+                {pilotLayout && isMobile && <ArchiveActionsSheet
+                    open={showArchiveActions} onClose={()=>setShowArchiveActions(false)}
+                    viewMode={viewMode} onViewMode={setViewMode}
+                    sortColumn={sortColumn} sortDirection={sortDirection} onSort={handleSort}
+                    groupByDate={groupByDate} onGroup={()=>setGroupByDate(previous=>!previous)}
+                    exportDisabled={isExtendedExporting || isLoadingExcelPreference || exportWaitingForCompany}
+                    exportHint={exportWaitingForCompany ? (companySelectionReady ? 'Оберіть компанії для експорту' : 'Експорт доступний після завантаження списку компаній') : undefined}
+                    onExport={handleExtendedExport}
+                    periodDisabled={!periodCompany || isDeleting} periodHint={!periodCompany ? periodDeleteHint : undefined}
+                    onPeriodDelete={openPeriodDelete}
+                    selectedCount={selectedIds.size} selectedDeleteDisabled={!selectedCompany || isDeleting}
+                    onSelectedDelete={deleteSelected}/>}
                 {!scopeRequired && showFilters && mobileFilterPilot && (
                     <InteractiveFilters
                         requireExactCompanies={independentCompanyScope}
@@ -1769,7 +1799,9 @@ export default function ArchivePageClient({
                 <p role="status" className="text-sm text-slate-600 dark:text-slate-300">{selectedDeleteHint}</p>
             )}
             {/* Main List View */}
-            <div className="bg-white rounded-lg border border-slate-200">
+            {pilotLayout && !scopeRequired && !selectionPending && !isRestoringArchive && !archiveLoadError &&
+                <p className={registerStyles.resultCount} role="status">{totalItems.toLocaleString('uk-UA')} декларацій · {sanitizedSelectedCompanyIds.length} компаній</p>}
+            <div className={pilotLayout ? registerStyles.listSurface : "bg-white rounded-lg border border-slate-200"}>
                 {scopeRequired ? (
                     <p role="status" className="px-4 py-6 text-sm text-slate-600">
                         {!companySelectionReady ? 'Завантажуємо список компаній…' : deleteCompanies.length
@@ -1786,7 +1818,8 @@ export default function ArchivePageClient({
                         selectedIds={selectedIds} selectAllRef={selectAllCheckboxRef}
                         allSelected={allSelected} selectAll={selectCurrentPage} selectOne={selectCurrentRow}
                         sortColumn={sortColumn} sortDirection={sortDirection} onSort={handleSort}
-                        onDelete={deleteOne} canDelete={id => Boolean(rowCompany(id))} isDeleting={isDeleting} onOpenDetails={onOpenPilotDetails} />
+                        onDelete={deleteOne} canDelete={id => Boolean(rowCompany(id))} isDeleting={isDeleting} onOpenDetails={onOpenPilotDetails}
+                        hideSortControls={isMobile} />
                 ) : <>
                 {viewMode === 'table' && (
                     <TableView
@@ -1850,7 +1883,7 @@ export default function ArchivePageClient({
 
             {/* Pagination */}
             {totalItems > 0 && !isRestoringArchive && (
-                <div className="flex flex-col sm:flex-row items-center justify-between gap-4 bg-white rounded-lg border border-slate-200 p-4">
+                <div className={cn("flex flex-col sm:flex-row items-center justify-between gap-4 bg-white rounded-lg border border-slate-200 p-4",pilotLayout && registerStyles.pagination)}>
                     <div className="flex items-center gap-2">
                         <span className="text-sm text-slate-600">Показати:</span>
                         <select

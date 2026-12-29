@@ -1,0 +1,45 @@
+/* Archive-only presentation; the reserve views keep their existing styles. */
+.root { width:100%; max-width:1240px; min-width:0; margin:0 auto; color:var(--mr-ink); display:grid;grid-template-columns:minmax(0,1fr);gap:1rem }
+.header { align-items:flex-start; gap:1rem }
+.kicker { color:var(--mr-muted); font-size:.78rem; font-weight:500 }
+.title { color:var(--mr-ink); font-size:clamp(1.55rem,3vw,2rem); font-weight:650; line-height:1.2; letter-spacing:-.025em; margin:.25rem 0 .4rem }
+.muted { color:var(--mr-muted); font-size:.89rem; line-height:1.5 }
+.headActions { align-items:flex-end; gap:.65rem; min-width:0 }
+.companyArea { display:grid; gap:.4rem; min-width:0 }
+.scopeLabel { color:var(--mr-muted); font-size:.75rem; font-weight:500 }
+.companyArea > div > button { min-height:44px; min-width:170px }
+.root .desktopControls { align-items:center; gap:.45rem }
+.root .desktopControls :is(button,a) { min-height:44px }
+.viewRow { justify-content:flex-end }
+.viewRow button[aria-pressed=true] { border:1px solid var(--mr-control-line); background:var(--mr-surface); color:var(--mr-accent); box-shadow:none }
+.searchRow { display:flex; flex-direction:row; flex-wrap:wrap; align-items:center; gap:.65rem }
+.searchField { min-width:180px }
+.searchInput { min-height:44px; border-radius:var(--mr-radius-control); border-color:var(--mr-control-line) }
+.filterAction,.mobileAction,.resetAction { min-height:44px; border-radius:var(--mr-radius-control); gap:.45rem }
+.filterAction,.mobileAction { color:var(--mr-ink); border-color:var(--mr-control-line); background:var(--mr-surface) }
+.filterAction[aria-expanded=true],.mobileAction[aria-expanded=true] { background:var(--mr-accent-soft);color:var(--mr-accent) }
+.resultCount { color:var(--mr-muted); font-size:.88rem; font-variant-numeric:tabular-nums; line-height:1.45 }
+.listSurface { background:var(--mr-surface); border:1px solid var(--mr-line); border-radius:var(--mr-radius-panel); min-width:0; overflow:hidden }
+.pagination { border-radius:var(--mr-radius-panel); font-variant-numeric:tabular-nums }
+.sheetGroups { display:grid; gap:1rem }
+.sheetGroups section { display:grid; gap:.45rem; min-inline-size:0 }
+.sheetGroups h3 { font-size:.78rem; font-weight:600; color:var(--mr-muted); margin:0 .1rem }
+.sheetChoices { display:grid; gap:.35rem }
+.sheetChoice[aria-pressed=true] { background:var(--mr-accent-soft); color:var(--mr-accent); border-color:var(--mr-control-line); box-shadow:inset 3px 0 var(--mr-accent); font-weight:600 }
+.sheetDone { width:100%; min-height:44px; background:var(--mr-accent-strong); color:var(--mr-on-accent); border:1px solid transparent; border-radius:var(--mr-radius-control); font-weight:600 }
+.danger { color:#a82735 }
+:global(html.dark) .danger { color:#fda4af }
+.danger:not(:disabled):hover { background:#fff1f2 }
+:global(html.dark) .danger:not(:disabled):hover { background:#472d36 }
+.root :is(button,a,input,select):focus-visible,.sheetGroups :is(button,a,input,select):focus-visible,.sheetDone:focus-visible { outline:2px solid var(--mr-focus); outline-offset:2px }
+@media(max-width:767px) {
+    .root { gap:.75rem }
+    .header { display:grid; grid-template-columns:minmax(0,1fr);justify-content:stretch;align-items:stretch;gap:.7rem }
+    .headActions { display:grid; width:100%;justify-items:stretch;align-items:stretch }
+    .companyArea > div > button { width:100%; min-width:0 }
+    .root .desktopControls,.viewRow { display:none }
+    .searchRow { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem }
+    .searchField { grid-column:1/-1; min-width:0 }
+    .filterAction,.mobileAction { width:100% }
+    .resetAction { grid-column:1/-1; width:100% }
+}
