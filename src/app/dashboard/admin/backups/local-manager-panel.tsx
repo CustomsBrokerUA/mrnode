@@ -1,7 +1,8 @@
 'use client';
 import {useState,useRef,useEffect,type FormEvent} from 'react';
 import {ArrowRightLeft, Database, FileCheck2, LockKeyhole, ShieldCheck, Trash2, RefreshCw} from 'lucide-react';
-import {Button,Card,Input} from '@/components/ui';
+import {Button,Card,Input,cn} from '@/components/ui';
+import styles from '../admin-register.module.css';
 import type {DatabaseCatalog,DatabaseDescriptor} from '@/lib/database-management/catalog-policy';
 import {DownloadPanel} from './download-panel';
 import {verifyBrowserBackup,MAX_BROWSER_BACKUP_BYTES,type BrowserBackupProof} from '@/lib/simple-database-backup/browser-envelope';
@@ -13,7 +14,7 @@ const states={active:'Активна база',restored:'Відновлена к
 function encodeTicket(value:unknown){const b=new TextEncoder().encode(JSON.stringify(value));return btoa(Array.from(b,c=>String.fromCharCode(c)).join('')).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');}
 const refusal:Record<string,string>={insufficient_restore_headroom:'Недостатньо вільного місця для безпечного відновлення на Aiven Free.',fresh_backup_required:'Спочатку перевір свіжу копію поточної бази.',source_has_sessions:'Перемикання скасовано: залишилися підключення до попередньої бази. Роботу попередньої бази підтверджено. Онови перелік перед повторною спробою.',source_resume_unconfirmed:'Не підтверджено стан попередньої бази. Не повторюй операцію; звір підключення у локальному помічнику.',source_changed_since_backup:'Робочі дані змінилися після створення копії. Потрібна нова перевірена копія.',backup_does_not_match_current_data:'Копія не відповідає поточним даним. Завантаж свіжу копію.',historical_access_reapproval_required:'У копії відрізняються права доступу. Перемикання заблоковано до повторного підтвердження.',rollback_has_new_writes:'Повернення заблоковано: між базами є нові записи. Спочатку потрібна їх звірка.',local_confirmation_required:'Підтверди дію у вікні локального помічника. Якщо час вийшов, онови перелік і повтори.',operation_pending_or_replayed:'Є незавершена операція. Потрібна звірка.'};
 
-export function LocalManagerPanel({enabled,signerSpki}:{enabled:boolean;signerSpki:string|null}){
+export function LocalManagerPanel({enabled,signerSpki,modern=false}:{enabled:boolean;signerSpki:string|null;modern?:boolean}){
  const [pairing,setPairing]=useState(''),[catalog,setCatalog]=useState<Catalog|null>(null),[file,setFile]=useState<File|null>(null),[proof,setProof]=useState<BrowserBackupProof|null>(null),[choice,setChoice]=useState<Choice|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState(false);
  const running=useRef(false),sequence=useRef(0),confirmationRef=useRef<HTMLHeadingElement>(null);
  useEffect(()=>{if(choice&&confirmationRef.current){confirmationRef.current.focus();confirmationRef.current.scrollIntoView?.({block:"nearest"});}},[choice]);
@@ -60,16 +61,16 @@ export function LocalManagerPanel({enabled,signerSpki}:{enabled:boolean;signerSp
    }catch{setCatalog(null);setChoice(null);notice('Зв’язок перервано. Спочатку онови перелік баз, не повторюй операцію.',true);}
    finally{running.current=false;setBusy(false);}
  }
- return <section className="space-y-5 min-w-0">
-  <Card className="space-y-3 p-4 sm:p-6">
+ return <section className={modern?styles.manager:"space-y-5 min-w-0"}>
+  <Card className={cn("space-y-3 p-4 sm:p-6",modern&&styles.surface)}>
    <h2 className="flex items-center gap-2 font-semibold text-lg"><LockKeyhole className="h-5 w-5 text-brand-teal"/>Локальний помічник {valid&&<span className="ml-auto text-sm font-medium text-emerald-700 dark:text-emerald-300">Підключено</span>}</h2>
    <p className="text-sm text-slate-600 dark:text-slate-300">Запусти помічник MRNode на своєму комп’ютері та введи його одноразовий код. Ключ відновлення і доступ до хостингу не передаються на сайт.</p>
    {!enabled?<p role="status" className="text-sm text-amber-800 dark:text-amber-200">Керування базами ще не ввімкнено для цього середовища.</p>:<div className="flex flex-col sm:flex-row sm:items-end gap-2"><div className="space-y-1 flex-1 min-w-0"><label htmlFor="pairing-code" className="text-sm font-medium">Код підключення</label><Input id="pairing-code" type="password" value={pairing} disabled={busy} autoComplete="off" onChange={e=>{setPairing(e.target.value);setCatalog(null);setChoice(null);}}/></div><Button variant="outline" disabled={busy||!pairing} onClick={refresh} className="min-h-11 gap-2"><RefreshCw className="h-4 w-4"/>{catalog?'Оновити стан':'Підключити'}</Button></div>}
    {valid&&<a href="#database-catalog" className="inline-flex min-h-11 items-center text-sm font-medium text-brand-teal hover:underline">До переліку баз</a>}
   </Card>
   <div className="grid min-w-0 gap-4 lg:grid-cols-2">
-  <DownloadPanel/>
-  <Card className="min-w-0 space-y-3 p-4 sm:p-6">
+  <DownloadPanel modern={modern}/>
+  <Card className={cn("min-w-0 space-y-3 p-4 sm:p-6",modern&&styles.surface)}>
    <h2 className="flex items-center gap-2 font-semibold text-lg"><FileCheck2 className="h-5 w-5 text-brand-teal"/>Файл резервної копії</h2>
    <p className="text-sm text-slate-600 dark:text-slate-300">Вибери .mrnode, перевір підпис. Для відновлення файл передається лише локальному помічнику, не на публічний сервер.</p>
    <label htmlFor="restore-file" className="text-sm font-medium">Локальний файл</label><Input id="restore-file" type="file" accept=".mrnode" className="h-auto min-h-11 max-w-full py-2" disabled={busy||!signerSpki} onChange={e=>{sequence.current++;setFile(e.target.files?.[0]??null);setProof(null);setChoice(null);}}/>

@@ -1,4 +1,5 @@
 'use client';
+import styles from '../admin-register.module.css';
 
 import { AdminModal } from '../_components/admin-modal';
 import { AdminDeleteDialog } from '../_components/admin-delete-dialog';
@@ -55,7 +56,7 @@ type CompaniesResponse =
     }
   | { error: string };
 
-export default function AdminCompaniesPageClient() {
+export default function AdminCompaniesPageClient({modern=false}:{modern?:boolean}={}) {
   const [query, setQuery] = useState('');
   const [includeDeleted, setIncludeDeleted] = useState(false);
   const [onlyNoUsers, setOnlyNoUsers] = useState(false);
@@ -188,9 +189,9 @@ export default function AdminCompaniesPageClient() {
   );
 
   return (
-    <div className="w-full max-w-none space-y-4">
-      <Card>
-        <CardHeader>
+    <div className={modern?styles.root:"w-full max-w-none space-y-4"}>
+      <Card className={modern?styles.surface:undefined}>
+        <CardHeader className={modern?styles.surfaceHeader:undefined}>
           <CardTitle>Компанії та доступи</CardTitle>
           <CardDescription>Знайдіть компанію, перевірте доступи та склад власників.</CardDescription>
         </CardHeader>

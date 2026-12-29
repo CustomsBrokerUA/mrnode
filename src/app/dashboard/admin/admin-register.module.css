@@ -1,0 +1,48 @@
+/* Admin rollout presentation only. Backup native form and all guards stay unchanged. */
+.root { display:grid; gap:1rem; width:100%; max-width:1240px; margin:0 auto; min-width:0; color:var(--mr-ink) }
+.header { min-width:0; display:grid; gap:.35rem; align-items:start }
+.kicker { color:var(--mr-muted); font-size:.78rem; font-weight:500 }
+.title { color:var(--mr-ink); font-size:clamp(1.55rem,3vw,2rem); font-weight:650; line-height:1.2; letter-spacing:-.025em; margin:.1rem 0 }
+.description { color:var(--mr-muted); font-size:.88rem; line-height:1.45 }
+.root .surface { background:var(--mr-surface); color:var(--mr-ink); border:1px solid var(--mr-line); border-radius:var(--mr-radius-panel); box-shadow:none; min-width:0 }
+.surfaceHeader { border-bottom:1px solid var(--mr-line); padding:1rem; color:var(--mr-ink) }
+.surfaceHeader h3 { font-size:1rem; font-weight:600 }
+.nav { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); gap:.55rem; padding-top:.8rem; min-width:0 }
+.navLink { min-height:44px; display:flex; align-items:center; justify-content:center; text-align:center; overflow-wrap:anywhere; padding:.55rem .7rem; border:1px solid var(--mr-control-line); background:var(--mr-raised); color:var(--mr-accent); border-radius:var(--mr-radius-control); font-size:.88rem; font-weight:550 }
+.navLink:hover { background:var(--mr-accent-soft) }
+.root .surface :is(input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=file]),select) { min-height:44px; min-width:0; background:var(--mr-raised); color:var(--mr-ink); border-color:var(--mr-control-line); border-radius:var(--mr-radius-control) }
+.root .surface button { min-height:44px }
+.root .surface :global(button.bg-brand-blue) { background:var(--mr-accent-strong); color:var(--mr-on-accent); box-shadow:none }
+.root .surface :global(button.bg-brand-blue):not(:disabled):hover { background:var(--mr-accent); color:var(--mr-on-accent) }
+.root :is(button,a,input,select):focus-visible { outline:2px solid var(--mr-focus); outline-offset:2px }
+.manager { min-width:0; display:grid; gap:1rem }
+.manager h2 { color:var(--mr-ink) }
+.manager .surface { background:var(--mr-surface); border:1px solid var(--mr-line); border-radius:var(--mr-radius-panel); box-shadow:none }
+.manager :global(.text-slate-600),.manager :global(.text-slate-700) { color:var(--mr-muted) }
+.backupsForm { background:var(--mr-surface); color:var(--mr-ink); border:1px solid var(--mr-line); border-radius:var(--mr-radius-panel); box-shadow:none; min-width:0; padding:1rem; display:grid; gap:.8rem }
+.backupsForm h2 { font-size:1rem; font-weight:600; color:var(--mr-ink) }
+.backupsForm p { color:var(--mr-muted); line-height:1.5; overflow-wrap:anywhere }
+.backupsForm :is(input,button) { min-height:44px; border-radius:var(--mr-radius-control) }
+.backupsForm input { color:var(--mr-ink); background:var(--mr-raised); border-color:var(--mr-control-line) }
+.backupsForm button[type=submit] { color:var(--mr-on-accent); background:var(--mr-accent-strong); box-shadow:none }
+.backupsForm button[type=submit]:not(:disabled):hover { background:var(--mr-accent); color:var(--mr-on-accent) }
+.backupsForm p[role=alert] { color:var(--mr-notice) }
+@media(max-width:767px) {
+ .root { gap:.75rem }
+ .nav { grid-template-columns:repeat(2,minmax(0,1fr)); gap:.4rem; padding-top:.6rem }
+ .navLink { min-height:50px; font-size:.82rem; padding:.35rem }
+ .surfaceHeader { padding:.75rem }
+ .backupsForm { padding:.8rem }
+}
+
+.diagnosticSurface { background:var(--mr-surface); color:var(--mr-ink); border:1px solid var(--mr-line); border-radius:var(--mr-radius-panel); padding:1rem; display:grid; gap:.9rem; min-width:0 }
+.diagnosticSurface :is(button,input,select,a[aria-current]) { min-height:44px }
+.diagnosticSurface nav a { display:inline-flex; align-items:center; color:var(--mr-accent) }
+.diagnosticRow { background:var(--mr-raised); color:var(--mr-ink); border:1px solid var(--mr-line); border-radius:var(--mr-radius-control); padding:.75rem; min-width:0; overflow-wrap:anywhere }
+.journal { background:var(--mr-surface); color:var(--mr-ink); border:1px solid var(--mr-line); border-radius:var(--mr-radius-panel); list-style:none; margin:0; padding:0; min-width:0; font-variant-numeric:tabular-nums }
+.journal>li+li { border-top:1px solid var(--mr-line) }
+.header>a { width:fit-content; color:var(--mr-accent); min-height:44px; text-align:left }
+
+.root .surfaceHeader + div { padding-top:1rem }
+.userCard { min-width:0; border:1px solid var(--mr-line); border-radius:var(--mr-radius-panel); background:var(--mr-raised); color:var(--mr-ink); padding:.85rem; display:grid; gap:.8rem; overflow-wrap:anywhere }
+.accessCard { min-width:0; border:1px solid var(--mr-line); border-radius:var(--mr-radius-control); background:var(--mr-surface); padding:.75rem; display:grid; gap:.55rem; overflow-wrap:anywhere }

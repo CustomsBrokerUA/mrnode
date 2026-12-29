@@ -1,4 +1,6 @@
 import { currentAccessAdmin } from '@/lib/admin-company-access';
+import {isMobileCabinetRolloutEnabled} from '@/lib/mobile-cabinet-rollout';
+import styles from '../admin-register.module.css';
 import { AdminBackLink } from '../_components/admin-back-link';
 import { notFound } from 'next/navigation';
 import { isInviteMailMonitorOperator } from '@/lib/invitation-mail-monitor-access';
@@ -26,9 +28,11 @@ export default async function MailCheckPage() {
     const checkedAt = automatic && new Intl.DateTimeFormat('uk-UA', {
         dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Kyiv',
     }).format(automatic.observedAt);
-    return <div className="space-y-4">
+    const modern=isMobileCabinetRolloutEnabled(true);
+    return <div className={modern?styles.root:"space-y-4"}>
         {admin && <AdminBackLink />}
-        {enabled && <section aria-label="Автоматична перевірка" className="rounded-lg border p-4 text-sm">
+        {modern&&<header className={styles.header}><p className={styles.kicker}>Діагностика</p><h1 className={styles.title}>Перевірка доставки пошти</h1></header>}
+        {enabled && <section aria-label="Автоматична перевірка" className={modern?styles.diagnosticSurface:"rounded-lg border p-4 text-sm"}>
             <h2 className="font-semibold">{activeOnly ? "Перевірка Gmail під час активності" : "Автоматична перевірка Gmail"}</h2>
             <p>{automatic ? (labels[automatic.status] ?? 'Немає результату') : 'Очікуємо першого результату.'}</p>
             {activeOnly && <p>Поза активним сеансом перевірка не запускається. {!activeObserverConfig() && "Автоматична перевірка очікує налаштування Gmail."}</p>}
