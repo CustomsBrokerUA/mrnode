@@ -27,6 +27,7 @@ import { getExchangeRatesForDate } from "@/actions/exchange-rates";
 import { MobileWorkspaceSheet } from "./mobile/workspace-sheet";
 import { MOBILE_CABINET_MEDIA_QUERY } from "./mobile/workspace-breakpoint";
 import mobileStyles from "./mobile/workspace-mobile.module.css";
+import styles from "./register-shell.module.css";
 
 const sidebarItems = [
     { icon: LayoutDashboard, label: "Дашборд", href: "/dashboard" },
@@ -35,6 +36,11 @@ const sidebarItems = [
     { icon: Settings, label: "Налаштування", href: "/dashboard/settings" },
     { icon: Building2, label: "Мої компанії", href: "/dashboard/companies" },
 ];
+
+// A parent section stays current on its details routes but never matches an unrelated prefix.
+function isCurrentSection(pathname: string, href: string) {
+    return pathname === href || (href !== '/dashboard' && pathname.startsWith(href + '/'));
+}
 
 type UserProfile = {
     fullName: string | null;
@@ -252,105 +258,85 @@ export default function DashboardLayoutClient({
     };
 
     return (
-        <div className={`${mobileCabinet ? 'h-dvh' : 'h-screen'} overflow-hidden bg-slate-50 dark:bg-slate-950 flex`}
+        <div className={`${styles.workspace} ${mobileCabinet ? 'h-dvh' : 'h-screen'} overflow-hidden flex`}
             data-theme-test="container" data-mobile-workspace={mobileCabinet || undefined} data-mobile-workspace-pilot={pilotMobile || undefined}>
             {/* Mobile Overlay */}
             {!mobileCabinet && isMobileNav && isSidebarOpen && (
                 <div
-                    className="fixed inset-0 bg-black/20 z-40 lg:hidden"
+                    className={`${styles.overlay} fixed inset-0 z-40 lg:hidden`} aria-hidden="true"
                     onClick={() => setIsSidebarOpen(false)}
                 />
             )}
 
             {/* Sidebar */}
             {!mobileCabinet && <aside
-                className={`fixed inset-y-0 left-0 z-50 w-64 bg-white dark:bg-slate-900 text-slate-800 dark:text-white border-r border-slate-200 dark:border-slate-800 transition-transform duration-300 ease-in-out ${isMobileNav
+                id="mrnode-sidebar" inert={isMobileNav && !isSidebarOpen}
+                className={`${styles.sidebar} fixed inset-y-0 left-0 z-50 w-64 transition-transform duration-200 ease-in-out ${isMobileNav
                     ? (isSidebarOpen ? 'translate-x-0' : '-translate-x-full')
                     : (!isSidebarOpen ? '-translate-x-full lg:translate-x-0 lg:w-20' : 'translate-x-0')
                     }`}
             >
                 <div className="h-screen flex flex-col overflow-hidden">
                     {/* Logo Area */}
-                    <div className={`h-16 flex items-center ${isSidebarOpen ? 'px-6' : 'justify-center px-0'} border-b border-slate-200 dark:border-slate-800 transition-all duration-300 flex-shrink-0`}>
+                    <div className={`${styles.brandArea} h-16 flex items-center ${isSidebarOpen ? 'px-5' : 'justify-center px-0'} flex-shrink-0`}>
                         <button
                             onClick={() => setIsSidebarOpen(false)}
-                            className="lg:hidden mr-3 p-2 -ml-3 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg"
+                            className={`${styles.iconButton} ${styles.mobileClose} mr-2 -ml-2`}
                             aria-label="Закрити меню"
                         >
                             <Menu className="w-5 h-5" />
                         </button>
-                        {isSidebarOpen ? (
-                            userProfile?.email === 'test@gmail.com' ? (
-                                <button
-                                    onClick={() => handleLogout()}
-                                    className="text-xl font-bold bg-gradient-to-r from-brand-teal to-cyan-400 bg-clip-text text-transparent"
-                                    title="Вийти з демо"
-                                >
-                                    MRNode
-                                </button>
-                            ) : (
-                                <Link
-                                    href="/"
-                                    className="text-xl font-bold bg-gradient-to-r from-brand-teal to-cyan-400 bg-clip-text text-transparent"
-                                >
-                                    MRNode
-                                </Link>
-                            )
+                        {userProfile?.email === 'test@gmail.com' ? (
+                            <button type="button" onClick={() => handleLogout()} className={styles.brandLink}
+                                title="Вийти з демо" aria-label="MRNode — вийти з демо">
+                                <span className={styles.mark} aria-hidden="true" />
+                                {isSidebarOpen && <span><strong>MRNode</strong><small>Митний реєстр</small></span>}
+                            </button>
                         ) : (
-                            userProfile?.email === 'test@gmail.com' ? (
-                                <button
-                                    onClick={() => handleLogout()}
-                                    className="text-xl font-bold text-brand-teal"
-                                    title="Вийти з демо"
-                                >
-                                    M
-                                </button>
-                            ) : (
-                                <Link
-                                    href="/"
-                                    className="text-xl font-bold text-brand-teal"
-                                >
-                                    M
-                                </Link>
-                            )
+                            <Link href="/" className={styles.brandLink} aria-label="MRNode — головна">
+                                <span className={styles.mark} aria-hidden="true" />
+                                {isSidebarOpen && <span><strong>MRNode</strong><small>Митний реєстр</small></span>}
+                            </Link>
                         )}
                     </div>
 
                     {/* Navigation */}
-                    <nav className="flex-1 py-6 px-3 space-y-1 overflow-y-auto">
+                    <nav aria-label="Розділи кабінету" className={`${styles.nav} flex-1 py-5 px-3 space-y-1 overflow-y-auto`}>
+                        {isSidebarOpen && <p className={styles.navLabel}>Робочий простір</p>}
                         {effectiveSidebarItems.map((item) => {
-                            const isActive = pathname === item.href || item.href === '/dashboard/companies' && pathname.startsWith(item.href + '/');
+                            const isActive = isCurrentSection(pathname, item.href);
+                            const label = automaticSyncOnly && item.href === '/dashboard/sync' ? 'Стан синхронізації' : item.label;
                             return (
                                 <Link
                                     key={item.href}
                                     href={item.href}
-                                    className={`flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-200 group ${isActive
-                                        ? 'bg-brand-teal text-white shadow-lg shadow-brand-teal/20'
-                                        : 'text-slate-600 dark:text-slate-400 hover:text-brand-blue dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/5'
-                                        }`}
-                                    title={!isSidebarOpen ? item.label : undefined}
+                                    className={`${styles.navLink} ${isSidebarOpen ? '' : styles.navCompact}`}
+                                    aria-label={label}
+                                    aria-current={isActive ? 'page' : undefined}
+                                    title={!isSidebarOpen ? label : undefined}
+                                    onClick={() => { if (isMobileNav) setIsSidebarOpen(false); }}
                                 >
-                                    <item.icon className={`w-5 h-5 ${isActive ? 'text-white' : 'text-slate-500 dark:text-slate-400 group-hover:text-brand-blue dark:group-hover:text-white'}`} />
-                                    {isSidebarOpen && <span className="font-medium whitespace-nowrap">{automaticSyncOnly && item.href === '/dashboard/sync' ? 'Стан синхронізації' : item.label}</span>}
+                                    <item.icon className={styles.navIcon} aria-hidden="true" />
+                                    {isSidebarOpen && <span>{label}</span>}
                                 </Link>
                             )
                         })}
                     </nav>
 
                     {/* User Profile Snippet (Bottom) */}
-                    <div className="p-4 border-t border-slate-200 dark:border-slate-800 flex-shrink-0">
+                    <div className={`${styles.profile} p-4 flex-shrink-0`}>
                         <div className={`flex items-center gap-3 ${!isSidebarOpen ? 'justify-center' : ''}`}>
-                            <div
-                                className={`w-9 h-9 rounded-full bg-brand-blue flex items-center justify-center text-white font-medium border border-slate-300 dark:border-slate-700 cursor-pointer hover:bg-brand-teal transition-colors`}
-                                onClick={() => !isSidebarOpen && handleLogout()}
-                                title={!isSidebarOpen ? "Вийти" : undefined}
-                            >
-                                {getInitials()}
-                            </div>
+                            {isSidebarOpen ? (
+                                <div className={styles.avatar} aria-hidden="true">{getInitials()}</div>
+                            ) : (
+                                <button type="button" className={styles.avatarButton} onClick={() => handleLogout()} title="Вийти" aria-label="Вийти">
+                                    {getInitials()}
+                                </button>
+                            )}
                             {isSidebarOpen && (
                                 <div className="flex-1 min-w-0">
-                                    <p className="text-sm font-medium text-slate-900 dark:text-white truncate">{userProfile?.fullName || userProfile?.email || 'Користувач'}</p>
-                                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{userProfile?.company?.name || 'Компанія'}</p>
+                                    <p className={`${styles.profileName} text-sm font-medium truncate`}>{userProfile?.fullName || userProfile?.email || 'Користувач'}</p>
+                                    <p className={`${styles.muted} text-xs truncate`}>{showHeaderCompanyPicker ? userProfile?.company?.name || 'Компанія' : 'Робочий простір'}</p>
                                 </div>
                             )}
                         </div>
@@ -359,7 +345,7 @@ export default function DashboardLayoutClient({
                             <Button
                                 variant="outline"
                                 onClick={() => handleLogout()}
-                                className="mt-3 w-full justify-center gap-2 border-red-200 text-red-600 hover:text-red-700 hover:bg-red-50"
+                                className={`${styles.logout} mt-3 w-full justify-center gap-2`}
                                 title="Вийти з акаунту"
                             >
                                 <LogOut className="w-4 h-4" />
@@ -398,8 +384,8 @@ export default function DashboardLayoutClient({
                 )}
 
                 {/* Top Header */}
-                {mobileCabinet ? <header className={mobileStyles.header} aria-label="Панель кабінету">
-                    <div className={mobileStyles.brand}><span className={mobileStyles.logo} aria-hidden="true">M</span> MRNode</div>
+                {mobileCabinet ? <header className={`${mobileStyles.header} ${!showHeaderCompanyPicker ? mobileStyles.headerWithoutCompany : ''}`} aria-label="Панель кабінету">
+                    <div className={mobileStyles.brand}><span className={styles.mark} aria-hidden="true" /> MRNode</div>
                     <div className={showHeaderCompanyPicker ? mobileStyles.actions : `${mobileStyles.actions} ${mobileStyles.actionsWithoutCompany}`}>
                         <button type="button" aria-label="Меню кабінету" aria-haspopup="dialog" aria-expanded={mobileMenuOpen}
                             className={mobileStyles.control} onClick={() => setMobileMenuOpen(true)}>
@@ -416,7 +402,7 @@ export default function DashboardLayoutClient({
                             <ul className="space-y-2">
                                 {effectiveSidebarItems.map(item => <li key={item.href}>
                                     <Link href={item.href} className={mobileStyles.sheetRow}
-                                        aria-current={pathname === item.href || pathname.startsWith(item.href + '/') && item.href !== '/dashboard' ? 'page' : undefined}
+                                        aria-current={isCurrentSection(pathname, item.href) ? 'page' : undefined}
                                         onClick={() => setMobileMenuOpen(false)}>
                                         <item.icon size={19} aria-hidden="true" />
                                         {(automaticSyncOnly || !mobileCabinetRollout) && item.href === '/dashboard/sync' ? 'Стан синхронізації' : item.label}
@@ -429,15 +415,17 @@ export default function DashboardLayoutClient({
                             </ul>
                         </nav>
                     </MobileWorkspaceSheet>
-                </header> : <header className="sticky top-0 z-30 h-16 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between px-4 lg:px-8 shadow-sm">
+                </header> : <header className={`${styles.header} sticky top-0 z-30 h-16 flex items-center justify-between px-4 lg:px-7`}>
                     <div className="flex items-center gap-4">
                         <button
-                            onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-                            className="p-2 -ml-2 text-slate-500 dark:text-slate-400 hover:text-brand-blue dark:hover:text-brand-teal hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"
+                            onClick={() => setIsSidebarOpen(open => !open)}
+                            type="button" aria-label={isSidebarOpen ? 'Згорнути меню' : 'Розгорнути меню'}
+                            aria-expanded={isSidebarOpen} aria-controls="mrnode-sidebar"
+                            className={`${styles.iconButton} -ml-2`}
                         >
                             <Menu className="w-6 h-6" />
                         </button>
-                        <h1 className="text-lg font-semibold text-slate-800 dark:text-slate-200 hidden sm:block">
+                        <h1 className={`${styles.headerTitle} hidden sm:block`}>
                             Панель керування
                         </h1>
                     </div>
@@ -446,7 +434,7 @@ export default function DashboardLayoutClient({
                         {showHeaderCompanyPicker && <CompanySelector onActiveCompanyResolved={legacyMobilePilot ? observeCompany : undefined} />}
                         <button
                             onClick={() => setIsExchangeRatesModalOpen(true)}
-                            className="px-3 py-2 text-slate-700 dark:text-slate-200 hover:text-brand-blue dark:hover:text-brand-teal hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"
+                            className={styles.headerAction}
                             title="Курси валют"
                         >
                             <div className="flex items-center gap-2">
@@ -467,7 +455,7 @@ export default function DashboardLayoutClient({
                         </button>
                         {!automaticSyncOnly && <Link
                             href="/dashboard/sync"
-                            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+                            className={styles.iconButton}
                             aria-label="Відкрити синхронізацію"
                             title="Відкрити синхронізацію"
                         >
@@ -478,7 +466,7 @@ export default function DashboardLayoutClient({
                 </header>}
 
                 {/* Scrollable Page Content */}
-                <main className={`flex-1 overflow-auto bg-slate-50 dark:bg-slate-950 lg:p-8 ${mobileCabinet ? 'min-h-0 min-w-0 p-3' : 'p-4'}`}>
+                <main className={`${styles.main} flex-1 overflow-auto lg:p-8 ${mobileCabinet ? 'min-h-0 min-w-0 p-3' : 'p-4'}`}>
                     {isCompanySwitching ? (
                         <div className="max-w-7xl mx-auto space-y-6">
                             <CompanySwitchingLoader />

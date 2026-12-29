@@ -220,3 +220,37 @@ describe('mobile workspace scope and controls', () => {
         expect(mock.sync).not.toHaveBeenCalled();
     });
 });
+
+describe('register navigation semantics', () => {
+    it.each(['/dashboard/archive', '/dashboard/archive/synthetic-detail'])('marks the active archive section at %s on desktop', async path => {
+        mock.width = 1280;
+        mock.path = path;
+        render(<Page mobileCabinetRollout automaticSyncOnly showHeaderCompanyPicker={false} />);
+        const nav = screen.getByRole('navigation', { name: 'Розділи кабінету' });
+        expect(within(nav).getByRole('link', { name: 'Архів МД' })).toHaveAttribute('aria-current', 'page');
+        expect(within(nav).getByRole('link', { name: 'Дашборд' })).not.toHaveAttribute('aria-current');
+        expect(within(nav).queryByRole('link', { name: 'Адмін' })).not.toBeInTheDocument();
+        expect(screen.queryByText('Довга пілотна назва ФОП')).not.toBeInTheDocument();
+        const toggle = screen.getByRole('button', { name: 'Згорнути меню' });
+        expect(toggle).toHaveAttribute('aria-expanded', 'true');
+        fireEvent.click(toggle);
+        expect(screen.getByRole('button', { name: 'Розгорнути меню' })).toHaveAttribute('aria-expanded', 'false');
+        expect(within(nav).getByRole('link', { name: 'Архів МД' })).toHaveAttribute('href', '/dashboard/archive');
+        expect(mock.logout).not.toHaveBeenCalled();
+        expect(mock.sync).not.toHaveBeenCalled();
+    });
+
+    it('keeps navigation active state identical on phone and supports closing the dialog', async () => {
+        mock.width = 320;
+        mock.path = '/dashboard/archive/synthetic-detail';
+        render(<Page mobileCabinetRollout automaticSyncOnly showHeaderCompanyPicker={false} />);
+        const trigger = await screen.findByRole('button', { name: 'Меню кабінету' });
+        fireEvent.click(trigger);
+        const nav = screen.getByRole('navigation', { name: 'Розділи кабінету' });
+        expect(within(nav).getByRole('link', { name: 'Архів МД' })).toHaveAttribute('aria-current', 'page');
+        expect(within(nav).getByRole('link', { name: 'Дашборд' })).not.toHaveAttribute('aria-current');
+        fireEvent.click(within(nav).getByRole('link', { name: 'Архів МД' }));
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(mock.sync).not.toHaveBeenCalled();
+    });
+});

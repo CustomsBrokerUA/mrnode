@@ -176,7 +176,7 @@ export default function NotificationsPopover({ mobileSheet = false }: { mobileSh
     return <div className={mobileSheet ? 'min-w-0' : 'relative'} ref={wrapper}>
         <button type="button" ref={trigger} aria-label={inbox.unreadCount > 0 ? `Сповіщення: непрочитаних ${inbox.unreadCount}` : 'Сповіщення'}
             aria-haspopup="dialog" aria-expanded={open} onClick={() => { if (!open && !busyRef.current) void refresh(); setOpen(!open); }}
-            className={mobileSheet ? mobileStyles.control : 'relative rounded-lg p-2 text-slate-500 hover:bg-slate-100 focus-visible:outline-2 dark:text-slate-400 dark:hover:bg-slate-800'}>
+            className={mobileSheet ? mobileStyles.control : 'relative inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg p-2 text-slate-500 hover:bg-slate-100 focus-visible:outline-2 dark:text-slate-400 dark:hover:bg-slate-800'}>
             <Bell size={20} aria-hidden="true" />
             {inbox.unreadCount > 0 && <span aria-hidden="true" className={mobileSheet ? mobileStyles.noticeDot : 'absolute end-1 top-1 size-2 rounded-full bg-red-500'} />}
         </button>
