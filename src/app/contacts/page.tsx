@@ -1,78 +1,30 @@
 import { LandingHeader } from "@/components/landing/header";
 import { LandingFooter } from "@/components/landing/footer";
-import { ContactForm } from "./contact-form";
+import Link from "next/link";
 import { Mail, Phone, Building, Clock } from "lucide-react";
 
 export default function ContactsPage() {
-    return (
-        <div className="min-h-screen bg-white">
-            <LandingHeader />
-            <main className="pt-32 pb-24">
-                <div className="container mx-auto px-4">
-                    <div className="text-center max-w-3xl mx-auto mb-16">
-                        <h1 className="text-4xl lg:text-5xl font-extrabold text-brand-blue mb-6">Зв'яжіться з нами</h1>
-                        <p className="text-xl text-slate-600 leading-relaxed">
-                            Ми завжди відкриті до запитань, пропозицій щодо співпраці та фідбеку від наших користувачів.
-                        </p>
-                    </div>
-
-                    <div className="grid lg:grid-cols-2 gap-12 max-w-5xl mx-auto">
-                        <div className="space-y-8">
-                            <div className="bg-slate-50 p-5 sm:p-8 rounded-3xl border border-slate-200">
-                                <h2 className="text-2xl font-bold text-brand-blue mb-8">Контактна інформація</h2>
-
-                                <div className="space-y-6">
-                                    <div className="flex gap-4">
-                                        <div className="w-12 h-12 bg-white rounded-xl shadow-sm flex items-center justify-center text-brand-blue flex-shrink-0">
-                                            <Building className="w-6 h-6" />
-                                        </div>
-                                        <div>
-                                            <h4 className="font-bold text-slate-900 mb-1">Організація</h4>
-                                            <p className="text-slate-600">ФОП Осташевський Андрій Олексійович</p>
-                                        </div>
-                                    </div>
-
-                                    <div className="flex gap-4">
-                                        <div className="w-12 h-12 bg-white rounded-xl shadow-sm flex items-center justify-center text-brand-blue flex-shrink-0">
-                                            <Mail className="w-6 h-6" />
-                                        </div>
-                                        <div>
-                                            <h4 className="font-bold text-slate-900 mb-1">Електронна пошта</h4>
-                                            <a href="mailto:info@brokerua.com" className="text-brand-teal hover:underline font-medium">info@brokerua.com</a>
-                                        </div>
-                                    </div>
-
-                                    <div className="flex gap-4">
-                                        <div className="w-12 h-12 bg-white rounded-xl shadow-sm flex items-center justify-center text-brand-blue flex-shrink-0">
-                                            <Phone className="w-6 h-6" />
-                                        </div>
-                                        <div>
-                                            <h4 className="font-bold text-slate-900 mb-1">Телефон</h4>
-                                            <a href="tel:+380973691757" className="text-brand-teal hover:underline">+380973691757</a>
-                                        </div>
-                                    </div>
-
-                                    <div className="flex gap-4">
-                                        <div className="w-12 h-12 bg-white rounded-xl shadow-sm flex items-center justify-center text-brand-blue flex-shrink-0">
-                                            <Clock className="w-6 h-6" />
-                                        </div>
-                                        <div>
-                                            <h4 className="font-bold text-slate-900 mb-1">Графік роботи</h4>
-                                            <p className="text-slate-600">Пн-Пт: 09:00 - 18:00</p>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div className="bg-white p-5 sm:p-8 rounded-3xl border border-slate-200 shadow-xl shadow-slate-100">
-                            <h3 className="text-2xl font-bold text-brand-blue mb-6">Відправити повідомлення</h3>
-                            <ContactForm />
-                        </div>
-                    </div>
-                </div>
-            </main>
-            <LandingFooter />
-        </div>
-    );
+    return <div className="mr-public-page">
+        <LandingHeader />
+        <main className="mr-public-main mr-public-subpage" lang="uk">
+            <header className="mr-public-subhead"><p className="mr-public-eyebrow">Контакти</p><h1>Зв’яжіться з нами</h1>
+                <p>Питання щодо MRNode, пропозиції та відгуки від користувачів.</p>
+            </header>
+            <div className="mr-public-contact-grid">
+                <section className="mr-public-feature"><h2>Контактна інформація</h2>
+                    <dl className="mr-public-contact-list">
+                        <div><Building aria-hidden="true"/><div><dt>Організація</dt><dd>ФОП Осташевський Андрій Олексійович</dd></div></div>
+                        <div><Mail aria-hidden="true"/><div><dt>Електронна пошта</dt><dd><a href="mailto:info@brokerua.com">info@brokerua.com</a></dd></div></div>
+                        <div><Phone aria-hidden="true"/><div><dt>Телефон</dt><dd><a href="tel:+380973691757">+380973691757</a></dd></div></div>
+                        <div><Clock aria-hidden="true"/><div><dt>Графік роботи</dt><dd>Пн-Пт: 09:00 - 18:00</dd></div></div>
+                    </dl>
+                </section>
+                <section className="mr-public-feature"><h2>Напишіть нам</h2><p>Надішліть питання через ваш поштовий застосунок. Кнопка відкриє новий лист, але не надсилатиме його автоматично.</p>
+                    <a className="mr-public-button mr-public-primary mr-public-contact-action" href="mailto:info@brokerua.com"><Mail size={18} aria-hidden="true"/>Відкрити пошту</a>
+                    <p className="mr-public-note">Перед надсиланням ознайомтеся з <Link href="/privacy">політикою конфіденційності</Link>. Не додавайте паролі, токени або дані клієнтів до звичайного листа.</p>
+                </section>
+            </div>
+        </main>
+        <LandingFooter />
+    </div>;
 }

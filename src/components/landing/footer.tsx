@@ -1,48 +1,30 @@
-'use client';
-
 import Link from "next/link";
 
 export function LandingFooter() {
     return (
-        <footer className="bg-slate-900 text-slate-400 py-12 border-t border-slate-800">
-            <div className="container mx-auto px-4">
-                <div className="grid md:grid-cols-4 gap-8 mb-8">
-                    <div className="col-span-1 md:col-span-2">
-                        <Link href="/" className="text-xl font-bold text-white tracking-tight mb-4 block">MRNode</Link>
-                        <p className="max-w-xs leading-relaxed">
-                            Інноваційна платформа для автоматизації роботи з митними деклараціями.
-                        </p>
-                        <div className="mt-6 text-sm">
-                            <p className="font-semibold text-white">ФОП Осташевський Андрій Олексійович</p>
-                            <p>+380973691757</p>
-                            <p>info@brokerua.com</p>
-                        </div>
-                    </div>
+        <footer className="mr-public-footer" lang="uk">
+            <div className="mr-public-footer-inner">
+                <div className="mr-public-footer-grid">
                     <div>
-                        <h4 className="font-bold text-white mb-4">Продукт</h4>
-                        <ul className="space-y-2">
-                            <li><Link href="/features" className="hover:text-white transition-colors">Можливості</Link></li>
-                            <li><Link href="/pricing" className="hover:text-white transition-colors">Тарифи</Link></li>
-                            <li><Link href="#" className="hover:text-white transition-colors">API (незабаром)</Link></li>
-                        </ul>
+                        <Link href="/" className="mr-public-brand"><span className="mr-public-mark" aria-hidden="true" />MRNode</Link>
+                        <p>Робочий простір для митних декларацій.</p>
+                        <address>
+                            <strong>ФОП Осташевський Андрій Олексійович</strong>
+                            <a href="tel:+380973691757">+380973691757</a>
+                            <a href="mailto:info@brokerua.com">info@brokerua.com</a>
+                        </address>
                     </div>
-                    <div>
-                        <h4 className="font-bold text-white mb-4">Компанія</h4>
-                        <ul className="space-y-2">
-                            <li><Link href="/about" className="hover:text-white transition-colors">Про нас</Link></li>
-                            <li><Link href="/contacts" className="hover:text-white transition-colors">Контакти</Link></li>
-                            <li><Link href="/privacy" className="hover:text-white transition-colors">Політика конфіденційності</Link></li>
-                        </ul>
-                    </div>
+                    <nav aria-label="Продукт"><h2>Продукт</h2><ul>
+                        <li><Link href="/features">Можливості</Link></li>
+                        <li><Link href="/pricing">Тарифи</Link></li>
+                    </ul></nav>
+                    <nav aria-label="Компанія"><h2>Компанія</h2><ul>
+                        <li><Link href="/about">Про нас</Link></li>
+                        <li><Link href="/contacts">Контакти</Link></li>
+                        <li><Link href="/privacy">Політика конфіденційності</Link></li>
+                    </ul></nav>
                 </div>
-                <div className="pt-8 border-t border-slate-800 text-center md:text-left flex flex-col md:flex-row justify-between items-center">
-                    <p>© {new Date().getFullYear()} MRNode. Всі права захищені.</p>
-                    <div className="flex items-center gap-4 mt-4 md:mt-0">
-                        {/* Social placeholders */}
-                        <div className="w-8 h-8 bg-slate-800 rounded-full hover:bg-slate-700 transition-colors cursor-pointer" />
-                        <div className="w-8 h-8 bg-slate-800 rounded-full hover:bg-slate-700 transition-colors cursor-pointer" />
-                    </div>
-                </div>
+                <p className="mr-public-copyright">© {new Date().getFullYear()} MRNode. Всі права захищені.</p>
             </div>
         </footer>
     );
