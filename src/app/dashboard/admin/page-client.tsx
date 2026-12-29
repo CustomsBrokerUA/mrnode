@@ -3,6 +3,7 @@
 import { AdminDeleteDialog } from './_components/admin-delete-dialog';
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Input, Label } from '@/components/ui';
+import styles from './admin-register.module.css';
 import { adminSetUserActiveCompany, adminSetUserCompanyAccess, attachCompanyToUser, listUsersWithCompanies } from '@/actions/admin';
 
 type Result =
@@ -34,7 +35,7 @@ type UsersResponse =
     }
   | { error: string };
 
-export default function AdminPageClient({ canViewBackups = false }: { canViewBackups?: boolean }) {
+export default function AdminPageClient({ canViewBackups = false, mobileCabinetRollout = false }: { canViewBackups?: boolean; mobileCabinetRollout?: boolean }) {
   const [userEmail, setUserEmail] = useState('');
   const [companyEdrpou, setCompanyEdrpou] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -158,27 +159,31 @@ ${description}`)) return;
   }
 
   return (
-    <div className="w-full max-w-none space-y-4">
-      <Card>
-        <CardHeader>
-          <CardTitle>Адміністрування</CardTitle>
+    <div className={mobileCabinetRollout ? styles.root : "w-full max-w-none space-y-4"} role={mobileCabinetRollout ? "region" : undefined} aria-label={mobileCabinetRollout ? "Адміністрування MRNode" : undefined}>
+      {mobileCabinetRollout && <header className={styles.header}>
+        <p className={styles.kicker}>Робочий реєстр</p><h1 className={styles.title}>Адміністрування</h1>
+        <p className={styles.description}>Компанії, користувачі, журнали та резервні копії</p>
+      </header>}
+      <Card className={mobileCabinetRollout ? styles.surface : undefined}>
+        <CardHeader className={mobileCabinetRollout ? styles.surfaceHeader : undefined}>
+          <CardTitle>{mobileCabinetRollout ? 'Розділи адмінпанелі' : 'Адміністрування'}</CardTitle>
         </CardHeader>
-        <CardContent className="flex flex-wrap gap-2">
-          <a href="/dashboard/admin/sync" className="inline-flex min-h-10 items-center rounded-md border border-slate-200 px-4 hover:bg-slate-100 focus-visible:ring-2 focus-visible:ring-brand-teal dark:border-slate-700 dark:hover:bg-slate-800">
+        <CardContent className={mobileCabinetRollout ? styles.nav : "flex flex-wrap gap-2"} role={mobileCabinetRollout ? "navigation" : undefined} aria-label={mobileCabinetRollout ? "Розділи адміністрування" : undefined}>
+          <a href="/dashboard/admin/sync" className={mobileCabinetRollout ? styles.navLink : "inline-flex min-h-10 items-center rounded-md border border-slate-200 px-4 hover:bg-slate-100 focus-visible:ring-2 focus-visible:ring-brand-teal dark:border-slate-700 dark:hover:bg-slate-800"}>
             Синхронізація
           </a>
-          <a href="/dashboard/admin/companies" className="inline-flex min-h-10 items-center rounded-md border border-slate-200 px-4 hover:bg-slate-100 focus-visible:ring-2 focus-visible:ring-brand-teal dark:border-slate-700 dark:hover:bg-slate-800">
+          <a href="/dashboard/admin/companies" className={mobileCabinetRollout ? styles.navLink : "inline-flex min-h-10 items-center rounded-md border border-slate-200 px-4 hover:bg-slate-100 focus-visible:ring-2 focus-visible:ring-brand-teal dark:border-slate-700 dark:hover:bg-slate-800"}>
             Компанії
           </a>
-          <a href="/dashboard/admin/journal" className="inline-flex min-h-10 items-center rounded-md border border-slate-200 px-4 hover:bg-slate-100 focus-visible:ring-2 focus-visible:ring-brand-teal dark:border-slate-700 dark:hover:bg-slate-800">
+          <a href="/dashboard/admin/journal" className={mobileCabinetRollout ? styles.navLink : "inline-flex min-h-10 items-center rounded-md border border-slate-200 px-4 hover:bg-slate-100 focus-visible:ring-2 focus-visible:ring-brand-teal dark:border-slate-700 dark:hover:bg-slate-800"}>
             Журнал адміндій
           </a>
-          {canViewBackups && <a href="/dashboard/admin/backups" className="inline-flex min-h-10 items-center rounded-md border border-slate-200 px-4 hover:bg-slate-100 focus-visible:ring-2 focus-visible:ring-brand-teal dark:border-slate-700 dark:hover:bg-slate-800">Резервні копії та бази</a>}
+          {canViewBackups && <a href="/dashboard/admin/backups" className={mobileCabinetRollout ? styles.navLink : "inline-flex min-h-10 items-center rounded-md border border-slate-200 px-4 hover:bg-slate-100 focus-visible:ring-2 focus-visible:ring-brand-teal dark:border-slate-700 dark:hover:bg-slate-800"}>Резервні копії та бази</a>}
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
+      <Card className={mobileCabinetRollout ? styles.surface : undefined}>
+        <CardHeader className={mobileCabinetRollout ? styles.surfaceHeader : undefined}>
           <CardTitle>Надати доступ до компанії</CardTitle>
           <CardDescription>
             Новий доступ додається з роллю «Учасник». Чинна роль і вибрана компанія не змінюються.
@@ -230,8 +235,8 @@ ${description}`)) return;
         </CardFooter>
       </Card>
 
-      <Card>
-        <CardHeader>
+      <Card className={mobileCabinetRollout ? styles.surface : undefined}>
+        <CardHeader className={mobileCabinetRollout ? styles.surfaceHeader : undefined}>
           <CardTitle>Користувачі</CardTitle>
           <CardDescription>
             Тут можна змінити доступ або вибрану компанію. Це різні дії.
@@ -261,7 +266,7 @@ ${description}`)) return;
           {!usersLoading && usersData?.users.map((user) => {
             const selected = user.companies.find((entry) => entry.companyId === user.activeCompanyId && entry.isActive);
             return (
-              <article key={user.id} className="min-w-0 space-y-3 rounded-lg border border-slate-200 p-3 dark:border-slate-700 sm:p-4">
+              <article key={user.id} className={mobileCabinetRollout ? styles.userCard : "min-w-0 space-y-3 rounded-lg border border-slate-200 p-3 dark:border-slate-700 sm:p-4"}>
                 <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0 break-words">
                     <h3 className="font-semibold">{user.fullName || user.email}</h3>
@@ -281,7 +286,7 @@ ${entry.company.name} (${entry.company.edrpou})`;
                       const role = ({ OWNER: 'Власник', MEMBER: 'Учасник', VIEWER: 'Переглядач' } as Record<string, string>)[entry.role] ?? entry.role;
                       const isSelected = selected?.companyId === entry.companyId;
                       return (
-                        <li key={entry.companyId} className="min-w-0 space-y-2 rounded-md border border-slate-200 p-3 dark:border-slate-700">
+                        <li key={entry.companyId} className={mobileCabinetRollout ? styles.accessCard : "min-w-0 space-y-2 rounded-md border border-slate-200 p-3 dark:border-slate-700"}>
                           <div className="break-words text-sm">
                             <p className="font-medium">{entry.company.name}</p>
                             <p className="text-slate-600 dark:text-slate-300">{entry.company.edrpou} · {role}</p>

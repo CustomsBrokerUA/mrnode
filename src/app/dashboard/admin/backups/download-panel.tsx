@@ -1,6 +1,7 @@
 'use client';
 
 import {useEffect,useRef,useState,type FormEvent} from 'react';
+import styles from '../admin-register.module.css';
 
 function waitForReadinessRetry(ms:number,signal:AbortSignal){
     return new Promise<void>(resolve=>{
@@ -10,7 +11,7 @@ function waitForReadinessRetry(ms:number,signal:AbortSignal){
     });
 }
 
-export function DownloadPanel(){
+export function DownloadPanel({modern=false}:{modern?:boolean}={}){
     const [status,setStatus]=useState(''),[error,setError]=useState(false),[preparing,setPreparing]=useState(false),[hydrated,setHydrated]=useState(false);
     const formRef=useRef<HTMLFormElement>(null);
     const lastSubmit=useRef(0),pending=useRef(false),nativeDispatch=useRef(false);
@@ -81,7 +82,7 @@ export function DownloadPanel(){
             if(formRef.current===form)setPreparing(false);
         }
     }
-    return <section className="min-w-0 space-y-4 rounded-xl border border-slate-200 bg-white p-4 text-slate-950 shadow-sm dark:border-slate-700 dark:bg-slate-800 dark:text-slate-50 sm:p-6" aria-labelledby="runtime-download-title">
+    return <section className={modern?styles.backupsForm:"min-w-0 space-y-4 rounded-xl border border-slate-200 bg-white p-4 text-slate-950 shadow-sm dark:border-slate-700 dark:bg-slate-800 dark:text-slate-50 sm:p-6"} data-register={modern||undefined} aria-labelledby="runtime-download-title">
         <h2 id="runtime-download-title" className="text-lg font-semibold">Зберегти зашифровану копію</h2>
         <p className="text-sm text-slate-600 dark:text-slate-300">Копія містить робочу базу та зашифрована твоїм ключем відновлення. Пароль потрібен для підтвердження дії; він не є ключем файла.</p>
         <p className="text-sm">Копію можна перевірити та відновити окремо. Збереження не перемикає робочу базу.</p>

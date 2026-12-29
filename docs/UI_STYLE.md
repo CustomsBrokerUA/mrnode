@@ -12,6 +12,7 @@
 | Сучасна синхронізація | [Заголовок і метрики](../src/app/dashboard/sync/automatic-sync.tsx), [стилі](../src/app/dashboard/sync/sync-register.module.css) |
 | Мої компанії (сучасний rollout) | [стилі компаній](../src/app/dashboard/companies/companies-register.module.css), [мобільні картки](../src/app/dashboard/companies/mobile-companies.tsx), [журнал операцій](../src/app/dashboard/companies/company-operations.tsx) |
 | Налаштування (сучасний rollout) | [стилі](../src/app/dashboard/settings/settings-register.module.css), [наявні форми](../src/app/dashboard/settings/page-client.tsx) |
+| Адміністрування | [спільні стилі](../src/app/dashboard/admin/admin-register.module.css), [стартова адмінка](../src/app/dashboard/admin/page-client.tsx), [резервні копії](../src/app/dashboard/admin/backups/download-panel.tsx) |
 | Графіки та кольори станів | [стилі «Огляду і звітів»](../src/app/dashboard/overview/overview.module.css), [візуальна шкала](../src/app/dashboard/overview/overview-chart-scale.ts) |
 
 - Використовуй наявні `Button`, `Input`, `Card` та їхні варіанти, перш ніж робити свої. Для нового екрана бери за зразок сусідні сторінки того самого розділу.
@@ -29,3 +30,5 @@
 - Мої компанії: спільні стилі та доступні підписи дій за компанією, повна назва без обрізання в сучасному режимі, операції тільки для наявних ролей. Не змінювати права, підтвердження видалення/виходу/відновлення або резервний пілот.
 
 - Налаштування: спільна навігація Акаунт/Вигляд/Компанія, читабельні картки та 44px поля. Залишай Google, пароль, токен, видалення профілю, налаштування Excel і scope компанії без зміни логіки/підтверджень; сучасні стилі лише за rollout.
+
+- Адмінка: заголовок і навігація, спільні картки, мобільні дії й читабельний журнал. Не підміняти нативну backup-форму, не міняти доступи, DB guard, readiness, локальне підключення, підпис, підтвердження чи видалення. Адмінські дані в QA лише синтетичні.

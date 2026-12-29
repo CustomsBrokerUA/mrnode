@@ -1,4 +1,6 @@
 import { notFound } from 'next/navigation';
+import {isMobileCabinetRolloutEnabled} from '@/lib/mobile-cabinet-rollout';
+import styles from '../admin-register.module.css';
 import { currentAccessAdmin } from '@/lib/admin-company-access';
 import { journalAction, journalTarget, parseJournalCursor, readAdminJournal } from './journal-data';
 
@@ -17,19 +19,20 @@ export default async function AdminJournalPage({ searchParams }: {
 
     const cursor = parseJournalCursor((await searchParams).before);
     const { rows, older } = await readAdminJournal(cursor);
+    const modern=isMobileCabinetRolloutEnabled(true);
     return (
-        <section className="w-full min-w-0 max-w-5xl space-y-5">
-            <header className="space-y-2">
-                <a className={link} href="/dashboard/admin">До адмінпанелі</a>
-                <h1 className="text-2xl font-semibold">Журнал адміндій</h1>
+        <section className={modern?styles.root:"w-full min-w-0 max-w-5xl space-y-5"}>
+            <header className={modern?styles.header:"space-y-2"}>
+                <a className={modern?styles.navLink:link} href="/dashboard/admin">До адмінпанелі</a>
+                {modern&&<p className={styles.kicker}>Адміністрування</p>}<h1 className={modern?styles.title:"text-2xl font-semibold"}>Журнал адміндій</h1>
                 <p className="text-sm text-slate-600 dark:text-slate-300">
                     Доступи, видалення та дії із синхронізацією. Час за Києвом. Якщо старий запис не містить назви, її не відновлюємо.
                 </p>
             </header>
             {rows.length === 0 ? (
-                <p className="rounded-lg border p-4">Немає записів для показу.</p>
+                <p className={modern?styles.diagnosticRow:"rounded-lg border p-4"}>Немає записів для показу.</p>
             ) : (
-                <ol className="divide-y rounded-lg border bg-white dark:bg-slate-900">
+                <ol className={modern?styles.journal:"divide-y rounded-lg border bg-white dark:bg-slate-900"}>
                     {rows.map(row => (
                         <li key={row.id} className="grid min-w-0 gap-1 px-4 py-3 [overflow-wrap:anywhere] sm:grid-cols-[10rem_minmax(0,1fr)_8rem] sm:gap-4">
                             <time className="text-sm text-slate-600 dark:text-slate-300" dateTime={row.at.toISOString()}>{kyivDate.format(row.at)}</time>
@@ -45,8 +48,8 @@ export default async function AdminJournalPage({ searchParams }: {
             )}
             {(older || cursor) && (
                 <nav className="flex flex-wrap gap-2" aria-label="Сторінки журналу">
-                    {cursor && <a className={link} href={path}>До найновіших</a>}
-                    {older && <a className={link} href={`${path}?before=${older}`}>Старіші записи</a>}
+                    {cursor && <a className={modern?styles.navLink:link} href={path}>До найновіших</a>}
+                    {older && <a className={modern?styles.navLink:link} href={`${path}?before=${older}`}>Старіші записи</a>}
                 </nav>
             )}
         </section>

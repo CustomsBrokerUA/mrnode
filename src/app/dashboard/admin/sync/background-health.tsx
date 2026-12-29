@@ -1,4 +1,5 @@
 import { BackgroundSearchForm } from './background-search-form';
+import styles from '../admin-register.module.css';
 import { backgroundHealthPageSize, backgroundHealthQueryLimit, normalizeBackgroundHealthQuery, readBackgroundHealth } from './background-health-data';
 import {
     customsProviderWordingForAttempt, isBackgroundSyncAttemptResult, safeBackgroundSyncEvidence, syncAttemptCopy, syncOriginCopy,
@@ -11,8 +12,8 @@ const time = new Intl.DateTimeFormat('uk-UA', {
     dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Kyiv',
 });
 
-export async function BackgroundHealth({ page, onlyFailures, query: rawQuery }: {
-    page: number; onlyFailures: boolean; query?: string | string[];
+export async function BackgroundHealth({ page, onlyFailures, query: rawQuery, modern=false }: {
+    page: number; onlyFailures: boolean; query?: string | string[]; modern?:boolean;
 }) {
     const query = normalizeBackgroundHealthQuery(rawQuery);
     const rows = await readBackgroundHealth({ page, onlyFailures, query });
@@ -23,8 +24,8 @@ export async function BackgroundHealth({ page, onlyFailures, query: rawQuery }: 
         if (term) params.set('backgroundQuery', term);
         return `/dashboard/admin/sync${params.size ? '?' + params : ''}#background-health`;
     };
-    return <section id="background-health" aria-label="Автосинхронізація" className="mb-6 grid gap-4 rounded-xl border p-4">
-        <div><h1 className="text-lg font-semibold">Автосинхронізація</h1>
+    return <section id="background-health" aria-label="Автосинхронізація" className={modern?styles.diagnosticSurface:"mb-6 grid gap-4 rounded-xl border p-4"}>
+        <div>{modern&&<p className={styles.kicker}>Адміністрування</p>}<h1 className={modern?styles.title:"text-lg font-semibold"}>Автосинхронізація</h1>
             <p className="text-sm text-muted-foreground">Остання планова спроба по компаніях. Цей екран не запускає запитів до митниці.</p></div>
         <BackgroundSearchForm key={`${query}:${onlyFailures}`} query={query} onlyFailures={onlyFailures}
             maxLength={backgroundHealthQueryLimit} clearHref={url(1, onlyFailures, '')} />
@@ -34,7 +35,7 @@ export async function BackgroundHealth({ page, onlyFailures, query: rawQuery }: 
         </nav>
         {!rows.length && <p>{query ? (onlyFailures ? 'За цим пошуком збоїв не знайдено.' : 'За цим пошуком компаній не знайдено.') : 'На цій сторінці немає записів.'}</p>}
         <ul className="grid gap-3">{rows.slice(0, batchSize).map(({ company, state: row }) => {
-            if (!row) return <li key={company.id} className="min-w-0 rounded-lg border p-3">
+            if (!row) return <li key={company.id} className={modern?styles.diagnosticRow:"min-w-0 rounded-lg border p-3"}>
                 <strong className="break-words">{company.name}</strong>
                 <p className="text-sm text-muted-foreground">Код: {company.edrpou}</p>
                 <p>Історії автосинхронізації ще немає.</p>
@@ -55,7 +56,7 @@ export async function BackgroundHealth({ page, onlyFailures, query: rawQuery }: 
                 : origin === 'processing' || origin === 'validation' ? 'Перевірте обробку даних у MRNode.'
                 : result === 'invalid-response' ? 'Перевірте, чи не змінився формат відповіді.'
                 : result === 'rate-limit' || result === 'rate-limit-provider-400' || result === 'transient' ? 'Перевірте результат наступної планової спроби.' : null;
-            return <li key={company.id} className="min-w-0 rounded-lg border p-3">
+            return <li key={company.id} className={modern?styles.diagnosticRow:"min-w-0 rounded-lg border p-3"}>
                 <strong className="break-words">{company.name}</strong>
                 <p className="text-sm text-muted-foreground">Код: {company.edrpou}</p>
                 <p>{row.pausedAt ? `Автосинхронізацію призупинено (${time.format(row.pausedAt)}, Київ)` : row.blockedReason === 'TOKEN_OR_COMPANY' ? 'Підключення компанії потребує перевірки'

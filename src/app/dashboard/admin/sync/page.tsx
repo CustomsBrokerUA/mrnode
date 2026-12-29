@@ -1,4 +1,6 @@
 import { AdminBackLink } from '../_components/admin-back-link';
+import {isMobileCabinetRolloutEnabled} from '@/lib/mobile-cabinet-rollout';
+import styles from '../admin-register.module.css';
 import { currentAccessAdmin } from '@/lib/admin-company-access';
 import { backgroundHealthMaxPage } from './background-health-data';
 import { notFound } from 'next/navigation';
@@ -15,9 +17,10 @@ export default async function AdminSyncPage({ searchParams }: {
   const params = await searchParams;
   const requested = Number(params.backgroundPage);
   const page = Number.isInteger(requested) && requested > 0 ? Math.min(requested, backgroundHealthMaxPage) : 1;
-  return <div className="space-y-4">
+  const modern=isMobileCabinetRolloutEnabled(true);
+  return <div className={modern?styles.root:"space-y-4"}>
     <AdminBackLink />
-    <BackgroundHealth page={page} onlyFailures={params.background === 'failures'} query={params.backgroundQuery} />
-    <AdminSyncPageClient />
+    <BackgroundHealth page={page} onlyFailures={params.background === 'failures'} query={params.backgroundQuery} modern={modern} />
+    <AdminSyncPageClient modern={modern} />
   </div>;
 }

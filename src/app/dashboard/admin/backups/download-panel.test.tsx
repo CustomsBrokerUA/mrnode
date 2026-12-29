@@ -3,6 +3,20 @@ import { act, render, screen, fireEvent, waitFor, cleanup } from '@testing-libra
 import { DownloadPanel } from './download-panel';
 
 describe('backup download panel readiness',()=>{
+    it('keeps the modern owner download native form protected and idle until an explicit submission',()=>{
+        render(<DownloadPanel modern />);
+        const region=screen.getByRole('region',{name:'Зберегти зашифровану копію'});
+        expect(region).toHaveAttribute('data-register','true');
+        const password=screen.getByLabelText('Пароль MRNode') as HTMLInputElement;
+        const button=screen.getByRole('button',{name:'Зберегти зашифровану копію'}) as HTMLButtonElement;
+        expect(password.type).toBe('password');
+        expect(password.value).toBe('');
+        expect(button.form?.method).toBe('post');
+        expect(button.form?.getAttribute('action')).toBe('/api/admin/backups/download');
+        expect(button.form?.enctype).toBe('application/x-www-form-urlencoded');
+        expect(fetch).not.toHaveBeenCalled();
+    });
+
     beforeEach(()=>{vi.stubGlobal('fetch',vi.fn());});
     afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();vi.useRealTimers();});
     const ready=()=>Response.json({ready:true});

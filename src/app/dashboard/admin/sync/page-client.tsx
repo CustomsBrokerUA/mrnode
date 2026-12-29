@@ -1,4 +1,5 @@
 'use client';
+import styles from '../admin-register.module.css';
 
 import { AdminModal } from '../_components/admin-modal';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -53,7 +54,7 @@ type ErrorsResponse =
     }
   | { error: string };
 
-export default function AdminSyncPageClient() {
+export default function AdminSyncPageClient({modern=false}:{modern?:boolean}={}) {
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<'all' | SyncJobStatus>('all');
   const [createdFrom, setCreatedFrom] = useState('');
@@ -184,9 +185,9 @@ export default function AdminSyncPageClient() {
   }, []);
 
   return (
-    <div className="w-full max-w-none space-y-4">
-      <Card>
-        <CardHeader>
+    <div className={modern?styles.root:"w-full max-w-none space-y-4"}>
+      <Card className={modern?styles.surface:undefined}>
+        <CardHeader className={modern?styles.surfaceHeader:undefined}>
           <CardTitle>Журнал завдань синхронізації</CardTitle>
           <CardDescription>Окремі завдання синхронізації та їхні помилки. Стан планових перевірок показано вище.</CardDescription>
         </CardHeader>
