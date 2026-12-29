@@ -12,6 +12,13 @@ import {stageVerifiedDatabaseBackup,DATABASE_BACKUP_ENVELOPE_HEADER_BYTES} from 
 const fail=code=>Object.assign(Error(code),{code});
 const ident=v=>{if(typeof v!=='string'||!/^([a-z][a-z0-9_]{0,62})$/.test(v))throw fail('unsafe_database_identifier');return '"'+v+'"';};
 const lit=v=>"'"+String(v).replaceAll("'","''")+"'";
+/** The server issues a signed ticket only to the explicitly configured owner (ID + admin email).
+ * The local recheck must use the same identity and freshness, not the unrelated legacy global role. */
+export function ownerIdentitySql(userId,email,sessionVersion){
+    if(typeof userId!=='string'||!userId||userId.length>200||typeof email!=='string'||!email||email.length>320||
+        !Number.isSafeInteger(sessionVersion)||sessionVersion<0||sessionVersion>2147483647)throw fail('owner_mismatch');
+    return 'SELECT count(*) FROM "User" WHERE id='+lit(userId)+' AND email='+lit(email)+' AND "sessionVersion"='+String(sessionVersion)+' AND "passwordHash" IS NOT NULL';
+}
 const count=v=>{if(!/^\d+$/.test(v))throw fail('database_query_uncertain');return Number(v);};
 const accessTables=['User','UserCompany','Company','GoogleIdentity','CompanyInvitation','PasswordReset','RegistrationChallenge'];
 const cleanEnv=()=>({PATH:process.env.PATH,HOME:process.env.HOME,SystemRoot:process.env.SystemRoot,LANG:'C',LD_LIBRARY_PATH:process.env.LD_LIBRARY_PATH});
@@ -69,8 +76,8 @@ export function createPostgresOperator(c,{capacityCredentials}={}) {
         exact(e);return durable.map(t=>{const d=sql(e.name,"SELECT encode(sha256(convert_to(COALESCE(string_agg(encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex'),'' ORDER BY encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') COLLATE \"C\"),''),'UTF8')),'hex') FROM \""+t+"\" t");if(!/^[a-f0-9]{64}$/.test(d))throw fail('snapshot_uncertain');return d;}).join(':');
     }
     function assertCurrentOwner(source,userId,email,sessionVersion){
-        if(!exact(source).enabled||typeof userId!=='string'||typeof email!=='string'||!Number.isSafeInteger(sessionVersion))throw fail('owner_mismatch');
-        const result=sql(source.name,'SELECT count(*) FROM "User" WHERE id='+lit(userId)+' AND email='+lit(email)+' AND "sessionVersion"='+String(sessionVersion)+" AND role='ADMIN' AND \"passwordHash\" IS NOT NULL");
+        if(!exact(source).enabled)throw fail('owner_mismatch');
+        const result=sql(source.name,ownerIdentitySql(userId,email,sessionVersion),c.adminUser,c.adminPassword,true);
         if(result!=='1')throw fail('owner_mismatch');
     }
     function readCapacitySnapshot(){

@@ -97,3 +97,13 @@ describe('remote restore capacity source binding',()=>{
         expect((await registry.read()).entries).toHaveLength(1);
     });
 });
+
+it('refuses a validly signed ticket for a different owner before provider or registry effects',async()=>{
+    const f=setup('normal');
+    const wrong=issueTicket({intent:{kind:'switch',activeDatabaseId:source.id,activeRevision:0,catalogRevision:0,targetId:target.id,targetRevision:0,confirmation:target.id},
+        owner:{id:'different-synthetic-owner',sessionVersion:owner.sessionVersion},source:{name:source.name,oid:source.oid,role:source.role},key:privateKey,now});
+    await expect(f.coordinator.execute(wrong)).rejects.toMatchObject({code:'owner_mismatch'});
+    expect(f.provider.assertActive).not.toHaveBeenCalled();
+    for(const fn of Object.values(f.writes))expect(fn).not.toHaveBeenCalled();
+    expect(await f.registry.read()).toMatchObject({revision:0,pending:null,usedNonces:[]});
+});
