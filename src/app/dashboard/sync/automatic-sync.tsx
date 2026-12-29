@@ -5,6 +5,7 @@ import { archiveCompanyHref } from '@/lib/archive-company-link';
 import Link from 'next/link';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui';
 import { BACKGROUND_SYNC_UPDATED_EVENT } from '@/components/background-sync-indicator';
+import styles from './sync-register.module.css';
 
 import {
     isBackgroundSyncAttemptKind, isBackgroundSyncAttemptResult, syncAttemptCopy,
@@ -186,41 +187,45 @@ export function useSyncSummary(companyId = '', enabled = true, permitSelectedMan
     return enabled && result.companyId === companyId ? result.gate : checking;
 }
 
-function SyncHeading({ scoped = false, companyId }: { scoped?: boolean; companyId?: string }) {
+export function SyncHeading({ scoped = false, companyId, modern = false }: { scoped?: boolean; companyId?: string; modern?: boolean }) {
     return (
-        <div className="flex flex-wrap items-start justify-between gap-3">
-            <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">Синхронізація</h1>
-            {(!scoped || companyId) && <Link href={companyId ? archiveCompanyHref([companyId]) : "/dashboard/archive"} className="text-sm text-brand-blue underline underline-offset-4 dark:text-slate-200">
+        <div className={modern ? styles.heading : "flex flex-wrap items-start justify-between gap-3"}>
+            <div>
+                {modern && <p className={styles.kicker}>Робочий реєстр</p>}
+                <h1 className={modern ? styles.title : "text-2xl font-bold text-slate-900 dark:text-slate-100"}>Синхронізація</h1>
+                {modern && <p className={styles.description}>Стан фонових перевірок і черги декларацій за компанією</p>}
+            </div>
+            {(!scoped || companyId) && <Link href={companyId ? archiveCompanyHref([companyId]) : "/dashboard/archive"} className={modern ? styles.archiveLink : "text-sm text-brand-blue underline underline-offset-4 dark:text-slate-200"}>
                 Відкрити архів декларацій
             </Link>}
         </div>
     );
 }
 
-export function SyncUnavailable({ loading, scoped = false }: { loading: boolean; scoped?: boolean }) {
+export function SyncUnavailable({ loading, scoped = false, modern = false, showHeading = true }: { loading: boolean; scoped?: boolean; modern?: boolean; showHeading?: boolean }) {
     return (
         <div className="space-y-4">
-            <SyncHeading scoped={scoped} />
-            <p role="status" className="text-slate-500">{loading ? 'Перевіряємо стан синхронізації…'
+            {showHeading && <SyncHeading scoped={scoped} modern={modern} />}
+            <p role="status" className={modern ? styles.status : "text-slate-500"} data-tone={modern && !loading ? 'stale' : undefined}>{loading ? 'Перевіряємо стан синхронізації…'
                 : scoped ? 'Стан синхронізації вибраної компанії недоступний. Можна вибрати іншу.'
                 : 'Стан синхронізації поки недоступний. Спробуємо перевірити його автоматично.'}</p>
         </div>
     );
 }
 
-export function AutomaticSyncDashboard({ snapshot, stale, companyId }: { snapshot: Snapshot; stale: boolean; companyId?: string }) {
+export function AutomaticSyncDashboard({ snapshot, stale, companyId, modern = false, showHeading = true }: { snapshot: Snapshot; stale: boolean; companyId?: string; modern?: boolean; showHeading?: boolean }) {
     return (
         <>
-            <SyncHeading scoped={!!companyId} companyId={companyId} />
-            <Card>
-                <CardHeader><CardTitle>Стан синхронізації</CardTitle></CardHeader>
+            {showHeading && <SyncHeading scoped={!!companyId} companyId={companyId} modern={modern} />}
+            <Card className={modern ? styles.surface : undefined} role={modern ? "region" : undefined} aria-label={modern ? "Стан вибраної компанії" : undefined}>
+                <CardHeader className={modern ? styles.surfaceHeader : undefined}><CardTitle>Стан синхронізації</CardTitle></CardHeader>
                 <CardContent className="space-y-4">
-                    <p role="status">{stale ? 'Не вдалося перевірити поточний стан. Показуємо останні доступні дані.'
+                    <p role="status" className={modern ? styles.status : undefined} data-tone={modern ? (stale ? 'stale' : snapshot.status) : undefined}>{stale ? 'Не вдалося перевірити поточний стан. Показуємо останні доступні дані.'
                         : statusCopy[snapshot.status]}</p>
                     {snapshot.status === 'blocked' && !stale && (
-                        <Link href={companyId ? `/dashboard/settings?section=company&company=${encodeURIComponent(companyId)}` : "/dashboard/settings?section=company"} className="underline underline-offset-4">Відкрити налаштування</Link>
+                        <Link href={companyId ? `/dashboard/settings?section=company&company=${encodeURIComponent(companyId)}` : "/dashboard/settings?section=company"} className={modern ? styles.settingsLink : "underline underline-offset-4"}>Відкрити налаштування</Link>
                     )}
-                    <dl className="grid gap-4 sm:grid-cols-3">
+                    <dl className={modern ? styles.metrics : "grid gap-4 sm:grid-cols-3"}>
                         <div>
                             <dt className="text-sm text-slate-500">Остання успішна перевірка (Київ)</dt>
                             <dd className="font-medium">{snapshot.lastSuccessfulCheckAt ? syncTime.format(new Date(snapshot.lastSuccessfulCheckAt)) : 'Ще немає'}</dd>
@@ -234,7 +239,7 @@ export function AutomaticSyncDashboard({ snapshot, stale, companyId }: { snapsho
                             <dd className="font-medium">{snapshot.pendingDetails}</dd>
                         </div>}
                     </dl>
-                    <dl className="grid gap-4 sm:grid-cols-2">
+                    <dl className={modern ? styles.attempts : "grid gap-4 sm:grid-cols-2"}>
                         <div>
                             <dt className="text-sm text-slate-500">Остання спроба (Київ)</dt>
                             <dd>{snapshot.lastAttempt ? <>
@@ -260,16 +265,16 @@ export function AutomaticSyncDashboard({ snapshot, stale, companyId }: { snapsho
                     )}
                 </CardContent>
             </Card>
-            <Card>
-                <CardHeader><CardTitle>Журнал фонових перевірок</CardTitle></CardHeader>
+            <Card className={modern ? styles.surface : undefined}>
+                <CardHeader className={modern ? styles.surfaceHeader : undefined}><CardTitle>Журнал фонових перевірок</CardTitle></CardHeader>
                 <CardContent>
                     {snapshot.activity.length === 0 ? <p className="text-slate-500">Поки немає записів про фонові перевірки.</p>
-                        : <ol className="divide-y divide-slate-200 dark:divide-slate-700">
+                        : <ol className={modern ? styles.journal : "divide-y divide-slate-200 dark:divide-slate-700"}>
                             {snapshot.activity.map((entry, index) => {
                                 const from = syncDay.format(new Date(entry.fromDay));
                                 const date = from === syncDay.format(new Date(entry.toDay)) ? from : `${from} – ${syncDay.format(new Date(entry.toDay))}`;
                                 return (
-                                    <li key={`${entry.checkedAt}-${index}`} className="space-y-2 py-3">
+                                    <li key={`${entry.checkedAt}-${index}`} className={modern ? undefined : "space-y-2 py-3"}>
                                         <p className="font-medium">Перевірений період: {date}</p>
                                         <p className="text-sm text-slate-500">Час перевірки (Київ): <time dateTime={entry.checkedAt}>{syncTime.format(new Date(entry.checkedAt))}</time></p>
                                         <p className="text-sm">Отримано: {entry.received} · Додано: {entry.added} · Оновлено: {entry.updated} · Пропущено видалені: {entry.skippedDeleted}</p>

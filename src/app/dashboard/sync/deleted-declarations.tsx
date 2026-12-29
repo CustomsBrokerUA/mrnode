@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, CalendarDays, CheckCircle2, Clock3, ListFilter, RefreshCw, RotateCcw, TriangleAlert } from 'lucide-react';
 import { Button, Card, CardContent, CardHeader, CardTitle } from '@/components/ui';
 import { listDeletedDeclarations, queueDeletedDeclarationRestores } from '@/actions/deleted-declarations';
+import styles from './sync-register.module.css';
 
 type Filter = { basis: 'deleted' | 'archive'; from?: string; to?: string };
 type Fields = { basis: Filter['basis']; from: string; to: string };
@@ -80,11 +81,11 @@ function DateControl({ id, label, value, onChange }: {
     </div>;
 }
 
-export default function DeletedDeclarations({ selectedCompanyId }: { selectedCompanyId?: string } = {}) {
-    return <RestoreCompanyPanel key={selectedCompanyId ?? 'active'} selectedCompanyId={selectedCompanyId} />;
+export default function DeletedDeclarations({ selectedCompanyId, modern = false }: { selectedCompanyId?: string; modern?: boolean } = {}) {
+    return <RestoreCompanyPanel key={selectedCompanyId ?? 'active'} selectedCompanyId={selectedCompanyId} modern={modern} />;
 }
 
-function RestoreCompanyPanel({ selectedCompanyId }: { selectedCompanyId?: string }) {
+function RestoreCompanyPanel({ selectedCompanyId, modern }: { selectedCompanyId?: string; modern: boolean }) {
     const [company, setCompany] = useState<{ id: string; name: string } | null>(null);
     const companyRef = useRef<string | null>(null);
     const [confirmation, setConfirmation] = useState<{ retry?: Item } | null>(null);
@@ -370,8 +371,8 @@ function RestoreCompanyPanel({ selectedCompanyId }: { selectedCompanyId?: string
         return result;
     }, { waiting: 0, restored: 0, failed: 0 });
 
-    return <Card>
-        <CardHeader className="pb-3">
+    return <Card className={modern ? styles.restoreOperations : undefined}>
+        <CardHeader className={modern ? styles.surfaceHeader : "pb-3"}>
             <CardTitle>Видалені декларації</CardTitle>
             {company && <p className="text-sm break-words"><strong>Компанія:</strong> {company.name}</p>}
             <p className="text-sm text-slate-600 dark:text-slate-300">

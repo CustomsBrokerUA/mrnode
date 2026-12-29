@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SyncPage from './page';
 import { ScopedBackgroundSync } from '@/components/company-background-sync';
@@ -57,6 +57,24 @@ describe('Sync page', () => {
         { id: 'a', name: 'Тест А', edrpou: '01234567' },
         { id: 'b', name: 'Тест Б', edrpou: '01234568' },
     ];
+
+    it('keeps the modern synchronization heading before company selection and exposes only scoped status metrics', async () => {
+        companyOptions.mockResolvedValue(options);
+        fetchStatus.mockImplementation(async () => Response.json({ enabled: true, status: 'waiting', pendingDays: 3 }));
+        render(scoped());
+        const picker = await screen.findByRole('combobox', { name: 'Компанія для перегляду синхронізації' });
+        const heading = screen.getByRole('heading', { name: 'Синхронізація' });
+        expect(heading.compareDocumentPosition(picker) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(fetchStatus).not.toHaveBeenCalled();
+        fireEvent.change(picker, { target: { value: 'b' } });
+        const region = within(await screen.findByRole('region', { name: 'Стан вибраної компанії' }));
+        expect(screen.getAllByRole('heading', { name: 'Синхронізація' })).toHaveLength(1);
+        expect(region.getByText('Очікуємо наступної автоматичної перевірки.')).toBeInTheDocument();
+        expect(region.getByText('Днів залишилося перевірити')).toBeInTheDocument();
+        expect(region.getByText('3')).toBeInTheDocument();
+        expect(region.queryByText('Декларацій у черзі на деталі')).not.toBeInTheDocument();
+        expect(fetchStatus.mock.calls.every(([url]) => url === '/api/background-sync?companyId=b')).toBe(true);
+    });
 
     it('waits for local choice with several companies and keeps the selected company in links', async () => {
         companyOptions.mockResolvedValue(options);
