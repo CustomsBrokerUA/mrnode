@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./register-tokens.css";
+@import "./public-register.css";
 
 :root {
   --background: #ffffff;

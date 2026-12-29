@@ -17,7 +17,7 @@ export function LandingMobileNavigation({ signedIn }: { signedIn: boolean }) {
     ];
     return (
         <div className="flex min-w-0 items-center gap-1 sm:gap-2 md:hidden">
-            <Link href={signedIn ? '/dashboard' : '/register'} className="flex min-h-11 items-center rounded-lg bg-brand-blue px-2.5 text-sm font-semibold text-white sm:px-4">
+            <Link href={signedIn ? '/dashboard' : '/register'} className="mr-public-button mr-public-primary">
                 {signedIn ? 'Кабінет' : 'Реєстрація'}
             </Link>
             <details ref={menu} className="group" onKeyDown={event => {
