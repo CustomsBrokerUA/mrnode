@@ -126,6 +126,24 @@ describe('dashboard overview controls', () => {
         expect(screen.getByText(/Повноту даних за цією датою не підтверджено/)).toBeVisible();
     });
 
+    it('uses whole-number count ticks and a non-quantitative missing-data marker', () => {
+        const one = {...fixture.days[0], day:'2026-02-22'};
+        const {container} = render(<PilotOverview snapshot={{...fixture,firstDay:one.day,days:[one],verified:['2026-02-23']}} />);
+        fireEvent.click(screen.getByRole('button',{name:'7 днів'}));
+        const ticks = [...container.querySelectorAll('.'+css.axis+' span')].map(x=>Number(x.textContent));
+        expect(ticks).toHaveLength(5);
+        expect(ticks.every(Number.isInteger)).toBe(true);
+        expect(ticks[4]).toBe(0);
+        expect(ticks[0]).toBeGreaterThan(1);
+        const gap = screen.getByRole('button',{name:/24 лют.*недостатньо даних/i});
+        const zero = screen.getByRole('button',{name:/23 лют.*0 МД/i});
+        const value = screen.getByRole('button',{name:/22 лют.*1 МД/i});
+        expect(gap.querySelector('[data-chart-state="missing"]')).toBeInTheDocument();
+        expect(gap.querySelector('[data-chart-state="value"]')).not.toBeInTheDocument();
+        expect(zero.querySelector('[data-chart-state="zero"]')).toBeInTheDocument();
+        expect(value.querySelector('[data-chart-state="value"]')).toHaveStyle({height: (100/ticks[0])+'%'});
+    });
+
     it('retains distinct styling for unchecked registration dates and confirmed zeros', () => {
         const entry={...fixture.days[0],day:'2026-02-22'};
         render(<PilotOverview snapshot={{...fixture,firstDay:entry.day,days:[entry],verified:['2026-02-23']}} />);

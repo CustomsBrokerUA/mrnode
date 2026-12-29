@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { FileText, ShieldCheck, Wallet, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { CompanyBackgroundSync } from '@/components/company-background-sync';
 import { BACKGROUND_SYNC_UPDATED_EVENT } from '@/components/background-sync-indicator';
 import CompanyFilter from '@/components/company-filter';
@@ -11,6 +11,7 @@ import { buildOverview, type OverviewPoint, type OverviewPreset, type OverviewRa
 import { archiveCompanyHref } from '@/lib/archive-company-link';
 import { syncCompanyHref } from '@/lib/sync-company-link';
 import css from './overview.module.css';
+import { overviewChartScale, overviewBarGeometry, type OverviewChartMetric } from './overview-chart-scale';
 
 const fmt = new Intl.NumberFormat('uk-UA');
 const uah = new Intl.NumberFormat('uk-UA', { style: 'currency', currency: 'UAH', maximumFractionDigits: 2 });
@@ -21,7 +22,7 @@ const axisMonth = new Intl.DateTimeFormat('uk-UA',{ timeZone:'UTC', month:'short
 const shortDay = new Intl.DateTimeFormat('uk-UA',{ timeZone:'UTC', day:'numeric', month:'numeric' });
 const pres = [['7d','7 днів'],['30d','30 днів'],['year','Цей рік'],['all','Вся історія']] as const;
 const codes:Record<string,string> = {'020':'Ввізне мито','028':'Імпортний ПДВ'};
-type Metric='count'|'customs'|'payments';
+type Metric=OverviewChartMetric;
 type Selected={range:OverviewRange;title:string; note?:string};
 type Rows=Awaited<ReturnType<typeof getPilotOverviewDeclarations>>;
 type Pay=Awaited<ReturnType<typeof getPilotOverviewPayments>>;
@@ -29,7 +30,13 @@ const day=(x:string)=>new Date(x+'T00:00:00Z');
 const dateLabel=(x:string)=>dd.format(day(x));
 const rangeLabel=(r:OverviewRange)=>r.from===r.to?dateLabel(r.from):dateLabel(r.from)+' – '+dateLabel(r.to);
 const pointLabel=(p:OverviewPoint,monthly:boolean)=>monthly?month.format(day(p.from)):dateLabel(p.from);
-const compact=(n:number)=>moneyShort.format(n)+' грн';
+function CompactAmount({value}:{value:number}) {
+    const parts=moneyShort.formatToParts(value);
+    const compactIndex=parts.findIndex(part=>part.type==='compact');
+    const number=(compactIndex<0?parts:parts.slice(0,compactIndex)).map(part=>part.value).join('').trimEnd();
+    const unit=compactIndex<0?'грн':parts.slice(compactIndex).map(part=>part.value).join('').trim()+' грн';
+    return <>{number}<span className={css.amountUnit}> {unit}</span></>;
+}
 
 const selectionKey = (ids: string[]) => JSON.stringify([...ids].sort());
 
@@ -110,6 +117,7 @@ export default function PilotOverview({snapshot}:{snapshot:ScopedOverviewSnapsho
                 {current && <p className={css.muted}>Компанії в огляді: {current.companies.map(company=>company.name).join(', ')}.</p>}
             </div>
             {snapshot.canSelectCompanies && <div className={css.headActions}>
+                {hasMultipleCompanies && <p className={css.scopeLabel}>Компанії для огляду</p>}
                 <CompanyFilter onFilterChange={changeCompanies} activeCompanyId="" independentSelection
                     onCompaniesLoaded={companies => setHasMultipleCompanies(companies.length > 1)}
                     enableMobileSheet waitForCompanyList storageKey={`dashboardOverviewCompanyFilter:${snapshot.contextId}`} />
@@ -219,30 +227,30 @@ function OverviewContent({snapshot}:{snapshot:ScopedOverviewSnapshot}) {
         ].filter(Boolean).join(' · ');
         return {p,value,missing,label,note,unverified:!knownCoverage && !snapshot.completionDates};
     });
-    const maxAbs=Math.max(1,...points.map(p=>Math.abs(p.value)));
-    const step=10**Math.floor(Math.log10(maxAbs))/2;
-    const maximum=Math.ceil(maxAbs/step)*step;
-    const withNegative=points.some(p=>p.value<0);
-    const axis=withNegative?[maximum,maximum/2,0,-maximum/2,-maximum]:[maximum,maximum*.75,maximum*.5,maximum*.25,0];
+    const {maximum,axis,withNegative}=overviewChartScale(points.map(p=>p.value),metric);
     const unit=metric==='count'?1:maximum>=1e6?1e6:maximum>=1e3?1e3:1;
     const axisLabel=metric==='count'?'':unit===1e6?' · млн грн':unit===1000?' · тис. грн':' · грн';
     const valLabel=(v:number)=>metric==='count'?fmt.format(v)+' МД':uah.format(v);
-    const axisLabelFmt=new Intl.NumberFormat('uk-UA',{maximumFractionDigits:1});
+    const axisLabelFmt=new Intl.NumberFormat('uk-UA',{maximumFractionDigits:metric==='count'?0:2});
+    const showBarLabels=metric==='count' && points.length<=12;
+    const spansYears=model.range.from.slice(0,4)!==model.range.to.slice(0,4);
+    const desktopTickStride=Math.max(1,Math.ceil(points.length/12));
+    const mobileTickStride=desktopTickStride*Math.max(1,Math.ceil(points.length/(desktopTickStride*4)));
     const graphTitle=metric==='count'?'Динаміка декларацій':metric==='customs'?'Динаміка митної вартості':'Динаміка митних платежів';
     const unknownPayment=payment?.ok&&payment.incomplete>0;
 
     return <div className={css.root}>
         <div className={css.toolbar}>
-            <div className={css.segment} role="group" aria-label="Розділ">
+            <div className={css.viewTabs} role="group" aria-label="Розділ">
                 <button type="button" aria-pressed={view==='overview'} onClick={()=>setView('overview')}>Огляд</button>
                 <button type="button" aria-pressed={view==='finance'} onClick={()=>setView('finance')}>Фінансова звірка</button>
             </div>
             <div className={css.segment} role="group" aria-label="Період">{pres.map(([k,l])=><button type="button" key={k} aria-pressed={k===preset} onClick={()=>selectPreset(k)}>{l}</button>)}</div>
         </div>
         <section className={css.totals} aria-label="Підсумки за вибраний період">
-            <article className={css.card}><FileText size={16} aria-hidden="true"/><p>Оформлені МД</p><strong>{model.totals.count||!model.unknown?fmt.format(model.totals.count):'—'}</strong><small>{fmt.format(model.totals.imports)} імпорт · {fmt.format(model.totals.exports)} експорт{importExport<model.totals.count?` · ${fmt.format(model.totals.count-importExport)} інші`:''}</small></article>
-            <article className={css.card}><ShieldCheck size={16} aria-hidden="true"/><p>Митна вартість</p><strong>{model.totals.customsKnown?compact(model.totals.customs):'—'}</strong><small>{model.totals.customsKnown<model.totals.count?'Не для всіх МД є сума':'За наявними МД'}</small></article>
-            <article className={css.card}><Wallet size={16} aria-hidden="true"/><p>Митні платежі</p><strong>{amounts!==null&&payment?.ok&&(payment.scanned>payment.incomplete || payment.values.length)?compact(amounts):'—'}</strong><small>{payment?.ok?'За даними МД · спосіб 01':<button className={css.textButton} type="button" disabled={payLoading} onClick={()=>{setView('finance');loadPayments();}}>{payLoading?'Рахую…':'Порахувати платежі'}</button>}</small></article>
+            <article className={`${css.card} ${css.keyMetric}`}><p>Оформлені МД</p><strong>{model.totals.count||!model.unknown?fmt.format(model.totals.count):'—'}</strong><small>{fmt.format(model.totals.imports)} імпорт · {fmt.format(model.totals.exports)} експорт{importExport<model.totals.count?` · ${fmt.format(model.totals.count-importExport)} інші`:''}</small></article>
+            <article className={css.card}><p>Митна вартість</p><strong>{model.totals.customsKnown?<CompactAmount value={model.totals.customs}/>: '—'}</strong><small>{model.totals.customsKnown<model.totals.count?`За наявними МД · ${fmt.format(model.totals.customsKnown)} з ${fmt.format(model.totals.count)}`:'За наявними МД'}</small></article>
+            <article className={css.card}><p>Митні платежі</p><strong>{amounts!==null&&payment?.ok&&(payment.scanned>payment.incomplete || payment.values.length)?<CompactAmount value={amounts}/>: '—'}</strong><small>{payment?.ok?'За даними МД · спосіб 01':<button className={css.textButton} type="button" disabled={payLoading} onClick={()=>{setView('finance');loadPayments();}}>{payLoading?'Рахую…':'Порахувати платежі'}</button>}</small></article>
         </section>
         {view==='overview' ? <>
             <section className={`${css.card} ${css.chart}`} aria-label="Графік оформлень">
@@ -252,26 +260,30 @@ function OverviewContent({snapshot}:{snapshot:ScopedOverviewSnapshot}) {
                 {snapshot.completionDates && <p className={css.muted}>Показано наявні МД за датою оформлення. Повноту даних за цією датою не підтверджено.</p>}
                 {payment&&!payment.ok&&<p role="status" className={css.notice}>{payment.reason==='narrow'?'Для платежів вибери коротший період.':'Платежі наразі не вдалося завантажити.'}</p>}
                 <div className={css.chartLayout}>
-                    <div className={css.axis} aria-hidden="true">{axis.map((y,i)=><span key={i}>{axisLabelFmt.format(y/unit)}</span>)}</div>
+                    <div className={css.axis} aria-hidden="true">{axis.map((y,i)=><span key={i} style={{top:`${i*25}%`}}>{axisLabelFmt.format(y/unit)}</span>)}</div>
                     <div className={css.plotWrap}>
                         <div className={css.plot} style={{gridTemplateColumns:`repeat(${points.length}, minmax(0,1fr))`}} role="group" aria-label={graphTitle}>
                             {points.map(({p,value,missing,label,note,unverified})=>{
-                                const ratio=Math.abs(value)/maximum*(withNegative?50:100);
-                                const bottom=withNegative?(value>=0?50:50-ratio):0;
+                                const {ratio,bottom,baseline}=overviewBarGeometry(value,maximum,withNegative);
                                 const hint=missing?note:`${valLabel(value)}${note?' · '+note:''}`;
                                 return <button key={p.from} type="button" aria-label={`${label}: ${hint}`} title={`${label}: ${hint}`}
                                     className={`${css.bar} ${missing?css.gap:p.partial?css.partial:unverified?css.unverified:''}`}
                                     onClick={()=>open(p,label,note)}>
-                                    {!missing && <i aria-hidden="true" style={{height:`${ratio}%`,bottom:`${bottom}%`}}/>}
+                                    {missing ? <i aria-hidden="true" data-chart-state="missing" className={css.missingMarker} style={{bottom:`${baseline}%`}}/>
+                                        : value===0 ? <i aria-hidden="true" data-chart-state="zero" className={css.zeroMarker} style={{bottom:`${baseline}%`}}/>
+                                        : <i aria-hidden="true" data-chart-state="value" className={css.valueBar} style={{height:`${ratio}%`,bottom:`${bottom}%`}}/>}
+                                    {showBarLabels && <span className={css.barLabel} aria-hidden="true" style={{bottom:missing?`calc(${baseline}% + 14px)`:`calc(${bottom+ratio}% + 3px)`}}>{missing?'—':fmt.format(value)}</span>}
                                 </button>;
                             })}
                         </div>
                         <div className={css.ticks} aria-hidden="true" style={{gridTemplateColumns:`repeat(${points.length}, minmax(0,1fr))`}}>
                             {points.map(({p},i)=>{
-                                const m=+p.from.slice(5,7), yearly=m===1, short=points.length<=14;
-                                const show=model.monthly?(short||[1,4,7,10].includes(m)||i===0):(i%5===0||points.length===7);
-                                return <span key={p.from} data-highlight={model.monthly?(yearly||i===0):i%5===0||points.length===7}>
-                                    {show?(model.monthly?yearly||(!short&&i===0)?p.from.slice(0,4):axisMonth.format(day(p.from)):shortDay.format(day(p.from))):''}
+                                const last=i===points.length-1;
+                                const show=model.monthly?(i%desktopTickStride===0 || (last&&i%desktopTickStride>=Math.ceil(desktopTickStride/2))):(i%5===0||points.length===7);
+                                const highlight=model.monthly?(i%mobileTickStride===0 || (last&&i%mobileTickStride>=Math.ceil(mobileTickStride/2))):i%5===0||points.length===7;
+                                const monthlyLabel=axisMonth.format(day(p.from))+(spansYears?' '+p.from.slice(2,4):'');
+                                return <span key={p.from} data-highlight={highlight}>
+                                    {show||highlight?(model.monthly?monthlyLabel:shortDay.format(day(p.from))):''}
                                 </span>;
                             })}
                         </div>
