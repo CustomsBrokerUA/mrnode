@@ -10,6 +10,7 @@
 | Сучасний Архів і мобільні дії | [стилі реєстру](../src/app/dashboard/archive/components/archive-register.module.css), [перелік МД](../src/app/dashboard/archive/components/archive-views/responsive-pilot-view.tsx), [мобільна панель](../src/app/dashboard/archive/components/archive-actions-sheet.tsx) |
 | Деталі МД (сучасна оболонка) | [Заголовок і вкладки](../src/app/dashboard/archive/%5Bid%5D/declaration-details-header.tsx), [локальні стилі](../src/app/dashboard/archive/%5Bid%5D/details-register.module.css) |
 | Сучасна синхронізація | [Заголовок і метрики](../src/app/dashboard/sync/automatic-sync.tsx), [стилі](../src/app/dashboard/sync/sync-register.module.css) |
+| Мої компанії (сучасний rollout) | [стилі компаній](../src/app/dashboard/companies/companies-register.module.css), [мобільні картки](../src/app/dashboard/companies/mobile-companies.tsx), [журнал операцій](../src/app/dashboard/companies/company-operations.tsx) |
 | Графіки та кольори станів | [стилі «Огляду і звітів»](../src/app/dashboard/overview/overview.module.css), [візуальна шкала](../src/app/dashboard/overview/overview-chart-scale.ts) |
 
 - Використовуй наявні `Button`, `Input`, `Card` та їхні варіанти, перш ніж робити свої. Для нового екрана бери за зразок сусідні сторінки того самого розділу.
@@ -23,3 +24,5 @@
 - Деталі МД: сучасний заголовок з MRN, поверненням до Архіву, наявною кнопкою PDF і фактичними подіями митниці; окремо робочі вкладки та технічні JSON/XML. Стилі структурованих даних/історії локальні; бланк і PDF не підміняти та не перефарбовувати, резервну оболонку зберігати.
 
 - Сучасна синхронізація: заголовок перед вибором компанії; один scope, тільки наявні показники та чесне позначення неактуальних даних. Журнал, пошук однієї МД та видалені декларації зберігають чинні дозволи, обмеження й підтвердження. Резервний/manual режим не змінюй.
+
+- Мої компанії: спільні стилі та доступні підписи дій за компанією, повна назва без обрізання в сучасному режимі, операції тільки для наявних ролей. Не змінювати права, підтвердження видалення/виходу/відновлення або резервний пілот.

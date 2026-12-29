@@ -49,3 +49,18 @@
 :global(.dark) :is(.role,.code,.facts,.empty,.add small) { color:#b5cada; }
 :global(.dark) .facts div { border-color:#52728d; }
 :global(.dark) .danger { color:#ffb5ad; border-color:#995a5d; }
+
+/* Full rollout uses shared register tokens; original pilot styles remain as-is. */
+.add.addModern,.modern .card { background:var(--mr-surface); color:var(--mr-ink); border-color:var(--mr-line); border-radius:var(--mr-radius-panel) }
+.addModern:hover { background:var(--mr-accent-soft) }
+.addModern .addIcon,.modern :is(.cardIcon,.count) { background:var(--mr-accent-soft); color:var(--mr-accent); border-color:var(--mr-control-line) }
+.addModern small,.modern :is(.role,.code,.facts,.empty) { color:var(--mr-muted) }
+.modern .card[data-active] { border-color:var(--mr-accent); box-shadow:inset 3px 0 var(--mr-accent) }
+.modern .card h3 { color:var(--mr-ink); font-weight:650 }
+.modern .active { background:var(--mr-accent-soft); color:var(--mr-accent) }
+.modern :is(.row,.secondary,.more) { background:var(--mr-raised); color:var(--mr-ink); border-color:var(--mr-control-line) }
+.modern .actions .primary { background:var(--mr-accent-strong); color:var(--mr-on-accent); border-color:var(--mr-accent-strong) }
+.modern .actions :is(.secondary,.more):hover,.modern .row:hover { background:var(--mr-accent-soft); color:var(--mr-accent) }
+.modern .row.danger { color:var(--mr-notice); border-color:var(--mr-line) }
+.modern .facts div { border-color:var(--mr-line) }
+.modern :is(button,a):focus-visible,.addModern:focus-visible { outline:2px solid var(--mr-focus); outline-offset:2px }

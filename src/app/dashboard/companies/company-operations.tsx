@@ -4,6 +4,7 @@ import { useEffect, useId, useState } from 'react';
 import { Activity } from 'lucide-react';
 import { getCompanyOperationLogs } from '@/actions/companies';
 import { Button } from '@/components/ui';
+import styles from './companies-register.module.css';
 
 type JournalCompany = {
   id: string;
@@ -41,7 +42,7 @@ function statusLabel(status: string) {
   }
 }
 
-function OperationEntries({ companyId }: { companyId: string }) {
+function OperationEntries({ companyId, modern }: { companyId: string; modern: boolean }) {
   const [request, setRequest] = useState(0);
   const [state, setState] = useState<JournalState>({ status: 'loading' });
 
@@ -72,7 +73,7 @@ function OperationEntries({ companyId }: { companyId: string }) {
         {state.status === 'error' && <p role="alert">Не вдалося завантажити операції. Перевірте, чи маєте доступ, і спробуйте оновити.</p>}
         {state.status === 'ready' && state.logs.length === 0 && <p role="status">Операцій поки немає.</p>}
         {state.status === 'ready' && state.logs.map(log => (
-          <div key={log.id} className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-800/50">
+          <div key={log.id} className={modern ? styles.entry : "min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-800/50"}>
             <div className="flex flex-wrap items-center gap-2">
               <span className="min-w-0 break-all font-medium text-slate-900 dark:text-white">{log.operation}</span>
               <span className="rounded-full bg-slate-200 px-2 py-0.5 text-xs dark:bg-slate-700">{statusLabel(log.status)}</span>
@@ -87,10 +88,11 @@ function OperationEntries({ companyId }: { companyId: string }) {
   );
 }
 
-export function CompanyOperations({ companies, companyId, onCompanyChange }: {
+export function CompanyOperations({ companies, companyId, onCompanyChange, modern = false }: {
   companies: JournalCompany[];
   companyId: string;
   onCompanyChange: (id: string) => void;
+  modern?: boolean;
 }) {
   const selectId = useId();
   const eligible = companies.filter(company => !company.deletedAt &&
@@ -100,7 +102,7 @@ export function CompanyOperations({ companies, companyId, onCompanyChange }: {
     : eligible.length === 1 ? eligible[0] : undefined;
 
   return (
-    <section className="min-w-0 rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+    <section className={modern ? styles.operations : "min-w-0 rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"}>
       <div className="flex items-center gap-3 border-b border-slate-200 p-4 sm:p-6 dark:border-slate-800">
         <span className="shrink-0 rounded-lg bg-brand-blue/10 p-2.5 text-brand-blue dark:bg-brand-teal/20 dark:text-brand-teal">
           <Activity className="h-5 w-5" aria-hidden="true" />
@@ -122,7 +124,7 @@ export function CompanyOperations({ companies, companyId, onCompanyChange }: {
           </div>
         ) : selected ? <p className="font-medium [overflow-wrap:anywhere]">{selected.name}</p> : null}
         {companyId && !selected && <p role="status">Вибрана компанія більше недоступна для журналу.</p>}
-        {selected ? <OperationEntries key={selected.id} companyId={selected.id} /> : eligible.length > 0
+        {selected ? <OperationEntries key={selected.id} companyId={selected.id} modern={modern} /> : eligible.length > 0
           ? <p>Виберіть компанію, щоб переглянути операції.</p>
           : <p>Журнал доступний лише власникам та учасникам невидалених компаній.</p>}
       </div>

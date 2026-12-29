@@ -1,0 +1,44 @@
+/* Companies rollout presentation only. Existing card actions and role checks stay intact. */
+.root { width:100%; max-width:1240px; min-width:0; margin:0 auto; color:var(--mr-ink); display:grid; gap:1rem }
+.header { display:flex; align-items:flex-end; flex-wrap:wrap; justify-content:space-between; gap:1rem; min-width:0 }
+.headingText { min-width:0 }
+.kicker { font-size:.78rem; font-weight:500; color:var(--mr-muted) }
+.title { color:var(--mr-ink); font-size:clamp(1.55rem,3vw,2rem); font-weight:650; line-height:1.2; letter-spacing:-.025em; margin:.25rem 0 .35rem }
+.description { font-size:.88rem; color:var(--mr-muted); line-height:1.5 }
+.back { display:inline-flex; align-items:center; gap:.4rem; min-height:44px; border-radius:var(--mr-radius-control); color:var(--mr-accent); font-size:.86rem; font-weight:500 }
+.headerActions { display:flex; gap:.5rem; flex-wrap:wrap; align-items:center }
+.headerActions button { min-height:44px; border-radius:var(--mr-radius-control) }
+.activeLink { min-height:44px; display:inline-flex; align-items:center; padding:.5rem .8rem; color:var(--mr-accent); background:var(--mr-surface); border:1px solid var(--mr-control-line); border-radius:var(--mr-radius-control); font-weight:500; font-size:.86rem; width:fit-content; max-width:100%; overflow-wrap:anywhere }
+.tabsRow { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; min-width:0 }
+.tabs { background:var(--mr-raised); border:1px solid var(--mr-line); border-radius:var(--mr-radius-control); display:inline-flex; gap:.3rem; padding:.25rem; max-width:100%; min-width:0 }
+.tabs button { min-height:44px; padding:.5rem .8rem; font-size:.86rem; color:var(--mr-muted); border-radius:var(--mr-radius-control); transition:none; box-shadow:none; min-width:0 }
+.tabs button[aria-pressed=true] { background:var(--mr-accent-soft); color:var(--mr-accent); border:1px solid var(--mr-control-line); font-weight:650 }
+.desktopGrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr)); gap:1rem; align-items:stretch }
+.root .companyCard { background:var(--mr-surface); color:var(--mr-ink); border:1px solid var(--mr-line); border-radius:var(--mr-radius-panel); box-shadow:none; min-width:0; transition:none }
+.root .companyCard[data-active=true] { border-color:var(--mr-accent); box-shadow:inset 3px 0 var(--mr-accent) }
+.companyCard>div { display:flex; flex-direction:column; height:100% }
+.cardIdentity { align-items:flex-start }
+.companyCard :global(.truncate) { white-space:normal; overflow-wrap:anywhere; text-overflow:clip; overflow:visible }
+.companyCard :global(.text-slate-900) { color:var(--mr-ink) }
+.companyCard :global(.text-slate-500),.companyCard :global(.text-slate-400),.companyCard :global(.text-slate-600) { color:var(--mr-muted) }
+.companyCard :global(.text-brand-blue),.companyCard :global(.text-brand-teal) { color:var(--mr-accent) }
+.companyCard :global(.border-slate-200) { border-color:var(--mr-line) }
+.cardActions { display:flex; flex-wrap:wrap; gap:.45rem; min-width:0; margin-top:auto; width:100% }
+.cardActions button { min-height:44px; min-width:44px; border-radius:var(--mr-radius-control) }
+.empty { color:var(--mr-muted); background:var(--mr-surface); border:1px solid var(--mr-line); border-radius:var(--mr-radius-panel) }
+.root :is(button,a,input,select):focus-visible { outline:2px solid var(--mr-focus); outline-offset:2px }
+@media(max-width:767px) {
+ .root { gap:.75rem }
+ .header { display:grid; gap:.65rem; justify-content:stretch; align-items:stretch }
+ .tabsRow { gap:.5rem }
+ .tabs { width:100%; flex:1 1 100% }
+ .tabs button { flex:1 1 0 }
+ .activeLink { width:100%; justify-content:center; text-align:center }
+}
+
+.operations { background:var(--mr-surface); color:var(--mr-ink); border:1px solid var(--mr-line); border-radius:var(--mr-radius-panel); min-width:0 }
+.operations :global(.border-slate-200) { border-color:var(--mr-line) }
+.operations :global(.text-slate-900),.operations :global(.text-slate-700) { color:var(--mr-ink) }
+.operations :global(.text-slate-500),.operations :global(.text-slate-400) { color:var(--mr-muted) }
+.operations select { border:1px solid var(--mr-control-line); border-radius:var(--mr-radius-control); background:var(--mr-raised); color:var(--mr-ink); min-height:44px }
+.entry { min-width:0; background:var(--mr-raised); border:1px solid var(--mr-line); border-radius:var(--mr-radius-control); padding:.8rem; overflow-wrap:anywhere; font-variant-numeric:tabular-nums }
